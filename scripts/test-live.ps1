@@ -74,6 +74,8 @@ public static class Desk {
     static void Send(Input input) { SendInput(1, new[] { input }, Marshal.SizeOf(typeof(Input))); }
     // With scan codes, as a keyboard sends them: programs look at both.
     public static void Key(ushort vk, bool up) {
+        // Ctrl+C in the console of GitHub's agent would end the whole run.
+        if (!up && Intruder()) throw new InvalidOperationException("keys would go to " + Front());
         uint scan = MapVirtualKey(vk, 4);
         var input = new Input { Type = 1 };
         input.Data.Key.Vk = vk;
@@ -139,6 +141,12 @@ public static class Desk {
             return true;
         }, IntPtr.Zero);
         return found.ToArray();
+    }
+    // Windows of the runner that must not get keys. They belong to the system, so the hook sees none either.
+    public static bool Intruder() {
+        var front = Front();
+        return front.Class == "CASCADIA_HOSTING_WINDOW_CLASS" || front.Class == "ConsoleWindowClass"
+            || front.Class == "PseudoConsoleWindow" || (front.Class == "#32770" && front.Title == "System Properties");
     }
     public static Win Front() { return Describe(GetForegroundWindow()); }
     public static bool ToFront(IntPtr window) {
@@ -241,15 +249,26 @@ if (-not $Child) {
 # ---- keys ---------------------------------------------------------------------------------------------
 $vk = @{ Enter = 0x0D; Esc = 0x1B; Tab = 0x09; Right = 0x27; Left = 0x25; Down = 0x28; Up = 0x26; F2 = 0x71; Backspace = 0x08
     Ctrl = 0xA2; Alt = 0xA4; Shift = 0xA0; Comma = 0xBC }
+# A window of our own that may get stray keys.
+function Use-Stage { if (-not [Desk]::ToFront($stage)) { Say "        the stage is not in front, but $([Desk]::Front())" } }
+function Avoid-Intruder {
+    if ([Desk]::Intruder()) {
+        Say "        in the way: $([Desk]::Front())"
+        Use-Stage
+        Pause-For 300
+    }
+}
 function Press([string]$Keys) {
+    Avoid-Intruder
     $parts = $Keys -split '\+'
     $codes = @($parts | ForEach-Object { if ($vk.ContainsKey($_)) { $vk[$_] } else { [int][char]$_.ToUpper() } })
     [uint16[]]$mods = @($codes | Select-Object -SkipLast 1)
     if ($mods) { [Desk]::Chord($mods, $codes[-1]) } else { [Desk]::Tap($codes[-1]) }
     Pause-For 60
 }
-function Write-Keys([string]$Text, [int]$Pause = 25) { [Desk]::Type($Text, $Pause) }
+function Write-Keys([string]$Text, [int]$Pause = 25) { Avoid-Intruder; [Desk]::Type($Text, $Pause) }
 function Double-Ctrl {
+    Avoid-Intruder
     foreach ($i in 1, 2) {
         [Desk]::Key(0xA2, $false); Pause-For 40
         [Desk]::Key(0xA2, $true); Pause-For 80
@@ -439,6 +458,11 @@ $fynder = $null
 Clear-Desk
 $shell.MinimizeAll()
 Pause-For 1000
+$form = 'Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Text = "live-stage"; $f.StartPosition = "Manual"; $f.Left = 40; $f.Top = 560; $t = New-Object Windows.Forms.TextBox; $t.Dock = "Top"; $f.Controls.Add($t); [void]$f.ShowDialog()'
+$stageProcess = Start-Process powershell.exe -PassThru -NoNewWindow -ArgumentList '-NoProfile', '-STA', '-EncodedCommand', ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($form)))
+$stage = (Wait-Until 20 { [Desk]::Seen($stageProcess.Id) | Where-Object Title -EQ 'live-stage' }).Handle
+if (-not $stage) { throw 'no stage window' }
+Use-Stage
 Shot 'before'
 $fynder = Start-Process $Exe -ArgumentList '--background' -PassThru -RedirectStandardError (Join-Path $Out "$Scenario-stderr.txt")
 $null = $fynder.Handle
@@ -670,7 +694,7 @@ function Test-Deep {
     Double-Ctrl
     $w = Wait-Panel 'deep' 8
     Check 'double Ctrl twice opens deep search' ($l -and $w -and (Has-Keyboard $w)) "$w"
-    [Desk]::Close($w.Handle)
+    if ($w) { [Desk]::Close($w.Handle) }
     Check 'closing it by its button' (Wait-NoPanel 'deep')
 
 }
@@ -705,11 +729,12 @@ function Test-Tray {
     Click-Element $icon $true
     $menu = Wait-Panel 'menu'
     Check 'right click shows the menu' $menu "$menu"
-    $entry = Find-Elements $ui::FromHandle($menu.Handle) 'MenuItem' | Where-Object { $_.Current.Name -like 'Settings*' } | Select-Object -First 1
+    $entry = Find-Elements ($ui::FromHandle($menu.Handle)) 'MenuItem' | Where-Object { $_.Current.Name -like 'Settings*' } | Select-Object -First 1
+    if (-not $entry) { throw 'no entry Settings in the menu' }
     Click-Element $entry $false
     $w = Wait-Panel 'settings' 8
     Check 'Settings opens from it, in front' ($w -and (Has-Keyboard $w)) "$w"
-    [Desk]::Close($w.Handle)
+    if ($w) { [Desk]::Close($w.Handle) }
     Check 'closing it by its button' (Wait-NoPanel 'settings')
 }
 
@@ -798,4 +823,5 @@ if ($fynder.HasExited) { Check 'Fynder still runs' $false "ended with $($fynder.
     Start-Process $Exe -ArgumentList '--quit'
     if (-not $fynder.WaitForExit(10000)) { Check 'ends when asked to' $false; $fynder.Kill() }
 }
+$stageProcess.Kill()
 if ($script:failed) { exit 1 }
