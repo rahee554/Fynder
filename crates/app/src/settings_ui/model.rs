@@ -1,0 +1,607 @@
+//! What the settings window shows and does with `Settings`, without any window.
+use launcher_core::commands::BUILTINS;
+use launcher_core::settings::{valid_chord, EnterOnFile, Rgb, Settings, Theme, UserCommand};
+use launcher_core::web::{WebKeyword, QUERY_PLACEHOLDER};
+use slint::platform::Key;
+use windows_platform::input::Hotkey;
+
+use crate::app::ACCENTS;
+use crate::{HotkeyModifiers, KeywordRow, SettingsData};
+
+const LAUNCHER_ROWS: [u32; 3] = [8, 10, 12];
+const BAR_ROWS: [u32; 3] = [6, 8, 10];
+const TEXT_SIZES: [f32; 4] = [0.9, 1.0, 1.15, 1.3];
+
+fn nearest_rows(options: [u32; 3], value: u32) -> i32 {
+    (0..3).min_by_key(|&i| options[i].abs_diff(value)).unwrap_or(0) as i32
+}
+
+fn text_size(scale: f32) -> i32 {
+    let distance = |i: &usize| (TEXT_SIZES[*i] - scale).abs();
+    (0..TEXT_SIZES.len()).min_by(|a, b| distance(a).total_cmp(&distance(b))).unwrap_or(1) as i32
+}
+
+/// -1: a colour that is none of the presets, for example from an imported file.
+fn accent_index(accent: Option<Rgb>) -> i32 {
+    match accent {
+        None => 0,
+        Some(c) => ACCENTS.iter().position(|&a| a == (c.r, c.g, c.b)).map_or(-1, |i| i as i32 + 1),
+    }
+}
+
+pub fn to_ui(s: &Settings) -> SettingsData {
+    SettingsData {
+        start_with_windows: s.general.start_with_windows,
+        double_ctrl: s.hotkeys.double_ctrl,
+        double_ctrl_again_deep: s.hotkeys.double_ctrl_again_deep,
+        pause_in_fullscreen: s.hotkeys.disable_in_fullscreen,
+        close_on_blur: s.general.close_on_blur,
+        show_widget: s.widget.enabled,
+        fuzzy: s.search.fuzzy,
+        show_hidden: s.search.show_hidden,
+        search_apps: s.search.apps,
+        calculator: s.search.calculator,
+        show_suggestions: s.search.suggestions,
+        launcher_rows: nearest_rows(LAUNCHER_ROWS, s.general.max_rows),
+        type_to_search: s.explorer.type_to_search,
+        type_on_desktop: s.explorer.desktop,
+        type_in_dialogs: s.explorer.dialogs,
+        auto_quick_switch: s.explorer.auto_quick_switch,
+        enter_selects: s.explorer.enter_on_file == EnterOnFile::Select,
+        bar_rows: nearest_rows(BAR_ROWS, s.explorer.max_rows),
+        index_removable: s.index.removable_allowed,
+        theme: match s.appearance.theme {
+            Theme::System => 0,
+            Theme::Light => 1,
+            Theme::Dark => 2,
+        },
+        accent: accent_index(s.appearance.accent),
+        text_size: text_size(s.appearance.font_scale),
+        remember_history: s.privacy.history_enabled,
+    }
+}
+
+pub fn from_ui(d: &SettingsData, s: &mut Settings) {
+    // Choices with fewer options than the stored value are only written when the choice changed.
+    let before = to_ui(s);
+    s.general.start_with_windows = d.start_with_windows;
+    s.hotkeys.double_ctrl = d.double_ctrl;
+    s.hotkeys.double_ctrl_again_deep = d.double_ctrl_again_deep;
+    s.hotkeys.disable_in_fullscreen = d.pause_in_fullscreen;
+    s.general.close_on_blur = d.close_on_blur;
+    s.widget.enabled = d.show_widget;
+    s.search.fuzzy = d.fuzzy;
+    s.search.show_hidden = d.show_hidden;
+    s.search.apps = d.search_apps;
+    s.search.calculator = d.calculator;
+    s.search.suggestions = d.show_suggestions;
+    s.explorer.type_to_search = d.type_to_search;
+    s.explorer.desktop = d.type_on_desktop;
+    s.explorer.dialogs = d.type_in_dialogs;
+    s.explorer.auto_quick_switch = d.auto_quick_switch;
+    s.explorer.enter_on_file = if d.enter_selects { EnterOnFile::Select } else { EnterOnFile::Open };
+    s.index.removable_allowed = d.index_removable;
+    s.privacy.history_enabled = d.remember_history;
+    s.appearance.theme = match d.theme {
+        1 => Theme::Light,
+        2 => Theme::Dark,
+        _ => Theme::System,
+    };
+    if d.launcher_rows != before.launcher_rows {
+        if let Some(&rows) = LAUNCHER_ROWS.get(d.launcher_rows as usize) {
+            s.general.max_rows = rows;
+        }
+    }
+    if d.bar_rows != before.bar_rows {
+        if let Some(&rows) = BAR_ROWS.get(d.bar_rows as usize) {
+            s.explorer.max_rows = rows;
+        }
+    }
+    if d.text_size != before.text_size {
+        if let Some(&scale) = TEXT_SIZES.get(d.text_size as usize) {
+            s.appearance.font_scale = scale;
+        }
+    }
+    if d.accent != before.accent {
+        if d.accent == 0 {
+            s.appearance.accent = None;
+        } else if let Some(&(r, g, b)) = ACCENTS.get((d.accent - 1) as usize) {
+            s.appearance.accent = Some(Rgb { r, g, b });
+        }
+    }
+}
+
+// Folders, exclusions and programs ------------------------------------------------------------------
+
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+fn trimmed(text: &str) -> &str {
+    text.trim().trim_matches('"').trim()
+}
+
+fn is_network(path: &str) -> bool {
+    path.starts_with(r"\\")
+}
+
+/// `D:\...` or `\\server\share`, without device namespaces.
+fn is_full_path(path: &str) -> bool {
+    let b = path.as_bytes();
+    let drive = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
+    let share = is_network(path) && path.len() > 2 && !matches!(b[2], b'\\' | b'?' | b'.');
+    drive || share
+}
+
+fn add_path(list: &mut Vec<String>, path: &str) -> Result<(), &'static str> {
+    let bare = |p: &str| p.trim_end_matches(['\\', '/']).to_lowercase();
+    if list.iter().any(|p| bare(p) == bare(path)) {
+        return Err("Already in the list");
+    }
+    list.push(path.to_string());
+    Ok(())
+}
+
+pub fn add_folder(s: &mut Settings, text: &str) -> Result<(), &'static str> {
+    let path = trimmed(text);
+    if !is_full_path(path) {
+        return Err(r"Type a full path, for example D:\Photos");
+    }
+    add_path(&mut s.index.extra_folders, path)
+}
+
+/// Paths first, then names: the order of the list in the window.
+pub fn exclusions(s: &Settings) -> impl Iterator<Item = &String> {
+    s.index.exclusions.paths.iter().chain(&s.index.exclusions.names)
+}
+
+pub fn add_exclusion(s: &mut Settings, text: &str) -> Result<(), &'static str> {
+    let text = trimmed(text);
+    if is_full_path(text) {
+        add_path(&mut s.index.exclusions.paths, text)
+    } else if text.is_empty() || text.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']) {
+        Err("Type a full path or a folder name without slashes")
+    } else if s.index.exclusions.names.iter().any(|n| same(n, text)) {
+        Err("Already in the list")
+    } else {
+        s.index.exclusions.names.push(text.to_string());
+        Ok(())
+    }
+}
+
+pub fn remove_exclusion(s: &mut Settings, index: usize) {
+    let e = &mut s.index.exclusions;
+    if index < e.paths.len() {
+        e.paths.remove(index);
+    } else if index - e.paths.len() < e.names.len() {
+        e.names.remove(index - e.paths.len());
+    }
+}
+
+/// Programs that either list names.
+pub fn programs(s: &Settings) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for name in s.hotkeys.excluded_apps.iter().chain(&s.explorer.excluded_apps) {
+        if !out.iter().any(|n| same(n, name)) {
+            out.push(name.clone());
+        }
+    }
+    out
+}
+
+pub fn add_program(s: &mut Settings, text: &str) -> Result<(), &'static str> {
+    let name = trimmed(text).rsplit(['\\', '/']).next().unwrap_or_default().to_lowercase();
+    if name.is_empty() || name.contains([':', '*', '?', '"', '<', '>', '|']) {
+        return Err("Type a program name, for example totalcmd64.exe");
+    }
+    let name = if name.contains('.') { name } else { format!("{name}.exe") };
+    if programs(s).iter().any(|n| same(n, &name)) {
+        return Err("Already in the list");
+    }
+    s.hotkeys.excluded_apps.push(name.clone());
+    s.explorer.excluded_apps.push(name);
+    Ok(())
+}
+
+pub fn remove_program(s: &mut Settings, index: usize) {
+    let Some(name) = programs(s).into_iter().nth(index) else { return };
+    s.hotkeys.excluded_apps.retain(|n| !same(n, &name));
+    s.explorer.excluded_apps.retain(|n| !same(n, &name));
+}
+
+/// What an imported file may change. Drive switches are keyed to this PC, so they stay. Network
+/// folders are only kept if they were there before, so that a file can not make Fynder connect
+/// somewhere. True: some were left out.
+pub fn adopt(current: &Settings, mut new: Settings) -> (Settings, bool) {
+    new.index.volumes = current.index.volumes.clone();
+    let count = new.index.extra_folders.len();
+    let known = &current.index.extra_folders;
+    new.index.extra_folders.retain(|f| !is_network(f) || known.iter().any(|k| same(k, f)));
+    let dropped = new.index.extra_folders.len() != count;
+    (new, dropped)
+}
+
+// Hotkeys -------------------------------------------------------------------------------------------
+
+pub const HOTKEYS: [(&str, &str); 4] = [
+    ("Launcher", "Opens or closes the search box."),
+    ("Deep search", "Opens the full result table."),
+    ("Search this folder", "Searches the folder that is open in Explorer."),
+    ("Quick Switch", "In Open and Save dialogs, goes to the folder open in Explorer."),
+];
+
+pub fn hotkey(s: &Settings, row: usize) -> &str {
+    let h = &s.hotkeys;
+    [&h.launcher, &h.deep_search, &h.search_folder, &h.quick_switch].get(row).map_or("", |k| k.as_str())
+}
+
+pub fn set_hotkey(s: &mut Settings, row: usize, keys: &str) {
+    let h = &mut s.hotkeys;
+    let field = match row {
+        0 => &mut h.launcher,
+        1 => &mut h.deep_search,
+        2 => &mut h.search_folder,
+        3 => &mut h.quick_switch,
+        _ => return,
+    };
+    *field = keys.to_string();
+}
+
+/// The row that already has this combination.
+pub fn hotkey_taken(s: &Settings, row: usize, keys: &str) -> Option<usize> {
+    let wanted: Hotkey = keys.parse().ok()?;
+    (0..HOTKEYS.len()).find(|&i| i != row && hotkey(s, i).parse() == Ok(wanted))
+}
+
+pub fn hotkey_problem(s: &Settings, row: usize, refused: bool) -> String {
+    let keys = hotkey(s, row);
+    if keys.is_empty() {
+        String::new()
+    } else if !valid_chord(keys) || keys.parse::<Hotkey>().is_err() {
+        "Not a valid shortcut".into()
+    } else if let Some(other) = hotkey_taken(s, row, keys) {
+        format!("Same as {}", HOTKEYS[other].0)
+    } else if refused {
+        "Used by another program".into()
+    } else {
+        String::new()
+    }
+}
+
+fn key_name(text: &str, ctrl: bool, shift: bool) -> Option<String> {
+    let mut chars = text.chars();
+    let (c, None) = (chars.next()?, chars.next()) else { return None };
+    let named = [
+        (Key::Space, "Space"),
+        (Key::Return, "Enter"),
+        (Key::Tab, "Tab"),
+        (Key::Backtab, "Tab"),
+        (Key::Backspace, "Backspace"),
+        (Key::Delete, "Delete"),
+        (Key::Insert, "Insert"),
+        (Key::Home, "Home"),
+        (Key::End, "End"),
+        (Key::PageUp, "PageUp"),
+        (Key::PageDown, "PageDown"),
+        (Key::UpArrow, "Up"),
+        (Key::DownArrow, "Down"),
+        (Key::LeftArrow, "Left"),
+        (Key::RightArrow, "Right"),
+    ];
+    if let Some((_, name)) = named.into_iter().find(|(key, _)| char::from(*key) == c) {
+        return Some(name.into());
+    }
+    let (first, last) = (char::from(Key::F1), char::from(Key::F24));
+    if (first..=last).contains(&c) {
+        return Some(format!("F{}", u32::from(c) - u32::from(first) + 1));
+    }
+    if c.is_ascii_alphanumeric() {
+        return Some(c.to_ascii_uppercase().into());
+    }
+    // Ctrl turns letters into control characters, Shift turns digits into symbols (US layout).
+    if ctrl && ('\u{1}'..='\u{1a}').contains(&c) {
+        return Some(char::from(b'A' + c as u8 - 1).into());
+    }
+    if shift {
+        return ")!@#$%^&*(".chars().position(|s| s == c).map(|i| i.to_string());
+    }
+    None
+}
+
+/// `Ctrl+Shift+G` from what Slint reports for a key press.
+pub fn chord(key: &str, mods: &HotkeyModifiers) -> Result<String, &'static str> {
+    let name = key_name(key, mods.ctrl, mods.shift).ok_or("This key can not be used")?;
+    let mut out = String::new();
+    for (on, part) in [(mods.ctrl, "Ctrl+"), (mods.alt, "Alt+"), (mods.shift, "Shift+"), (mods.win, "Win+")] {
+        if on {
+            out.push_str(part);
+        }
+    }
+    out.push_str(&name);
+    match out.parse::<Hotkey>() {
+        Ok(_) if valid_chord(&out) => Ok(out),
+        Ok(_) => Err("This key can not be used"),
+        Err(_) => Err("Add Ctrl, Alt or Win"),
+    }
+}
+
+// Keywords ------------------------------------------------------------------------------------------
+
+/// Web keywords first, then the user's commands. Row indices of the window follow this order.
+pub fn keyword_rows(s: &Settings) -> Vec<KeywordRow> {
+    let web = s.web.iter().map(|k| {
+        let target = match &k.home_url {
+            Some(home) if k.url_template.is_empty() => home,
+            _ => &k.url_template,
+        };
+        KeywordRow {
+            keyword: k.keyword.as_str().into(),
+            name: k.name.as_str().into(),
+            target: target.as_str().into(),
+            web: true,
+            enabled: k.enabled,
+        }
+    });
+    let commands = s.commands.user.iter().map(|c| KeywordRow {
+        keyword: c.keyword.as_str().into(),
+        name: c.title.as_str().into(),
+        target: c.template.as_str().into(),
+        web: false,
+        enabled: c.enabled,
+    });
+    web.chain(commands).collect()
+}
+
+fn keyword_taken(s: &Settings, keyword: &str, except: Option<usize>) -> bool {
+    BUILTINS.iter().any(|b| b.keywords.iter().any(|k| same(k, keyword)))
+        || s.actions.iter().any(|a| same(&a.keyword, keyword))
+        || keyword_rows(s).iter().enumerate().any(|(i, k)| Some(i) != except && same(&k.keyword, keyword))
+}
+
+/// Adds (`index` -1) or changes a row. On an error `s` is untouched.
+pub fn save_keyword(
+    s: &mut Settings,
+    index: i32,
+    keyword: &str,
+    name: &str,
+    target: &str,
+    web: bool,
+) -> Result<(), &'static str> {
+    let (keyword, name, target) = (keyword.trim(), name.trim(), target.trim());
+    let webs = s.web.len();
+    let old = usize::try_from(index).ok().filter(|&i| i < webs + s.commands.user.len());
+    if keyword.is_empty() {
+        return Err("Enter a keyword");
+    }
+    if keyword.chars().count() > 32
+        || keyword.contains(|c: char| c.is_whitespace() || c.is_control() || c == ':')
+    {
+        return Err("A keyword has up to 32 characters, without spaces or colons");
+    }
+    if keyword_taken(s, keyword, old) {
+        return Err("This keyword is taken");
+    }
+    if name.is_empty() {
+        return Err("Enter a name");
+    }
+    if name.chars().count() > 100 || name.chars().any(char::is_control) {
+        return Err("The name is too long");
+    }
+    let enabled = old.is_none_or(|i| keyword_rows(s)[i].enabled);
+    if web {
+        let previous = old.and_then(|i| s.web.get(i));
+        // A plain link such as `claude` only opens a page and has no place for the search text.
+        let link = previous.is_some_and(|k| k.url_template.is_empty()) && !target.contains(QUERY_PLACEHOLDER);
+        if !link && !target.contains(QUERY_PLACEHOLDER) {
+            return Err("The address needs {query} where the search text goes");
+        }
+        let entry = WebKeyword {
+            keyword: keyword.into(),
+            name: name.into(),
+            url_template: if link { String::new() } else { target.into() },
+            home_url: if link { Some(target.into()) } else { previous.and_then(|k| k.home_url.clone()) },
+            enabled,
+        };
+        if !entry.is_usable() {
+            return Err("Use one {query} in an address that starts with http:// or https://");
+        }
+        match old {
+            Some(i) if i < webs => s.web[i] = entry,
+            Some(i) => {
+                s.commands.user.remove(i - webs);
+                s.web.push(entry);
+            }
+            None => s.web.push(entry),
+        }
+    } else {
+        if target.is_empty() {
+            return Err("Enter a command line");
+        }
+        if target.chars().count() > 1024 || target.chars().any(char::is_control) {
+            return Err("The command line is too long");
+        }
+        let previous = old.and_then(|i| i.checked_sub(webs)).and_then(|i| s.commands.user.get(i));
+        let entry = UserCommand {
+            keyword: keyword.into(),
+            title: name.into(),
+            template: target.into(),
+            scope: previous.map_or(UserCommand::default().scope, |c| c.scope),
+            enabled,
+        };
+        match old {
+            Some(i) if i >= webs => s.commands.user[i - webs] = entry,
+            Some(i) => {
+                s.web.remove(i);
+                s.commands.user.push(entry);
+            }
+            None => s.commands.user.push(entry),
+        }
+    }
+    Ok(())
+}
+
+pub fn remove_keyword(s: &mut Settings, index: usize) {
+    if index < s.web.len() {
+        s.web.remove(index);
+    } else if index - s.web.len() < s.commands.user.len() {
+        s.commands.user.remove(index - s.web.len());
+    }
+}
+
+pub fn enable_keyword(s: &mut Settings, index: usize, on: bool) {
+    let webs = s.web.len();
+    if let Some(k) = s.web.get_mut(index) {
+        k.enabled = on;
+    } else if let Some(c) = s.commands.user.get_mut(index - webs) {
+        c.enabled = on;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use launcher_core::settings::VolumeSetting;
+
+    #[test]
+    fn a_round_trip_changes_nothing() {
+        let mut odd = Settings::default();
+        odd.general.max_rows = 9;
+        odd.explorer.max_rows = 7;
+        odd.appearance.font_scale = 1.5;
+        odd.appearance.accent = Some(Rgb { r: 1, g: 2, b: 3 });
+        for s in [Settings::default(), odd] {
+            let mut back = s.clone();
+            from_ui(&to_ui(&s), &mut back);
+            assert_eq!(back, s);
+        }
+    }
+
+    #[test]
+    fn every_field_maps() {
+        let d = to_ui(&Settings::default());
+        let changed = SettingsData {
+            start_with_windows: !d.start_with_windows,
+            double_ctrl: !d.double_ctrl,
+            double_ctrl_again_deep: !d.double_ctrl_again_deep,
+            pause_in_fullscreen: !d.pause_in_fullscreen,
+            close_on_blur: !d.close_on_blur,
+            show_widget: !d.show_widget,
+            fuzzy: !d.fuzzy,
+            show_hidden: !d.show_hidden,
+            search_apps: !d.search_apps,
+            calculator: !d.calculator,
+            show_suggestions: !d.show_suggestions,
+            launcher_rows: 2,
+            type_to_search: !d.type_to_search,
+            type_on_desktop: !d.type_on_desktop,
+            type_in_dialogs: !d.type_in_dialogs,
+            auto_quick_switch: !d.auto_quick_switch,
+            enter_selects: !d.enter_selects,
+            bar_rows: 0,
+            index_removable: !d.index_removable,
+            theme: 2,
+            accent: 3,
+            text_size: 3,
+            remember_history: !d.remember_history,
+        };
+        let mut s = Settings::default();
+        from_ui(&changed, &mut s);
+        assert_eq!(to_ui(&s), changed);
+        s.validate();
+        assert_eq!(to_ui(&s), changed);
+        assert_eq!((s.general.max_rows, s.explorer.max_rows), (12, 6));
+    }
+
+    fn mods(ctrl: bool, shift: bool, alt: bool, win: bool) -> HotkeyModifiers {
+        HotkeyModifiers { ctrl, shift, alt, win }
+    }
+
+    #[test]
+    fn captured_keys_become_chords() {
+        let key = |k: Key| String::from(char::from(k));
+        let ctrl = mods(true, false, false, false);
+        let none = mods(false, false, false, false);
+        assert_eq!(chord("g", &ctrl).as_deref(), Ok("Ctrl+G"));
+        assert_eq!(chord("\u{7}", &ctrl).as_deref(), Ok("Ctrl+G"));
+        assert_eq!(chord(" ", &mods(false, false, true, false)).as_deref(), Ok("Alt+Space"));
+        assert_eq!(chord("!", &mods(true, true, false, false)).as_deref(), Ok("Ctrl+Shift+1"));
+        assert_eq!(chord(&key(Key::F1), &none).as_deref(), Ok("F1"));
+        assert_eq!(chord(&key(Key::F24), &none).as_deref(), Ok("F24"));
+        assert_eq!(chord(&key(Key::LeftArrow), &mods(false, false, false, true)).as_deref(), Ok("Win+Left"));
+        assert!(chord("g", &none).is_err());
+        assert!(chord("g", &mods(false, true, false, false)).is_err());
+        assert!(chord(";", &ctrl).is_err());
+        assert!(chord("", &ctrl).is_err());
+    }
+
+    #[test]
+    fn hotkey_problems() {
+        let mut s = Settings::default();
+        set_hotkey(&mut s, 0, "ctrl+g");
+        assert_eq!(hotkey_taken(&s, 0, "Ctrl+G"), Some(3));
+        assert_eq!(hotkey_problem(&s, 0, false), "Same as Quick Switch");
+        set_hotkey(&mut s, 0, "Alt+F1");
+        assert_eq!(hotkey_problem(&s, 0, true), "Used by another program");
+        assert_eq!(hotkey_problem(&s, 1, true), "");
+    }
+
+    #[test]
+    fn keywords_are_checked() {
+        let mut s = Settings::default();
+        let webs = s.web.len() as i32;
+        let save = |s: &mut Settings, i, k: &str, t: &str, web| save_keyword(s, i, k, "Name", t, web);
+        assert_eq!(save(&mut s, -1, "G", "https://a.com/{query}", true), Err("This keyword is taken"));
+        assert_eq!(save(&mut s, -1, "settings", "x", false), Err("This keyword is taken"));
+        assert!(save(&mut s, -1, "a b", "x", false).is_err());
+        assert!(save(&mut s, -1, "new", "https://a.com", true).is_err());
+        assert!(save(&mut s, -1, "new", "file:///{query}", true).is_err());
+        assert!(save_keyword(&mut s, -1, "new", "", "x", false).is_err());
+        assert_eq!(s, Settings::default());
+        assert_eq!(save(&mut s, -1, "code", "code {path}", false), Ok(()));
+        // Its own keyword is not taken, and a change of kind moves it.
+        assert_eq!(save(&mut s, webs, "code", "https://a.com/?q={query}", true), Ok(()));
+        assert!(s.commands.user.is_empty());
+        assert_eq!(s.web.len() as i32, webs + 1);
+        // A plain link stays one.
+        let claude = s.web.iter().position(|k| k.keyword == "claude").unwrap() as i32;
+        assert_eq!(save(&mut s, claude, "claude", "https://claude.ai/new", true), Ok(()));
+        let before = s.clone();
+        s.validate();
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn folders_exclusions_and_programs() {
+        let mut s = Settings::default();
+        assert!(add_folder(&mut s, "photos").is_err());
+        assert_eq!(add_folder(&mut s, r#" "D:\Photos" "#), Ok(()));
+        assert!(add_folder(&mut s, r"d:\photos\").is_err());
+        assert_eq!(add_exclusion(&mut s, "node_modules"), Ok(()));
+        assert_eq!(add_exclusion(&mut s, r"C:\Temp"), Ok(()));
+        assert!(add_exclusion(&mut s, r"a\b").is_err());
+        assert_eq!(exclusions(&s).next().map(String::as_str), Some(r"C:\Temp"));
+        remove_exclusion(&mut s, 0);
+        assert!(s.index.exclusions.paths.is_empty());
+
+        assert_eq!(add_program(&mut s, r"C:\Tools\TotalCmd64.EXE"), Ok(()));
+        assert_eq!(add_program(&mut s, "game"), Ok(()));
+        assert_eq!(programs(&s), ["totalcmd64.exe", "game.exe"]);
+        assert_eq!(s.hotkeys.excluded_apps, s.explorer.excluded_apps);
+        remove_program(&mut s, 0);
+        assert_eq!(s.hotkeys.excluded_apps, ["game.exe"]);
+        assert_eq!(s.explorer.excluded_apps, ["game.exe"]);
+    }
+
+    #[test]
+    fn an_import_keeps_drive_switches_and_adds_no_network_folder() {
+        let mut current = Settings::default();
+        current.index.volumes.push(VolumeSetting { key: 7, paused: true, ..Default::default() });
+        current.index.extra_folders.push(r"\\nas\known".into());
+        let mut file = Settings::default();
+        file.index.extra_folders = vec![r"\\NAS\known".into(), r"\\other\share".into(), r"D:\x".into()];
+        let (new, dropped) = adopt(&current, file);
+        assert!(dropped);
+        assert_eq!(new.index.volumes, current.index.volumes);
+        assert_eq!(new.index.extra_folders, [r"\\NAS\known", r"D:\x"]);
+    }
+}
