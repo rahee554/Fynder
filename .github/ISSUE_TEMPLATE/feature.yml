@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest a change or a new capability.
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: Check [docs/TASKS.md](https://github.com/rahee554/Fynder/blob/main/docs/TASKS.md) and [docs/PRODUCT.md](https://github.com/rahee554/Fynder/blob/main/docs/PRODUCT.md) first, because many ideas are already planned.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behaviour
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Constraints
+      options:
+        - label: I understand that Fynder runs locally, with no network access and no telemetry.
+          required: true

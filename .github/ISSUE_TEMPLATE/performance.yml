@@ -1,0 +1,46 @@
+name: Performance problem
+description: Something is slower, uses more memory or CPU than expected.
+labels: ["performance", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: Measurements matter more than impressions. Please fill in the numbers you have; leave a field blank if you do not know it.
+  - type: textarea
+    id: symptom
+    attributes:
+      label: What is slow or heavy, and when?
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware and Windows
+      placeholder: "CPU, RAM, disk type, Windows build"
+    validations:
+      required: true
+  - type: input
+    id: rust
+    attributes:
+      label: Rust version (rustc --version)
+  - type: input
+    id: version
+    attributes:
+      label: Fynder version or commit
+    validations:
+      required: true
+  - type: textarea
+    id: dataset
+    attributes:
+      label: Dataset
+      description: Number of files and folders, drives, and whether each is local NTFS, removable or network.
+    validations:
+      required: true
+  - type: textarea
+    id: measurements
+    attributes:
+      label: Measurements
+      description: Timings as p50, p95 and p99 where possible, plus peak working set and CPU use, and the number of repetitions.
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
