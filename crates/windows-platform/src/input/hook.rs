@@ -99,6 +99,12 @@ pub(super) unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lpara
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
+/// Keys sent by programs are not typing. The live tests have nothing else, so with their feature only
+/// the keys that Fynder itself sends count as injected.
+fn is_injected(flag: bool, extra: usize) -> bool {
+    flag && (!cfg!(feature = "live-input") || extra == super::OWN_INPUT)
+}
+
 fn down(vk: VIRTUAL_KEY) -> bool {
     // SAFETY: no preconditions.
     unsafe { GetAsyncKeyState(i32::from(vk.0)) < 0 }
@@ -126,7 +132,7 @@ impl HookState {
             vk: k.vkCode as u16,
             scan: k.scanCode as u16,
             down: is_down,
-            injected: k.flags.contains(LLKHF_INJECTED),
+            injected: is_injected(k.flags.contains(LLKHF_INJECTED), k.dwExtraInfo),
             time_ms: k.time,
             mods: modifiers(),
         };
@@ -281,6 +287,13 @@ fn translate(k: &KBDLLHOOKSTRUCT, foreground: HWND, mods: Modifiers) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_from_programs_are_not_typing() {
+        assert!(is_injected(true, crate::input::OWN_INPUT));
+        assert!(!is_injected(false, 0));
+        assert_eq!(is_injected(true, 0), !cfg!(feature = "live-input"));
+    }
 
     #[test]
     fn exclusion_matches_file_name_only_ignoring_case() {

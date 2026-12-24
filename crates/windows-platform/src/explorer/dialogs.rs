@@ -151,6 +151,7 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
             ki: KEYBDINPUT {
                 wVk: vk,
                 dwFlags: if up { KEYEVENTF_KEYUP } else { Default::default() },
+                dwExtraInfo: crate::input::OWN_INPUT,
                 ..Default::default()
             },
         },

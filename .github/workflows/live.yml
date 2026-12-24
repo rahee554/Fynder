@@ -1,0 +1,78 @@
+name: Live
+
+# Uses Fynder on the desktop of the runner with real keys and clicks. Takes a while, so not on every push.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["live/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Nothing here is shipped: only fast enough to index the drives.
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+
+jobs:
+  live:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
+      - name: Build with the keys of the test counting as typed
+        run: cargo build --release --locked -p fynder --features live-input
+      - name: Explorer and dialogs
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force live | Out-Null
+          cargo test --release --locked -p windows-platform explorer::live_tests -- --ignored --nocapture --test-threads=1 2>&1 | Tee-Object live/rust.txt
+          if ($LASTEXITCODE -ne 0) {
+            Select-String -Path live/rust.txt -Pattern 'panicked|FAILED|^error' -Context 0,2 | ForEach-Object { "::error::$($_.Line) $($_.Context.PostContext -join ' ')" }
+            exit 1
+          }
+      - name: Launcher, Explorer bar, dialogs and tray
+        if: success() || failure()
+        shell: pwsh
+        timeout-minutes: 35
+        run: ./scripts/test-live.ps1 -Out live
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: live
+          path: live
+
+  # Only while this is being worked on.
+  results:
+    if: always() && startsWith(github.ref, 'refs/heads/live/')
+    needs: live
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: live
+          path: live
+      - env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd live
+          echo "$GITHUB_RUN_ID $GITHUB_SHA" > run.txt
+          git init -q -b live-results
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Live results of run $GITHUB_RUN_ID"
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" live-results
