@@ -1,2 +1,2 @@
 # Windows installer sources
-Reserved for implementation; not yet active.
+`fynder.iss` is the per-user Inno Setup 6 script. See [docs/PACKAGING.md](../docs/PACKAGING.md).
