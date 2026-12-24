@@ -20,7 +20,10 @@ $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $quiet = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
 
 function Assert([string]$What, [bool]$Ok) {
-    if (-not $Ok) { throw "FAILED: $What" }
+    if (-not $Ok) {
+        if ($env:GITHUB_ACTIONS) { "::error::FAILED: $What" | Out-Host }
+        throw "FAILED: $What"
+    }
     "ok      $What"
 }
 function Wait-Until([int]$Seconds, [scriptblock]$Test) {
@@ -35,6 +38,36 @@ function Install([string]$Log) {
     if ($p.ExitCode -ne 0) { Get-Content "$env:TEMP\$Log" -Tail 60 }
     Assert "setup ends with 0 ($Log)" ($p.ExitCode -eq 0)
 }
+# The launcher and the Explorer bar exist from the start, cloaked, so that they can appear at once. Windows
+# calls them visible. winit has an empty message window of its own.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class Desktop {
+    delegate bool Each(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
+    public static string[] OnScreen(int process) {
+        var found = new List<string>();
+        EnumWindows((window, data) => {
+            int owner, cloaked;
+            GetWindowThreadProcessId(window, out owner);
+            if (owner != process || !IsWindowVisible(window)) return true;
+            if (DwmGetWindowAttribute(window, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+            var name = new StringBuilder(128);
+            GetClassName(window, name, name.Capacity);
+            if (name.ToString() != "Winit Thread Event Target") found.Add(name.ToString());
+            return true;
+        }, IntPtr.Zero);
+        return found.ToArray();
+    }
+}
+'@
 function Get-RunEntry { (Get-ItemProperty $run -ErrorAction SilentlyContinue).Fynder }
 function Get-Fynder { Get-Process fynder -ErrorAction SilentlyContinue | Where-Object Path -EQ $exe }
 # The way Windows does it at sign-in.
@@ -44,7 +77,9 @@ function Start-Quietly {
     Start-Sleep -Seconds 8
     $p = Get-Fynder
     Assert 'keeps running' ($null -ne $p)
-    Assert 'shows no window' ($p.MainWindowHandle -eq 0)
+    $windows = [Desktop]::OnScreen($p.Id)
+    Assert "shows no window $windows" ($windows.Count -eq 0)
+    'memory: {0:N1} MB private' -f ($p.PrivateMemorySize64 / 1MB)
 }
 
 '--- first installation'
