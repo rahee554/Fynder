@@ -107,8 +107,8 @@ impl Collector {
 
         let special = self.special_nodes(rules, &kids);
 
-        // Pre-order walk. Entries that can not be reached from the root (orphans, cycles) and
-        // excluded subtrees are left out.
+        // Pre-order walk. Entries that can not be reached from the root (orphans, cycles), excluded
+        // subtrees and the content of folders that the user can not list are left out.
         let mut order: Vec<u32> = Vec::with_capacity(n + 1);
         let mut c = Columns::default();
         c.parent.reserve_exact(n + 1);
@@ -153,7 +153,7 @@ impl Collector {
             order.push(node);
             c.parent.push(parent);
             c.bias.push(bias);
-            if is_dir {
+            if is_dir && self.flags[i] & flags::UNLISTED == 0 {
                 stack.push((record, first[node as usize], first[node as usize + 1]));
             } else {
                 c.end[record as usize] = record + 1;
@@ -203,7 +203,10 @@ impl Collector {
         };
         c.size = pick(&self.size, NONE);
         c.modified = pick(&self.modified, 0);
-        c.flags = order.par_iter().map(|&o| if o == 0 { flags::DIR } else { self.flags[entry(o)] }).collect();
+        c.flags = order
+            .par_iter()
+            .map(|&o| if o == 0 { flags::DIR } else { self.flags[entry(o)] & !flags::UNLISTED })
+            .collect();
         c.id = order.par_iter().map(|&o| if o == 0 { root_id } else { self.id[entry(o)] }).collect();
         let mut by_id: Vec<(u64, u32)> = c.id.par_iter().enumerate().map(|(i, &id)| (id, i as u32)).collect();
         by_id.par_sort_unstable();

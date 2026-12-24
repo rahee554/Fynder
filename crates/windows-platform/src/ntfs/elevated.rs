@@ -8,10 +8,15 @@
 //! gone), and the app sees a truncated stream when the helper dies.
 //!
 //! Stream: magic and version; per entry a `u16` body length and the body (id, parent, flags,
-//! presence bits, size, modified, UTF-16 name); a zero length; then the trailer (cursor, complete,
-//! skipped, entry count).
-use super::{event, handle, mft, overlapped, own, process_token, win};
-use index_engine::provider::{Cursor, EntrySink, RawEntry, ScanOutcome};
+//! presence bits, size, modified, security id of a folder, UTF-16 name); a zero length; then the
+//! trailer (cursor, complete, skipped, entry count).
+//!
+//! The stream names everything on the volume. What this user may not list is dropped on our side,
+//! before it reaches the index (see `gate`), but it does pass through this process' memory.
+use super::gate::{self, Gate, Listing};
+use super::mft::{self, RecordSink};
+use super::{event, handle, overlapped, own, process_token, win};
+use index_engine::provider::{Cursor, EntrySink, FileId, RawEntry, ScanOutcome};
 use search_core::cancel::CancelSource;
 use search_core::CancelToken;
 use std::ffi::c_void;
@@ -19,6 +24,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::OwnedHandle;
+use std::path::{Component, Path, Prefix};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -33,8 +39,9 @@ use windows::Win32::Security::Authorization::{
 use windows::Win32::Security::{
     GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
 };
-use windows::Win32::Storage::FileSystem::{ReadFile, FILE_FLAGS_AND_ATTRIBUTES};
+use windows::Win32::Storage::FileSystem::{GetDriveTypeW, ReadFile, FILE_FLAGS_AND_ATTRIBUTES};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId,
     NAMED_PIPE_MODE,
@@ -48,9 +55,9 @@ use windows::Win32::UI::Shell::{
 };
 
 const PIPE_PREFIX: &str = r"\\.\pipe\fynder-mft-";
-const HEADER: &[u8; 8] = b"SFMFT\0\x01\0";
-/// id, parent, flags, presence, size, modified
-const FIXED: usize = 8 + 8 + 1 + 1 + 8 + 8;
+const HEADER: &[u8; 8] = b"SFMFT\0\x02\0";
+/// id, parent, flags, presence, size, modified, security id
+const FIXED: usize = 8 + 8 + 1 + 1 + 8 + 8 + 4;
 const MAX_NAME: usize = 255;
 const MAX_ENTRIES: u64 = 100_000_000;
 
@@ -78,7 +85,7 @@ impl<'a, W: Write> Encoder<'a, W> {
         Ok(Encoder { out, count: 0, error: None, stop })
     }
 
-    fn entry(&mut self, e: RawEntry<'_>) -> io::Result<()> {
+    fn entry(&mut self, e: RawEntry<'_>, security: u32) -> io::Result<()> {
         let mut b = [0u8; 2 + FIXED + MAX_NAME * 2];
         let len = FIXED + e.name.len() * 2;
         b[0..2].copy_from_slice(&(len as u16).to_le_bytes());
@@ -88,7 +95,8 @@ impl<'a, W: Write> Encoder<'a, W> {
         b[19] = u8::from(e.size.is_some()) | u8::from(e.modified.is_some()) << 1;
         b[20..28].copy_from_slice(&e.size.unwrap_or(0).to_le_bytes());
         b[28..36].copy_from_slice(&e.modified.unwrap_or(0).to_le_bytes());
-        for (d, u) in b[36..].as_chunks_mut::<2>().0.iter_mut().zip(e.name) {
+        b[36..40].copy_from_slice(&security.to_le_bytes());
+        for (d, u) in b[40..].as_chunks_mut::<2>().0.iter_mut().zip(e.name) {
             *d = u.to_le_bytes();
         }
         self.out.write_all(&b[..2 + len])
@@ -110,12 +118,12 @@ impl<'a, W: Write> Encoder<'a, W> {
     }
 }
 
-impl<W: Write> EntrySink for Encoder<'_, W> {
-    fn push(&mut self, e: RawEntry<'_>) {
+impl<W: Write> RecordSink for Encoder<'_, W> {
+    fn push(&mut self, e: RawEntry<'_>, security: u32) {
         if self.error.is_some() || e.name.is_empty() || e.name.len() > MAX_NAME {
             return;
         }
-        match self.entry(e) {
+        match self.entry(e, security) {
             Ok(()) => self.count += 1,
             Err(e) => {
                 self.error = Some(e);
@@ -140,10 +148,11 @@ fn boolean(input: &mut impl Read) -> io::Result<bool> {
 }
 
 /// Decodes a helper stream, which is untrusted input. Any malformed, truncated or trailing byte is
-/// an error, so the caller keeps its previous index.
+/// an error, so the caller keeps its previous index. Entries whose name can not be valid are skipped:
+/// a damaged or oddly made volume has some.
 fn decode(
     mut input: impl Read,
-    sink: &mut dyn EntrySink,
+    sink: &mut dyn RecordSink,
     progress: &dyn Fn(u64),
     cancel: &CancelToken,
 ) -> io::Result<ScanOutcome> {
@@ -168,24 +177,19 @@ fn decode(
         let [flags, has] = take(&mut b)?;
         let size = u64::from_le_bytes(take(&mut b)?);
         let modified = i64::from_le_bytes(take(&mut b)?);
+        let security = u32::from_le_bytes(take(&mut b)?);
         if flags & !0x1F != 0 || has > 3 {
             return Err(invalid("entry flags"));
         }
         let units = &mut name[..(len - FIXED) / 2];
         for (u, c) in units.iter_mut().zip(b.as_chunks::<2>().0) {
             *u = u16::from_le_bytes(*c);
-            if *u == 0 || *u == u16::from(b'\\') || *u == u16::from(b'/') {
-                return Err(invalid("name"));
-            }
         }
-        sink.push(RawEntry {
-            id,
-            parent,
-            name: units,
-            size: (has & 1 != 0).then_some(size),
-            modified: (has & 2 != 0).then_some(modified),
-            flags,
-        });
+        if !units.iter().any(|&u| u == 0 || u == u16::from(b'\\') || u == u16::from(b'/')) {
+            let size = (has & 1 != 0).then_some(size);
+            let modified = (has & 2 != 0).then_some(modified);
+            sink.push(RawEntry { id, parent, name: units, size, modified, flags }, security);
+        }
         count += 1;
         if count.is_multiple_of(50_000) {
             progress(count);
@@ -259,8 +263,15 @@ fn valid_letters(letters: &str) -> bool {
 
 /// Entry point of the elevated copy of the app; `args` is everything after [`HELPER_ARG`]. Call it
 /// before anything else and exit with the result: 0 done, 2 bad arguments, 3 no pipe, 4 the pipe is
-/// not served by this program, 5 a scan failed or was not read to the end, 6 idle for too long.
+/// not served by this program, 5 a scan failed or was not read to the end, 6 idle for too long, 7 the
+/// program folder could not be taken out of the DLL search.
 pub fn helper_main(args: &[String]) -> i32 {
+    // First of all: this process is elevated, and other programs of the user may be able to put a DLL
+    // next to our exe. DLLs that were loaded before `main` are up to the linker (DEPENDENTLOADFLAG).
+    // SAFETY: only changes where later loads look.
+    if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }.is_err() {
+        return 7;
+    }
     let [letters, base] = args else { return 2 };
     if !valid_letters(letters) || !valid_pipe_name(base) {
         return 2;
@@ -290,7 +301,7 @@ impl Write for Counted {
 /// Connects to one volume's pipe and streams the scan into it. Returns the exit code.
 fn serve_volume<F>(letter: char, name: &str, writes: Arc<AtomicU64>, scan: &F) -> i32
 where
-    F: Fn(char, &mut dyn EntrySink, &CancelToken) -> io::Result<ScanOutcome>,
+    F: Fn(char, &mut dyn RecordSink, &CancelToken) -> io::Result<ScanOutcome>,
 {
     // SECURITY_IDENTIFICATION: whoever serves the pipe can not impersonate this elevated process.
     let Ok(pipe) = OpenOptions::new().write(true).security_qos_flags(0x0001_0000).open(name) else {
@@ -325,7 +336,7 @@ where
 /// through for `idle`; the caller then exits the process, which ends the threads still blocked.
 fn serve<F>(letters: &str, base: &str, idle: Duration, scan: F) -> i32
 where
-    F: Fn(char, &mut dyn EntrySink, &CancelToken) -> io::Result<ScanOutcome> + Send + Sync + 'static,
+    F: Fn(char, &mut dyn RecordSink, &CancelToken) -> io::Result<ScanOutcome> + Send + Sync + 'static,
 {
     let scan = Arc::new(scan);
     let writes = Arc::new(AtomicU64::new(0));
@@ -423,10 +434,62 @@ fn exited(process: &OwnedHandle) -> bool {
     unsafe { WaitForSingleObject(handle(process), 0) == WAIT_OBJECT_0 }
 }
 
-/// Starts this exe elevated; shows the UAC prompt and blocks until it is answered.
+/// Whether `file`, with links resolved, is on a fixed drive of this computer.
+fn on_fixed_drive(file: &Path) -> bool {
+    let Ok(real) = file.canonicalize() else { return false };
+    let Some(Component::Prefix(prefix)) = real.components().next() else { return false };
+    let (Prefix::VerbatimDisk(letter) | Prefix::Disk(letter)) = prefix.kind() else { return false };
+    let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    const DRIVE_FIXED: u32 = 3;
+    // SAFETY: `root` is nul terminated and outlives the call.
+    unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) == DRIVE_FIXED }
+}
+
+/// Whether any one of `rights` is granted, or can not be ruled out. Creates and changes nothing.
+fn grants_any(path: &Path, rights: &[u32]) -> bool {
+    const ACCESS_DENIED: i32 = 5;
+    rights.iter().any(|&right| {
+        let opened = OpenOptions::new()
+            .access_mode(right)
+            .share_mode(7)
+            .custom_flags(0x0200_0000) // BACKUP_SEMANTICS, to open folders
+            .open(path);
+        !matches!(opened, Err(e) if e.raw_os_error() == Some(ACCESS_DENIED))
+    })
+}
+
+fn is_protected(exe: &Path) -> bool {
+    const DELETE: u32 = 0x1_0000;
+    const WRITE_DAC: u32 = 0x4_0000;
+    const WRITE_OWNER: u32 = 0x8_0000;
+    // write and append data; for a folder these mean adding files and subfolders
+    const WRITE: u32 = 0x2;
+    const APPEND: u32 = 0x4;
+    const DELETE_CHILD: u32 = 0x40;
+    let Some(folder) = exe.parent() else { return false };
+    !grants_any(exe, &[WRITE, APPEND, DELETE, WRITE_DAC, WRITE_OWNER])
+        && !grants_any(folder, &[WRITE, APPEND, DELETE_CHILD, DELETE, WRITE_DAC, WRITE_OWNER])
+}
+
+/// Whether neither our exe nor its folder can be changed by this unelevated user, and so not by other
+/// programs of the user either. If false, what a turbo scan elevates could have been swapped: the
+/// settings page then recommends the installation for all users. False in an elevated process.
+pub fn exe_is_protected() -> bool {
+    std::env::current_exe().is_ok_and(|exe| is_protected(&exe))
+}
+
+/// Starts this exe elevated; shows the UAC prompt and blocks until it is answered. Refuses, without a
+/// prompt, to elevate a program from a network or removable drive.
 fn launch(parameters: &str) -> io::Result<OwnedHandle> {
     use std::os::windows::ffi::OsStrExt;
-    let exe: Vec<u16> = std::env::current_exe()?.as_os_str().encode_wide().chain([0]).collect();
+    let exe = std::env::current_exe()?;
+    if !on_fixed_drive(&exe) {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "Fynder must be on a fixed drive of this computer for this",
+        ));
+    }
+    let exe: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
     let parameters: Vec<u16> = parameters.encode_utf16().chain([0]).collect();
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -489,7 +552,8 @@ pub struct Session {
 impl Session {
     /// Starts the helper. **Call only from an explicit user action** (a button press): it shows one
     /// UAC prompt and blocks until it is answered. Refusal is `ErrorKind::PermissionDenied`; no,
-    /// repeated or non-letter `volumes` are `ErrorKind::InvalidInput`, without a prompt.
+    /// repeated or non-letter `volumes` are `ErrorKind::InvalidInput`, and an exe that is not on a fixed
+    /// local drive is `ErrorKind::Unsupported`, both without a prompt.
     pub fn start(volumes: &[char]) -> io::Result<Session> {
         Session::with_helper(volumes, |letters, base| launch(&format!("{HELPER_ARG} {letters} {base}")))
     }
@@ -516,14 +580,30 @@ impl Session {
 
     /// Reads one volume's scan; threads for different volumes may call this at the same time. Each
     /// volume can be read once (`InvalidInput` otherwise, or if it was not named at the start).
-    /// Cancelling gives `complete: false`. A dead helper or a damaged stream is an error. Names are
-    /// not access checked; check them before showing.
+    /// Cancelling gives `complete: false`. A dead helper or a damaged stream is an error.
+    ///
+    /// Folders that this process can not list are marked `flags::UNLISTED` and counted in `skipped`;
+    /// their content is still pushed, and it is the engine's builder that drops it. Any other sink has
+    /// to do the same. It is an error if the root of the volume can not be listed.
     pub fn scan(
         &self,
         volume: char,
         sink: &mut dyn EntrySink,
         progress: &dyn Fn(u64),
         cancel: &CancelToken,
+    ) -> io::Result<ScanOutcome> {
+        let root = gate::open_root(volume);
+        let check = root.map(|root| move |id| gate::listing(&root, id));
+        self.scan_checked(volume, sink, progress, cancel, check)
+    }
+
+    fn scan_checked(
+        &self,
+        volume: char,
+        sink: &mut dyn EntrySink,
+        progress: &dyn Fn(u64),
+        cancel: &CancelToken,
+        check: io::Result<impl Fn(FileId) -> Listing + Sync>,
     ) -> io::Result<ScanOutcome> {
         let volume = volume.to_ascii_uppercase();
         let pipe = self
@@ -538,17 +618,26 @@ impl Session {
         if cancel.is_cancelled() {
             return Ok(cancelled);
         }
-        match receive(&pipe, &self.helper, sink, progress, cancel) {
-            Err(_) if cancel.is_cancelled() => Ok(cancelled),
-            other => other,
+        let check = check?;
+        let mut gate = Gate::new(sink);
+        let outcome = match receive(&pipe, &self.helper, &mut gate, progress, cancel) {
+            Err(_) if cancel.is_cancelled() => return Ok(cancelled),
+            other => other?,
+        };
+        if !outcome.complete {
+            return Ok(outcome);
         }
+        Ok(match gate.finish(&check, cancel) {
+            Some(closed) => ScanOutcome { skipped: outcome.skipped.saturating_add(closed), ..outcome },
+            None => cancelled,
+        })
     }
 }
 
 fn receive(
     pipe: &OwnedHandle,
     helper: &OwnedHandle,
-    sink: &mut dyn EntrySink,
+    sink: &mut dyn RecordSink,
     progress: &dyn Fn(u64),
     cancel: &CancelToken,
 ) -> io::Result<ScanOutcome> {
@@ -590,11 +679,18 @@ mod tests {
     use super::super::testutil::XorShift;
     use super::*;
     use index_engine::provider::OwnedEntry;
+    use search_core::flags;
     use std::thread::JoinHandle;
     use windows::Win32::System::Threading::{SetEvent, PROCESS_SYNCHRONIZE};
 
     #[derive(Default)]
-    struct Collect(Vec<OwnedEntry>);
+    struct Collect(Vec<OwnedEntry>, Vec<u32>);
+    impl RecordSink for Collect {
+        fn push(&mut self, e: RawEntry<'_>, security: u32) {
+            self.1.push(security);
+            EntrySink::push(self, e);
+        }
+    }
     impl EntrySink for Collect {
         fn push(&mut self, e: RawEntry<'_>) {
             self.0.push(OwnedEntry {
@@ -617,6 +713,10 @@ mod tests {
         ]
     }
 
+    fn security_of(id: u64) -> u32 {
+        0xA0B0_0000 + id as u32
+    }
+
     const OUTCOME: ScanOutcome =
         ScanOutcome { cursor: Some(Cursor { journal_id: 9, next: 10 }), complete: true, skipped: 2 };
 
@@ -625,14 +725,8 @@ mod tests {
         let mut out = Vec::new();
         let mut enc = Encoder::new(&mut out, &stop).unwrap();
         for e in entries() {
-            enc.push(RawEntry {
-                id: e.id,
-                parent: e.parent,
-                name: &e.name,
-                size: e.size,
-                modified: e.modified,
-                flags: e.flags,
-            });
+            let OwnedEntry { id, parent, ref name, size, modified, flags } = e;
+            enc.push(RawEntry { id, parent, name, size, modified, flags }, security_of(id));
         }
         enc.finish(outcome).unwrap();
         out
@@ -641,6 +735,7 @@ mod tests {
     fn read(b: &[u8]) -> io::Result<(ScanOutcome, Vec<OwnedEntry>)> {
         let mut got = Collect::default();
         let outcome = decode(b, &mut got, &|_| {}, &CancelToken::never())?;
+        assert!(got.0.iter().zip(&got.1).all(|(e, s)| *s == security_of(e.id)));
         Ok((outcome, got.0))
     }
 
@@ -666,14 +761,21 @@ mod tests {
             read(&b).is_err()
         };
         assert!(corrupt(0, b'X'), "magic");
-        assert!(corrupt(6, 2), "version");
+        assert!(corrupt(6, 1), "version");
         assert!(corrupt(8, 1), "entry length");
         assert!(corrupt(9, 0xFF), "huge entry");
         assert!(corrupt(8 + 2 + 16, 0x80), "flags");
+        assert!(corrupt(8 + 2 + 16, 3 | flags::UNLISTED), "the mark is ours to set");
         assert!(corrupt(good.len() - 8, 3), "count");
-        let mut slash = good.clone();
-        slash[8 + 2 + FIXED..][..2].copy_from_slice(&[b'\\', 0]);
-        assert!(read(&slash).is_err());
+    }
+
+    #[test]
+    fn entries_with_impossible_names_are_skipped() {
+        for unit in [0, b'\\', b'/'] {
+            let mut b = stream(OUTCOME);
+            b[8 + 2 + FIXED..][..2].copy_from_slice(&[unit, 0]);
+            assert_eq!(read(&b).unwrap(), (OUTCOME, entries()[1..].to_vec()));
+        }
     }
 
     #[test]
@@ -681,7 +783,7 @@ mod tests {
         let good = stream(OUTCOME);
         let mut rng = XorShift(0xD1B5_4A32_D192_ED03);
         for _ in 0..200_000 {
-            let _ = read(&rng.mutate(&good));
+            let _ = decode(&rng.mutate(&good)[..], &mut Collect::default(), &|_| {}, &CancelToken::never());
         }
     }
 
@@ -703,7 +805,7 @@ mod tests {
         let stop = CancelSource::default();
         let token = stop.next();
         let mut enc = Encoder::new(Closed(1), &stop).unwrap();
-        enc.push(RawEntry { id: 1, parent: 5, name: &[1], size: None, modified: None, flags: 0 });
+        enc.push(RawEntry { id: 1, parent: 5, name: &[1], size: None, modified: None, flags: 0 }, 0);
         assert!(token.is_cancelled());
         assert!(enc.finish(OUTCOME).is_err());
     }
@@ -754,7 +856,7 @@ mod tests {
     /// A session whose helper is a thread of this process running `scan` instead of reading an MFT.
     fn session<F>(volumes: &[char], idle: Duration, scan: F) -> (Arc<Session>, JoinHandle<i32>)
     where
-        F: Fn(char, &mut dyn EntrySink, &CancelToken) -> io::Result<ScanOutcome> + Send + Sync + 'static,
+        F: Fn(char, &mut dyn RecordSink, &CancelToken) -> io::Result<ScanOutcome> + Send + Sync + 'static,
     {
         let mut helper = None;
         let session = Session::with_helper(volumes, |letters, base| {
@@ -770,15 +872,20 @@ mod tests {
     const MANY: u64 = 150_000;
 
     /// Pushes [`MANY`] entries whose ids carry the volume letter.
-    fn fake_scan(letter: char, sink: &mut dyn EntrySink, cancel: &CancelToken) -> io::Result<ScanOutcome> {
+    fn fake_scan(letter: char, sink: &mut dyn RecordSink, cancel: &CancelToken) -> io::Result<ScanOutcome> {
         for i in 0..MANY {
             if cancel.is_cancelled() {
                 return Ok(ScanOutcome { cursor: None, complete: false, skipped: 0 });
             }
             let id = u64::from(letter) << 32 | i;
-            sink.push(RawEntry { id, parent: 5, name: &[1; 8], size: None, modified: None, flags: 0 });
+            sink.push(RawEntry { id, parent: 5, name: &[1; 8], size: None, modified: None, flags: 0 }, 0);
         }
         Ok(OUTCOME)
+    }
+
+    /// For volumes that need not exist.
+    fn all_open() -> io::Result<fn(FileId) -> Listing> {
+        Ok(|_| Listing::Allowed)
     }
 
     /// Scans on its own thread and checks that only this volume's entries arrived.
@@ -786,7 +893,8 @@ mod tests {
         let session = session.clone();
         std::thread::spawn(move || {
             let mut got = Collect::default();
-            let outcome = session.scan(volume, &mut got, &|_| {}, &CancelToken::never())?;
+            let outcome =
+                session.scan_checked(volume, &mut got, &|_| {}, &CancelToken::never(), all_open())?;
             let letter = u64::from(volume.to_ascii_uppercase());
             assert!(got.0.iter().all(|e| e.id >> 32 == letter));
             Ok((outcome, got.0.len() as u64))
@@ -800,6 +908,59 @@ mod tests {
         assert_eq!(c.join().unwrap().unwrap(), (OUTCOME, MANY));
         assert_eq!(d.join().unwrap().unwrap(), (OUTCOME, MANY));
         assert_eq!(helper.join().unwrap(), 0);
+    }
+
+    #[test]
+    fn folders_that_can_not_be_listed_are_marked() {
+        fn scan(_: char, sink: &mut dyn RecordSink, _: &CancelToken) -> io::Result<ScanOutcome> {
+            let mut push = |id, parent, flags, security| {
+                let e = RawEntry { id, parent, name: &[1], size: None, modified: None, flags };
+                sink.push(e, security);
+            };
+            push(30, 20, 0, 0);
+            push(20, 10, flags::DIR, 7);
+            push(21, 10, flags::DIR, 0);
+            push(10, 5, flags::DIR, 6);
+            Ok(OUTCOME)
+        }
+        let check = |id| if id == 10 { Listing::Allowed } else { Listing::Refused };
+        let (c, helper) = session(&['C'], IDLE, scan);
+        let mut got = Collect::default();
+        let outcome = c.scan_checked('C', &mut got, &|_| {}, &CancelToken::never(), Ok(check)).unwrap();
+        assert_eq!(outcome, ScanOutcome { skipped: OUTCOME.skipped + 2, ..OUTCOME });
+        let marked = flags::DIR | flags::UNLISTED;
+        let seen: Vec<_> = got.0.iter().map(|e| (e.id, e.flags)).collect();
+        assert_eq!(seen, [(30, 0), (20, marked), (21, marked), (10, flags::DIR)]);
+        assert_eq!(helper.join().unwrap(), 0);
+
+        // A volume whose root can not be opened gives nothing at all.
+        let (c, helper) = session(&['C'], IDLE, scan);
+        let mut got = Collect::default();
+        let refused: io::Result<fn(FileId) -> Listing> = Err(io::ErrorKind::PermissionDenied.into());
+        let result = c.scan_checked('C', &mut got, &|_| {}, &CancelToken::never(), refused);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert!(got.0.is_empty());
+        drop(c);
+        helper.join().unwrap();
+    }
+
+    #[test]
+    fn exe_protection_and_drive() {
+        let folder = std::env::temp_dir().join(format!("fynder-exe-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let exe = folder.join("x.exe");
+        std::fs::write(&exe, b"x").unwrap();
+        let (protected, fixed) = (is_protected(&exe), on_fixed_drive(&exe));
+        let left: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name()).collect();
+        let content = std::fs::read(&exe).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(!protected && fixed);
+        assert_eq!((left, content), (vec!["x.exe".into()], b"x".to_vec()), "nothing was changed");
+        if !super::super::is_elevated() {
+            assert!(is_protected(Path::new(r"C:\Windows\System32\notepad.exe")));
+        }
+        assert!(!is_protected(Path::new(r"C:\no\such\file.exe")), "unknown is not protected");
+        assert!(!on_fixed_drive(Path::new(r"C:\no\such\file.exe")));
     }
 
     #[test]
@@ -819,7 +980,8 @@ mod tests {
         let progress = |_| {
             stop.next();
         };
-        let outcome = session.scan('C', &mut Collect::default(), &progress, &token).unwrap();
+        let outcome =
+            session.scan_checked('C', &mut Collect::default(), &progress, &token, all_open()).unwrap();
         assert!(!outcome.complete && outcome.cursor.is_none());
         assert_eq!(d.join().unwrap().unwrap(), (OUTCOME, MANY));
         // the helper's C thread saw the closed pipe
@@ -830,7 +992,7 @@ mod tests {
     fn a_volume_that_dies_midway_is_an_error() {
         let (session, helper) = session(&['C', 'D'], IDLE, |letter, sink, cancel| {
             if letter == 'C' {
-                sink.push(RawEntry { id: 1, parent: 5, name: &[1], size: None, modified: None, flags: 0 });
+                sink.push(RawEntry { id: 1, parent: 5, name: &[1], size: None, modified: None, flags: 0 }, 0);
                 return Err(io::Error::other("disk gone"));
             }
             fake_scan(letter, sink, cancel)

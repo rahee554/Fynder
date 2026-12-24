@@ -485,6 +485,8 @@ struct Worker {
 enum Next {
     Poll,
     Scan(Option<ScanFn>),
+    /// The index is out of date: any scan will do.
+    Refresh,
     Stop,
 }
 
@@ -495,6 +497,7 @@ impl Worker {
             next = match next {
                 Next::Stop => break,
                 Next::Scan(source) => self.scan(source),
+                Next::Refresh => self.scan(None),
                 Next::Poll => self.poll(),
             };
         }
@@ -573,7 +576,7 @@ impl Worker {
                     return None;
                 }
                 self.rules = r;
-                Next::Scan(None)
+                Next::Refresh
             }
             Command::Resume => return None,
             Command::Pause => {
@@ -585,7 +588,7 @@ impl Worker {
                         Ok(Command::Resume) => {
                             self.set(VolumeState::Ready);
                             // The gap is replayed from the journal; without one a scan is needed.
-                            return Some(if self.cursor.is_some() { Next::Poll } else { Next::Scan(None) });
+                            return Some(if self.cursor.is_some() { Next::Poll } else { Next::Refresh });
                         }
                         Ok(Command::Rules(r)) => {
                             // Remember that a scan is due after resuming.
@@ -601,15 +604,24 @@ impl Worker {
         })
     }
 
-    fn scan(&mut self, source: Option<ScanFn>) -> Next {
-        let token = self.volume.interrupt.next();
-        while let Ok(c) = self.inbox.try_recv() {
-            match self.command(c) {
-                Some(Next::Scan(Some(f))) => return Next::Scan(Some(f)),
-                Some(Next::Stop) => return Next::Stop,
-                _ => {}
+    fn scan(&mut self, mut source: Option<ScanFn>) -> Next {
+        // The last scan that was asked for wins. Commands that came after the token have cancelled it,
+        // so it is only good once the inbox was found empty.
+        let token = loop {
+            let token = self.volume.interrupt.next();
+            let mut waiting = false;
+            while let Ok(c) = self.inbox.try_recv() {
+                waiting = true;
+                match self.command(c) {
+                    Some(Next::Scan(wanted)) => source = wanted,
+                    Some(Next::Stop) => return Next::Stop,
+                    _ => {}
+                }
             }
-        }
+            if !waiting {
+                break token;
+            }
+        };
         let started = Instant::now();
         let volume = self.volume.clone();
         volume.scanned.store(0, Relaxed);
@@ -713,7 +725,7 @@ impl Worker {
                     name: e.name.to_vec(),
                     size: e.size,
                     modified: e.modified,
-                    flags: e.flags,
+                    flags: e.flags & !search_core::flags::UNLISTED,
                 }));
             }
         }

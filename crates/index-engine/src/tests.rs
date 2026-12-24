@@ -737,3 +737,107 @@ fn volumes_without_a_journal_rescan_after_restart() {
     wait("old data first, then a rescan", || hits(&e, "beta").len() == 1);
     assert_eq!(s.lock().scans, 2);
 }
+
+#[test]
+fn the_content_of_unlisted_folders_is_dropped() {
+    let dir = TempDir::new();
+    let closed = |id, parent, name: &str| {
+        let e = entry(id, parent, name, true);
+        OwnedEntry { flags: e.flags | flags::UNLISTED, ..e }
+    };
+    // Children come before their parents.
+    let list = [
+        entry(17, 16, "deep.txt", false),
+        entry(16, 15, "listable-below-closed", true),
+        entry(15, 14, "again-below", true),
+        closed(14, 12, "closed-in-closed"),
+        entry(13, 12, "secret.txt", false),
+        closed(12, 10, "closed"),
+        entry(11, 10, "b.txt", false),
+        entry(18, 10, "after", true),
+        entry(19, 18, "c.txt", false),
+        entry(10, ROOT, "users", true),
+        closed(20, ROOT, "last"),
+        entry(21, 20, "secret2.txt", false),
+    ];
+    let mut orders = vec![list.to_vec(), list.iter().rev().cloned().collect()];
+    let mut r = Rng(99);
+    for _ in 0..20 {
+        let mut l = list.to_vec();
+        for i in (1..l.len()).rev() {
+            l.swap(i, r.below(i + 1));
+        }
+        orders.push(l);
+    }
+    let want: BTreeSet<String> =
+        [r"\users", r"\users\b.txt", r"\users\closed", r"\users\after", r"\users\after\c.txt", r"\last"]
+            .map(String::from)
+            .into();
+    for (i, l) in orders.into_iter().enumerate() {
+        let st = build(&dir, i as u32 + 1, collect(l), &Rules::default());
+        assert_eq!(state_paths(&st), want);
+        let v = st.base.view();
+        for node in 0..st.n() {
+            assert_eq!(st.meta(&v, node).flags & flags::UNLISTED, 0, "the mark is not stored");
+        }
+        for secret in ["secret", "deep"] {
+            assert!(find(&st, secret, vec![0], &all()).0.is_empty());
+        }
+    }
+    for file in std::fs::read_dir(&dir.0).unwrap() {
+        let bytes = std::fs::read(file.unwrap().path()).unwrap();
+        assert!(!bytes.windows(6).any(|w| w == b"secret"), "nor are the names");
+    }
+}
+
+#[test]
+fn the_last_scan_command_wins() {
+    let dir = TempDir::new();
+    let s = script([entry(11, ROOT, "alpha.txt", false)]);
+    let e = engine(&dir);
+    let slot = add(&e, "E:", 1, &s, true);
+    wait("ready", || ready(&e, slot));
+    let done =
+        || Ok(ScanOutcome { cursor: Some(Cursor { journal_id: 1, next: 0 }), complete: true, skipped: 0 });
+    let other = |id: u64, name: &'static str| -> crate::ScanFn {
+        Box::new(move |sink, _, _| {
+            push(sink, &entry(id, ROOT, name, false));
+            done()
+        })
+    };
+    // Queues commands while the worker is busy with a scan, then lets it go on.
+    let behind_a_scan = |queue: &dyn Fn()| {
+        let (started, is_started) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        e.scan_with(
+            slot,
+            Box::new(move |sink, _, _| {
+                push(sink, &entry(12, ROOT, "beta.txt", false));
+                started.send(()).unwrap();
+                released.recv().unwrap();
+                done()
+            }),
+        );
+        is_started.recv().unwrap();
+        queue();
+        release.send(()).unwrap();
+    };
+    behind_a_scan(&|| {
+        e.scan_with(slot, other(99, "elevated.txt"));
+        e.rebuild(slot);
+    });
+    wait("the volume's own scan", || s.lock().scans == 2 && hits(&e, "alpha").len() == 1);
+    wait("ready again", || ready(&e, slot));
+    assert!(hits(&e, "elevated").is_empty());
+
+    behind_a_scan(&|| {
+        e.rebuild(slot);
+        e.scan_with(slot, other(99, "elevated.txt"));
+        // Not a scan command: the scan that is due covers it.
+        e.configure(|c| c.exclusions.names.push("node_modules".into()));
+    });
+    wait("the other scan", || hits(&e, "elevated").len() == 1);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(s.lock().scans, 2, "the rebuild was replaced");
+    assert_eq!(hits(&e, "elevated").len(), 1);
+}
