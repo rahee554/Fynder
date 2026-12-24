@@ -141,4 +141,4 @@ Mock data, rendered offscreen by `render_ui`; `@2` is scale factor 2. Shadow and
 | Settings, widget | [general](screenshots/settings-general-light.png), [indexing](screenshots/settings-indexing-light.png), [appearance](screenshots/settings-appearance-dark.png), [about](screenshots/settings-about-dark.png), [widget](screenshots/widget-light@2.png) |
 
 ## Frame times
-@@TIMES@@
+Not measured yet. docs/STATUS.md lists what has been measured.
