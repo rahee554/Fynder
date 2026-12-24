@@ -132,6 +132,10 @@ pub trait Provider: Send {
         cancel: &CancelToken,
     ) -> io::Result<ScanOutcome>;
 
+    /// Told before each scan. True: a usable index is already being searched and the scan only checks
+    /// it, so it should stay in the background (few threads, low I/O priority). Optional.
+    fn quiet(&mut self, _checking_only: bool) {}
+
     /// Waits up to `timeout` for changes after `cursor` and appends them to `out`, oldest first.
     /// Must return early (within ~100 ms) once `cancel` fires. Must not spin or wake periodically
     /// while idle: a provider that sleeps in the kernel asks to be woken with [`on_interrupt`].
