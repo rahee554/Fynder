@@ -87,7 +87,7 @@ Fynder is one small program without a background service. Measured with the rele
     <td>
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/launcher-preview-dark.png">
-        <img src="assets/screenshots/launcher-preview-light.png" alt="A document preview beside the results">
+        <img src="assets/screenshots/launcher-preview-light.png" alt="A picture preview beside the results">
       </picture>
       <br><sub><b>Preview</b> with Alt+P</sub>
     </td>
