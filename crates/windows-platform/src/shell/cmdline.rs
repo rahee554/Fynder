@@ -399,7 +399,7 @@ pub(crate) fn prepare(
     let working_dir = match own_dir {
         // Batch files find programs in the folder they start in. `PathOnly` stops that, but programs
         // that run as administrator do not get this program's environment.
-        dir if batch && action.run_as_admin && dir.is_none_or(|d| has_placeholder(d)) => Some(system_dir()),
+        dir if batch && action.run_as_admin && dir.is_none_or(has_placeholder) => Some(system_dir()),
         Some(dir) => Some(PathBuf::from(expand(dir, targets, ctx)?)),
         None => targets.first().and_then(|t| t.parent()).map(Path::to_path_buf),
     };

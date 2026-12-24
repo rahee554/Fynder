@@ -1,0 +1,3 @@
+# The C runtime is linked in, so that fynder.exe starts on a Windows without the Visual C++ package.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
