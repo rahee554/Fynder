@@ -14,7 +14,7 @@ States (as defined here):
 - **Merged**: committed and merged, with targeted tests passing at that commit (or, for installer and docs, the files exist and are built).
 - **Verified**: reviewed, and the behaviour was run on a real Windows desktop.
 
-Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 105-item sample index. Not tested live: Explorer type-to-search, Quick Switch in real dialogs, double Ctrl, drag and drop, screen reader, IME, touch.
+Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 105-item sample index. Live test = `scripts/test-live.ps1` with real keys on GitHub Actions (SF-22). Not tested live: drag and drop, screen reader, IME, touch.
 
 | ID | Task | Owner | State | Commits | Evidence | Remaining blockers |
 |---|---|---|---|---|---|---|
@@ -26,11 +26,11 @@ Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 10
 | SF-06 | Fallback roots, network, watchers | filesystem | Merged | f443fa3, 11f346e | walker timings (STATUS) | SF-16a/16b low items; offline folder not searchable after restart (SF-19 M5) |
 | SF-07 | Launcher design and tokens | ui-designer | Merged | 4952f8b ... 034eefe, 5757358 | three critique rounds on renders; live run of the windows | screen reader, IME, touch not tested |
 | SF-08 | Slint launcher and deep search | ui-builder | Verified | a5ae8e7, ea8d95d, 82878fb, 18fa02d, 14805d3 | live run at 9b8c972: launcher, arrow keys, settings (9 pages), Alt+F4 recovery, Ctrl+F deep search with results; SF-19 round 2 review | SF-19 round 2 N1, N5, N6 fix claimed in 18fa02d, not re-reviewed |
-| SF-09 | Hotkey, tray, singleton, widget | windows-shell | Merged | f95ac9e, 5926e33, 92f8274, e574104 | live run: tray menu opens on the context-menu message, Esc closes, tray > Settings, second start shows launcher | double Ctrl not run live; widget not run live |
-| SF-10 | Explorer and Quick Switch | explorer | Merged | ce4a83d, bd3aa01 | none live | type-to-search and Quick Switch not run on Windows |
+| SF-09 | Hotkey, tray, singleton, widget | windows-shell | Merged | f95ac9e, 5926e33, 92f8274, e574104 | live run: tray menu opens on the context-menu message, Esc closes, tray > Settings, second start shows launcher | widget not run live |
+| SF-10 | Explorer and Quick Switch | explorer | Merged | ce4a83d, bd3aa01 | live test (SF-22) | Explorer tabs of Windows 11 not run |
 | SF-11 | Apps, actions, preview | actions | Merged | 9970829, db8dfbf, 81da7a7 | SF-16a re-review and round 3 (no High or Medium open) | low findings open (SF-16a round 3) |
 | SF-12 | Settings, history, privacy | settings | Merged | 223e4ff, cda8d15, 4b2c8e5 | launcher-core 89 passed at 4b2c8e5; settings window live run | none known |
-| SF-13 | Integration vertical slice | integrator | Merged | 1d3277e, f8c6336, a5ae8e7, 14805d3, e6a47f5 | live run at 9b8c972; SF-19 round 2 review | Explorer and dialog paths not run live; a38b67c was noted as not compiling after its merge (fixed by 0e39a9c, not checked) |
+| SF-13 | Integration vertical slice | integrator | Merged | 1d3277e, f8c6336, a5ae8e7, 14805d3, e6a47f5 | live run at 9b8c972; SF-19 round 2 review | a38b67c was noted as not compiling after its merge (fixed by 0e39a9c, not checked) |
 | SF-14 | Fixtures and property tests | test-writer | Planned | none tagged | tests sit in SF-02 and SF-04 commits | no dedicated task output |
 | SF-15 | Performance benchmarks | benchmark | Merged | 4af126b, c9ab7f6 | three runs at 100k, 1M and 5M on GitHub, all targets for searches met; real drives measured (STATUS) | time until a window is drawn not measured |
 | SF-16 | Security review and fixes | security-reviewer | In progress | b43e9e5, 81da7a7, 0b0e10c, 4b2c8e5, 2f6e5d0, 96756b7, e574104, 92f8274 | rounds 1 to 3 (docs/reviews); no High, critical or Medium open per SF-16a round 3 | fixes of the last low findings not looked at by a reviewer; R1 accepted (DECISIONS) |
@@ -38,16 +38,19 @@ Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 10
 | SF-17a | Lean index: build in pieces, compare instead of rebuild | storage | Merged | ecafd81, d2cc570, 867719f | reviewed twice, no lost entries; index-engine 42 passed; measurements in STATUS | one low finding accepted (DECISIONS) |
 | SF-17b | One scan per physical disk, quiet checks | filesystem | Merged | 54497fc | reviewed; windows-platform 159 passed, 19 ignored | first scan of a slow hard disk takes long; the turbo scan is the fast way |
 | SF-18 | Windows packaging and smoke | packaging | Merged | 56adf8d, 5501937, d749523, 78f7e09, 663062f, 55daa15, b3d9d88, 026e3f4, f0d0f93 | installed, started, upgraded and removed on GitHub Actions at f0d0f93; security review with no blocker left | not tried on a personal PC or as a standard user; no code signing |
-| SF-19 | Final critique and release gates | coordinator | In progress | review rounds 1 and 2 (docs/reviews) | round 2: no open H or M in the code at 14805d3, except as listed in SF-08 | round 2 N1 (medium) and N2 to N7 (low) fixed in 9c1e6fa and 18fa02d, not looked at by a reviewer |
+| SF-19 | Final critique and release gates | coordinator | Merged | review rounds 1 to 3 (docs/reviews), fixes 846216b, c668ffc, 807ff09 | round 3: 0.1.0 may be released; its medium finding and seven of ten low ones are fixed | L3, L9, L10 (STATUS); the last fixes were not looked at by a second reviewer |
 | SF-20 | Brand, logo, landing page | ui-designer | Merged | c0d439b, 9452cc8, fd0a124, f329f26 | files only | owner chose the folder-with-lens logo (f329f26) |
-| SF-21 | Open-source project files and CI | coordinator | Merged | 93fd60f, 9802646 | files only; CI not run here | none recorded |
+| SF-21 | Open-source project files and CI | coordinator | Merged | 93fd60f, 9802646 | CI and Release workflows run on GitHub | none recorded |
+| SF-22 | Live test with real keys and clicks | windows-shell | Merged | ac7b025, f22ae25, 1ff25da, f3dfea2, 39185f5, 403bbbe, a2a82a0, 09d36e6 | five groups, all passed on GitHub (STATUS). It found and fixed: double Ctrl did nothing in Fynder's own windows, a slow Explorer got a second window, Show in folder did not select the file | runs on Windows Server 2025 only |
+| SF-23 | Texts of README and website | docs-writer | Merged | 7a9d125, fae028d, a8517e4 | pictures looked at | none known |
 
 ## Release 0.1.0 gates
-- Tests, clippy, formatting: passed on GitHub Actions at 0c17e60 (whole workspace); 341 passed, 0 failed, 20 ignored in the last local run. The Release workflow repeats them on the tagged commit and publishes only if they pass.
+- Tests, clippy, formatting: passed on GitHub Actions at 0109fda (whole workspace); 341 passed, 0 failed, 20 ignored in the last local run. The Release workflow repeats them on the tagged commit and publishes only if they pass.
 - Real drives: 8 to 21 MB in the tray and 27 MB in deep search with 7.4 million items (STATUS).
 - Installer: built and tested by the Release workflow from the tagged commit.
 - Security: no critical, high or medium finding open in the program or in setup. Tags are not protected (STATUS).
-- Not done: installer as a standard user and on a personal PC, Explorer typing, double Ctrl and Quick Switch by hand, turbo scan with a real administrator prompt, screen reader and IME tests, code signing.
+- Keyboard, Explorer, dialogs and tray: live test passed on GitHub Actions at 21533d9 (STATUS).
+- Not done: installer as a standard user and on a personal PC, turbo scan with a real administrator prompt, screen reader and IME tests, code signing.
 
 ## File ownership
 | Task | Owned paths |

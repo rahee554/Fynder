@@ -51,7 +51,7 @@ Grammar checked against `crates/search-core/src/parser.rs` at 96756b7. Items mar
 - No regex.
 
 ## Query pipeline (current shape)
-Parse, then scan the partitions that the scope selects, then score, then return the best hits. What an offline drive or share shows is not verified on Windows; SF-19 M5 describes an offline extra folder losing its index (fix claimed in 59fd4b6). A rescan can be lost (SF-19 H3, open).
+Parse, then scan the partitions that the scope selects, then score, then return the best hits. What an offline drive or share shows is not verified on Windows. An offline extra folder keeps its index, but is not searchable after a restart until it is back (SF-19 M5).
 
 **Target, not met or not checked:**
 - Top 8 to 12 results shown immediately and incremental display.
