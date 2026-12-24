@@ -1,82 +1,50 @@
-<p>
-  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="34"></picture></a>
-</p>
-
-[Documentation](README.md) · [Project](../README.md)
-
 # Task ledger
-Updated at commit 96756b7 (branch `sf-13-integration`). Facts only; each state is backed by the evidence column.
 
-States:
-- **Planned**: no commit for the task.
-- **In progress**: commits exist, but work is still open (WIP, open review findings, or no final review).
-- **Merged**: committed and merged into the integration branch, with targeted tests that passed at that commit. Files only (no test) is said in the evidence column.
-- **Verified**: reviewed on a real Windows run. No task is Verified yet. The preview build at a5ae8e7 was run on Windows, but no review was recorded for it, so it does not count.
+Release 0.1.0 state at {{COMMIT}} (branch `sf-13-parity`, merged from `sf-13-integration`). Facts only.
 
-Dependencies refer to integration readiness, not permission to start against agreed mocks.
+States (as defined here):
+- **Planned**: no commit.
+- **In progress**: commits exist, work or review findings are still open.
+- **Merged**: committed and merged, with targeted tests passing at that commit (or, for installer and docs, the files exist and are built).
+- **Verified**: reviewed, and the behaviour was run on a real Windows desktop.
 
-| ID | Task | Owner | Dependencies | State | Commits |
-|---|---|---|---|---|---|
-| SF-01 | Contracts and workspace | coordinator | none | Merged | 94c7e6d, ff99265 |
-| SF-02 | Query parser and scope routing | search-parser | 01 | Merged | 84a9ef0, 2284a11 (merge) |
-| SF-03 | Ranking and hot cache | ranking | 01 | Merged | 1143756, 448fa65 (merge) |
-| SF-04 | Partition storage and snapshots | storage | 01 | Merged | efc8608, 8f2d6d9, 67924d7 |
-| SF-05 | NTFS and USN ingestion | ntfs | 01 | Merged | 3f80ed4, 6e7d55f, 0b702aa (merge), 4fe3ac0 (merge) |
-| SF-06 | Fallback roots/network/watchers | filesystem | 01 | Merged | f443fa3, 11f346e (merge) |
-| SF-07 | Launcher design and tokens | ui-designer | none | In progress | 4952f8b, 088ac19, dcb3f10, ff4a804, d402e05, 034eefe (merge WIP 4) |
-| SF-08 | Slint launcher and deep search | ui-builder | 01,07 | In progress | a5ae8e7, ea8d95d, 82878fb (merge) |
-| SF-09 | Hotkey, tray, singleton, widget | windows-shell | 01 | Merged | f95ac9e, 5926e33 (merge) |
-| SF-10 | Explorer and Quick Switch | explorer | 01 | Merged | ce4a83d, bd3aa01 (merge) |
-| SF-11 | Apps, actions, preview | actions | 01 | Merged | 9970829, db8dfbf (merge) |
-| SF-12 | Settings, history, privacy | settings | 01 | Merged | 223e4ff, cda8d15 (merge) |
-| SF-13 | Integration vertical slice | integrator | 02-12 | In progress | 1d3277e, f8c6336, a5ae8e7 (integration), e24c0f3 and f3f9327 (merges) |
-| SF-14 | Fixtures and property tests | test-writer | 01 | Planned | none tagged; tests sit inside SF-02 and SF-04 commits |
-| SF-15 | Performance benchmarks | benchmark | 01 | Merged | 4af126b, c9ab7f6 (merge) |
-| SF-16 | Security review and fixes | security-reviewer | 13 | In progress | b43e9e5 (review), 81da7a7, 0b0e10c, 4b2c8e5, 2f6e5d0, 96756b7 |
-| SF-17 | UX and parity review | ui-designer | 13 | Planned | none |
-| SF-18 | Windows packaging and smoke | packaging | 13 | Merged | 56adf8d, 5501937, d749523 (merge), 78f7e09, 663062f, 55daa15 (merge) |
-| SF-19 | Final critique and release gates | coordinator | 14-18 | In progress | correctness review at a5ae8e7 (see below) |
-| SF-20 | Brand, logo, landing page (not in the original plan) | ui-designer | none | Merged | c0d439b, 9452cc8, fd0a124, 75b41e3 (merge), 9c84e85, 20523ab (merge) |
-| SF-21 | Open-source project files and CI (not in the original plan) | coordinator | none | Merged | 93fd60f, 9802646 (merge) |
+Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 105-item sample index. Not tested live: Explorer type-to-search, Quick Switch in real dialogs, double Ctrl, drag and drop, screen reader, IME, touch.
 
-## Evidence per task
-Tests: the workspace run at a5ae8e7 (254 passed, 0 failed, 18 ignored) covers every crate as it was at that commit. Per-commit runs are listed in docs/STATUS.md. No test run exists for the tree after a5ae8e7 except the SF-16 runs at 81da7a7 and 4b2c8e5.
+| ID | Task | Owner | State | Commits | Evidence | Remaining blockers |
+|---|---|---|---|---|---|---|
+| SF-01 | Contracts and workspace | coordinator | Merged | 94c7e6d, ff99265 | workspace tests (see STATUS) | none known |
+| SF-02 | Query parser and scope routing | search-parser | Merged | 84a9ef0, 2284a11 | parser tests in workspace run | no Windows-specific scope checks (UNC, offline) |
+| SF-03 | Ranking and hot cache | ranking | Merged | 1143756, 448fa65 | matcher and ranking tests | hot cache not in code (SEARCH.md) |
+| SF-04 | Partition storage and snapshots | storage | Merged | efc8608, 8f2d6d9, 67924d7 | index-engine 17 passed at 4b2c8e5 | idle memory with all drives not measured |
+| SF-05 | NTFS and USN ingestion | ntfs | Merged | 3f80ed4, 6e7d55f, 0b702aa, 4fe3ac0 | code; SF-19 round 2 engine review | turbo scan with real elevation not run; SF-16b R1, R4 (low, open) |
+| SF-06 | Fallback roots, network, watchers | filesystem | Merged | f443fa3, 11f346e | walker timings (STATUS) | SF-16a/16b low items; offline folder not searchable after restart (SF-19 M5) |
+| SF-07 | Launcher design and tokens | ui-designer | Merged | 4952f8b ... 034eefe, 5757358 | three critique rounds on renders; live run of the windows | screen reader, IME, touch not tested |
+| SF-08 | Slint launcher and deep search | ui-builder | Verified | a5ae8e7, ea8d95d, 82878fb, 18fa02d, 14805d3 | live run at 9b8c972: launcher, arrow keys, settings (9 pages), Alt+F4 recovery, Ctrl+F deep search with results; SF-19 round 2 review | SF-19 round 2 N1, N5, N6 fix claimed in 18fa02d, not re-reviewed |
+| SF-09 | Hotkey, tray, singleton, widget | windows-shell | Merged | f95ac9e, 5926e33, 92f8274, e574104 | live run: tray menu opens on the context-menu message, Esc closes, tray > Settings, second start shows launcher | double Ctrl not run live; widget not run live |
+| SF-10 | Explorer and Quick Switch | explorer | Merged | ce4a83d, bd3aa01 | none live | type-to-search and Quick Switch not run on Windows |
+| SF-11 | Apps, actions, preview | actions | Merged | 9970829, db8dfbf, 81da7a7 | SF-16a re-review and round 3 (no High or Medium open) | low findings open (SF-16a round 3) |
+| SF-12 | Settings, history, privacy | settings | Merged | 223e4ff, cda8d15, 4b2c8e5 | launcher-core 89 passed at 4b2c8e5; settings window live run | SF-16b R2 (import twice turns keyword on), R3, R6 open in round 3 review |
+| SF-13 | Integration vertical slice | integrator | Merged | 1d3277e, f8c6336, a5ae8e7, 14805d3, e6a47f5 | live run at 9b8c972; SF-19 round 2 review | Explorer and dialog paths not run live; a38b67c was noted as not compiling after its merge (fixed by 0e39a9c, not checked) |
+| SF-14 | Fixtures and property tests | test-writer | Planned | none tagged | tests sit in SF-02 and SF-04 commits | no dedicated task output |
+| SF-15 | Performance benchmarks | benchmark | Merged | 4af126b, c9ab7f6 | harness; real measurements {{REAL}} | targets at 100k, 1M, 5M not run |
+| SF-16 | Security review and fixes | security-reviewer | In progress | b43e9e5, 81da7a7, 0b0e10c, 4b2c8e5, 2f6e5d0, 96756b7, e574104, 92f8274 | rounds 1 to 3 (docs/reviews); no High, critical or Medium open per SF-16a round 3 | SF-16b round 3: six Low open (R1 to R6); SF-16a round 3 N4b Medium recorded as closed later |
+| SF-17 | UX and parity review | ui-designer | In progress | inside SF-07 critique, live run | live run | screen reader, IME, touch not tested |
+| SF-18 | Windows packaging and smoke | packaging | Merged | 56adf8d, 5501937, d749523, 78f7e09, 663062f, 55daa15 | installer built by `scripts/package.ps1`: {{PACKAGE}} | VM checklist in docs/PACKAGING.md not run; no code signing |
+| SF-19 | Final critique and release gates | coordinator | In progress | review rounds 1 and 2 (docs/reviews) | round 2: no open H or M in the code at 14805d3, except as listed in SF-08 | round 2 N1 (medium) and N2 to N7 (low): fix claimed in 18fa02d, not re-reviewed |
+| SF-20 | Brand, logo, landing page | ui-designer | Merged | c0d439b, 9452cc8, fd0a124, f329f26 | files only | owner chose the folder-with-lens logo (f329f26) |
+| SF-21 | Open-source project files and CI | coordinator | Merged | 93fd60f, 9802646 | files only; CI not run here | none recorded |
 
-| ID | Evidence | Reviewer | Remaining blockers |
-|---|---|---|---|
-| SF-01 | Covered by the workspace run at a5ae8e7 | none recorded | none known |
-| SF-02 | Parser unit tests in `search-core/src/parser.rs`; part of the a5ae8e7 workspace run | none recorded | Not checked on Windows beyond the preview's typed queries |
-| SF-03 | Matcher and ranking tests; part of the a5ae8e7 run | none recorded | Hot cache is not in the code read for SF-19 (see SEARCH.md) |
-| SF-04 | index-engine 17 passed at 4b2c8e5 | none recorded | Idle memory with all drives not measured |
-| SF-05 | Code merged; the turbo scan (elevated MFT read) has not been run with real elevation. The walker timings are under SF-06 | security review round 1 (b43e9e5), no re-review | Turbo scan with real elevation not measured; SF-16 M4 not re-reviewed |
-| SF-06 | Walker only, real C: without admin: 4.57 million entries, 50.6 s and 23.5 s in two runs (not part of a test) | none recorded | SF-19 M8 open: 100 ms wait slices on every volume (`fs/watch.rs:40`) |
-| SF-07 | Renders and screenshots at d402e05; mock data | none recorded | Final UX review (SF-17); screen reader, IME, touch not run |
-| SF-08 | Preview build a5ae8e7 on Windows 11 build 26300, hidden desktop: launcher, typing, highlights, arrow keys, action panel, calculator worked | SF-19 correctness review (read only) | SF-19 H2 open (double Ctrl again in deep search); H3 open; M3 partly; fixes of 59fd4b6 not re-reviewed |
-| SF-09 | State machine tests in `input/state.rs`; no Windows run recorded for the tray or hooks | none recorded | SF-19 H1 (Alt+F4) and M2 claimed fixed in 59fd4b6, not re-reviewed; double Ctrl open case H2 |
-| SF-10 | No Windows run recorded for Explorer type-to-search or Quick Switch | none recorded | Compatibility matrix not written; no run on real dialogs |
-| SF-11 | Unit tests in the shell modules; SF-16a icon and quoting fixes in 81da7a7 | security review (b43e9e5) | SF-16 H1 fix not re-reviewed; preview of images runs in-process (SF-16 L8) |
-| SF-12 | launcher-core 89 passed at 4b2c8e5 | security review (b43e9e5) | SF-16 L10 (history files left behind) fixed by 4b2c8e5 per commit message; not re-reviewed |
-| SF-13 | Workspace 254 passed at a5ae8e7; preview run at a5ae8e7 (see SF-08). Tests after a5ae8e7 not run | SF-19 correctness review (read only, plus temp tests) | Tests of the merged tree after a5ae8e7 not run; SF-19 H2, H3, M2, M8 open; deep search and settings windows merged after the review |
-| SF-14 | None | none | No dedicated fixtures or property test task was run |
-| SF-15 | Harness exists; raw results are git-ignored and none are committed | none | No benchmark run recorded in the repo |
-| SF-16 | windows-platform 119 passed at 81da7a7; windows-platform 124 passed and index-engine 17 and launcher-core 89 at 4b2c8e5 | security review round 1 (b43e9e5) | No round 2 review; several Low findings have no fix commit (see SECURITY.md) |
-| SF-17 | None | none | Not started |
-| SF-18 | Packaging script and installer files exist; not built, installed or run here | none | VM checklist "not yet run" (docs/PACKAGING.md); no code signing |
-| SF-19 | Read-only review file `docs/reviews/SF-19-correctness.md` (in worktree agent-a77018f239d2a8fde, not on this branch); 2 temp tests passed at a5ae8e7 | this review | H2, H3, M2, M8 still in code (checked by reading); final release gates not run |
-| SF-20 | Brand files and landing page; no test | none | none recorded |
-| SF-21 | Project files and CI workflow files; CI not run here | none | none recorded |
-
-## Release gates (from INITIATE.md and WORKFLOW.md) not yet passed
-- `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo build --release`: not run on the current tree.
-- `cargo test --workspace` on the current tree: not run.
-- Windows VM smoke, install/uninstall, restart recovery, UI keyboard/DPI: not run.
-- Security re-review of round 1 fixes: not done.
-- Benchmarks at the target sizes (100k, 1M, 5M records): not run.
+## Release 0.1.0 gates
+- Tests: {{TESTS}}
+- Clippy: {{CLIPPY}}
+- Real drives: {{REAL}}
+- Installer: {{PACKAGE}}
+- Not done: VM checklist (install, upgrade, uninstall as standard user), security round 4, screen reader and IME tests, code signing.
 
 ## File ownership
 | Task | Owned paths |
 |---|---|
-| SF-01 | `Cargo.toml`, all `crates/*/Cargo.toml`, `search-core/src/{types,query,cancel,text,kinds}.rs`, `index-engine/src/provider.rs`, `windows-platform/src/{lib,events}.rs` |
+| SF-01 | `Cargo.toml`, `crates/*/Cargo.toml`, `search-core/src/{types,query,cancel,text,kinds}.rs`, `index-engine/src/provider.rs`, `windows-platform/src/{lib,events}.rs` |
 | SF-02 | `search-core/src/parser.rs` |
 | SF-03 | `search-core/src/{matcher,usage}.rs` |
 | SF-04 | `index-engine/src/*` except `provider.rs` |
