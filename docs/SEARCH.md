@@ -24,13 +24,20 @@ Grammar checked against `crates/search-core/src/parser.rs` at 96756b7. Items mar
 - **Filters** (`key:value`):
   - Kinds: `folder:` (or `dir:`), `file:`, `doc:`, `pic:`, `video:`, `audio:`, and `ext:` with a list such as `ext:rs;toml`.
   - Flags: `app:`, `recent:`, `fav:`. They take no value.
-  - Custom filters: the user can define a keyword (SF-02 added the parser support, for example `src:` mapping to `rs;toml`). No editor was found in the settings window.
+  - Custom filters: a keyword of the user's own that stands for a list of extensions, for example `src:` for `rs;toml`. See "Custom filters" below.
   - Unknown key: the whole word is searched as a literal name. Nothing widens the scope silently.
   - `size:` takes a bare size (`size:10mb`, about 10 % either way), a comparison (`>`, `<`), an exact value (`=10mb`), a range (`1mb..10mb`) and `empty`. Units: `b`, `kb`, `mb`, `gb`, `tb`. A bare number means megabytes. Reversed range ends are swapped.
   - `date:`, `modified:` and `dm:` take `today`, `yesterday`, `week`, `month`, `year`, a year (`2026`), a month (`2026-07`), a day (`2026-07-16`), a relative span (`7d`, `12h`, `2w`, `3m`, `1y`), comparisons, and ranges with `..`. Calendar periods use local time.
   - A value can be a quoted string glued to the key (`ext:"rs"`).
 - Filter names are case insensitive.
 - Input longer than 1024 characters is cut.
+
+## Custom filters
+- Added, changed and removed in Settings, Search, "Custom filters". They are saved in `search.custom_filters`, are part of export and import (an import replaces them), and apply to the next query in the launcher, the Explorer bar and deep search. Deep search also shows one chip for each.
+- Keyword: up to 32 characters without spaces, colons or quotes, not starting with `-`. Refused: a keyword already in the list, a built-in filter word (`folder dir file doc pic video audio app recent fav ext size modified date dm`) and a single letter (`c:` is a drive). A colon typed after the keyword in the editor is dropped.
+- Extensions: separated by `;`, `,` or spaces; `*.rs` and `.rs` mean `rs`. Up to 16 ASCII letters, digits, `.`, `_`, `-`, `+` each. At least one is needed.
+- A settings file can also limit a filter to files or folders (`dirs`) or to folders on disk (`folders`). The editor shows this and keeps it, but can not set it; such a filter may have no extensions.
+- Loading a settings file drops filters that break these rules.
 
 ## Explorer bar order (owner decision, docs/DECISIONS.md)
 - In a folder or on a drive: "This folder", then "This drive", then "Other drives". Each section that has results gets at least two rows.

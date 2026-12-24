@@ -174,6 +174,9 @@ export component SettingsWindow inherits Window {
     in property <[string]> excluded-programs;
     in property <[HotkeyRow]> hotkeys;
     in property <[KeywordRow]> keywords;
+    /// Custom filters: `keyword` without the colon, `name` the extensions (`rs;toml`), `target` what
+    /// else the filter limits.
+    in property <[KeywordRow]> filters;
     in property <Status> status;
     /// Accent presets; the names are read by screen readers.
     in property <[color]> accents: [#3b6ef5, #0f7b8a, #2e8540, #b3541e, #b8336a, #6b5bd2];
@@ -211,6 +214,9 @@ export component SettingsWindow inherits Window {
     callback keyword-saved(index: int, keyword: string, name: string, target: string, web: bool);
     callback keyword-removed(index: int);
     callback keyword-enabled(index: int, on: bool);
+    /// index -1: a new one. Returns why it was refused; empty when it is saved.
+    callback filter-saved(index: int, keyword: string, extensions: string) -> string;
+    callback filter-removed(index: int);
     callback clear-history();
     callback export-settings();
     callback import-settings();
@@ -240,8 +246,11 @@ export component SettingsWindow inherits Window {
     // Editor on the Commands & web page. -2: closed, -1: new.
     property <int> editing: -2;
     property <bool> edit-web: true;
+    // The same for the custom filters on the Search page.
+    property <int> editing-filter: -2;
+    property <string> filter-problem;
 
-    changed page => { flick.content-y = 0px; root.editing = -2; }
+    changed page => { flick.content-y = 0px; root.editing = -2; root.editing-filter = -2; }
 
     FocusScope {
         key-pressed(e) => {
@@ -316,6 +325,96 @@ export component SettingsWindow inherits Window {
                     Setting {
                         title: "Rows in the launcher";
                         Segmented { label: "Rows in the launcher"; options: ["8", "10", "12"]; current <=> root.settings.launcher-rows; chosen => { root.changed(); } }
+                    }
+                    Section {
+                        title: "Custom filters";
+                        detail: "A keyword for a list of file types. With src for rs;toml, \"src: main\" finds main among those files.";
+                        if root.filters.length == 0: Label { text: "No custom filters"; color: Theme.text-dim; }
+                        Rectangle {
+                            property <length> h: 46px * Theme.font-scale;
+                            height: root.filters.length * self.h;
+                            for f[i] in root.filters: Rectangle {
+                                x: 0;
+                                y: i * parent.h;
+                                width: parent.width;
+                                height: parent.h;
+                                Label { x: 0; width: 96px * Theme.font-scale - 8px; text: f.keyword + ":"; font-weight: 600; overflow: elide; }
+                                Label {
+                                    x: 96px * Theme.font-scale;
+                                    y: f.target == "" ? (parent.height - self.height) / 2 : 6px;
+                                    width: parent.width - self.x - 72px * Theme.font-scale;
+                                    height: 18px * Theme.font-scale;
+                                    text: f.name == "" ? "Any type" : f.name;
+                                    overflow: elide;
+                                }
+                                if f.target != "": Label { x: 96px * Theme.font-scale; y: 6px + 18px * Theme.font-scale; width: parent.width - self.x - 72px * Theme.font-scale; height: 16px * Theme.font-scale; text: f.target; color: Theme.text-dim; font-size: Theme.t-caption; overflow: elide; }
+                                HorizontalLayout {
+                                    x: parent.width - self.width;
+                                    width: self.preferred-width;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Button {
+                                            text: "Edit";
+                                            quiet: true;
+                                            clicked => {
+                                                e-filter-keyword.text = f.keyword;
+                                                e-filter-exts.text = f.name;
+                                                filter-editor.open(i);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if root.editing-filter == -2: HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                text: "Add filter";
+                                icon: IconName.plus;
+                                clicked => { e-filter-keyword.text = ""; e-filter-exts.text = ""; filter-editor.open(-1); }
+                            }
+                        }
+                        filter-editor := Rectangle {
+                            visible: root.editing-filter != -2;
+                            height: root.editing-filter != -2 ? filter-ed.preferred-height : 0px;
+                            border-radius: Theme.r-row;
+                            border-width: Theme.high-contrast ? 1px : 0px;
+                            border-color: Theme.line;
+                            background: Theme.base;
+                            function open(index: int) {
+                                root.editing-filter = index;
+                                root.filter-problem = "";
+                                e-filter-keyword.focus();
+                                // The editor ends the page: show all of it.
+                                flick.content-y = min(0px, flick.height - content.preferred-height);
+                            }
+                            function close() {
+                                root.editing-filter = -2;
+                                rail.focus();
+                            }
+                            function save() {
+                                root.filter-problem = root.filter-saved(root.editing-filter, e-filter-keyword.text, e-filter-exts.text);
+                                if (root.filter-problem == "") { self.close(); }
+                                else { flick.content-y = min(0px, flick.height - content.preferred-height); }
+                            }
+                            filter-ed := VerticalLayout {
+                                padding: 14px;
+                                spacing: 10px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    e-filter-keyword := TextField { horizontal-stretch: 0; width: 100px * Theme.font-scale; label: "Keyword"; placeholder: "Keyword"; accepted => { filter-editor.save(); } }
+                                    e-filter-exts := TextField { label: "Extensions"; placeholder: "rs;toml"; accepted => { filter-editor.save(); } }
+                                }
+                                if root.filter-problem != "": Label { text: root.filter-problem; color: Theme.warning; accessible-live-region: polite; wrap: word-wrap; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    Button { text: "Save"; primary: true; clicked => { filter-editor.save(); } }
+                                    Button { text: "Cancel"; clicked => { filter-editor.close(); } }
+                                    if root.editing-filter >= 0: Button { text: "Remove"; danger: true; clicked => { root.filter-removed(root.editing-filter); filter-editor.close(); } }
+                                }
+                            }
+                        }
                     }
                 }
 

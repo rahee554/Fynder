@@ -470,6 +470,17 @@ pub fn fill_settings(w: &SettingsWindow) {
         k("maps", "OpenStreetMap", "https://www.openstreetmap.org/search?query={query}", true),
         k("term", "Terminal in folder", "wt.exe -d {query}", false),
     ]));
+    let f = |keyword: &str, exts: &str, limits: &str| KeywordRow {
+        keyword: keyword.into(),
+        name: exts.into(),
+        target: limits.into(),
+        web: false,
+        enabled: true,
+    };
+    w.set_filters(model(vec![
+        f("src", "rs;toml;slint;c;h;cpp;py;js;ts", ""),
+        f("work", "docx;xlsx;pptx;pdf", r"In D:\Work"),
+    ]));
     w.set_status(ready());
     w.set_version(env!("CARGO_PKG_VERSION").into());
     w.set_data_folder(r"C:\Users\sam\AppData\Local\Fynder".into());

@@ -1,7 +1,11 @@
 //! What the settings window shows and does with `Settings`, without any window.
 use launcher_core::commands::BUILTINS;
-use launcher_core::settings::{valid_chord, EnterOnFile, Rgb, Settings, Theme, UserCommand};
+use launcher_core::settings::{
+    check_filter_keyword, clean_extension, valid_chord, EnterOnFile, Rgb, Settings, Theme, UserCommand,
+};
 use launcher_core::web::{host, WebKeyword, QUERY_PLACEHOLDER};
+use search_core::parser::CustomFilter;
+use search_core::text::fold;
 use slint::platform::Key;
 use windows_platform::input::Hotkey;
 
@@ -512,6 +516,70 @@ pub fn enable_keyword(s: &mut Settings, index: usize, on: bool) {
     }
 }
 
+// Custom filters ------------------------------------------------------------------------------------
+
+/// `name` is the list of extensions, `target` what else the filter limits (only files can say that:
+/// the editor keeps it as it is).
+pub fn filter_rows(s: &Settings) -> Vec<KeywordRow> {
+    let row = |f: &CustomFilter| {
+        let kind = f.dirs.map(|dirs| if dirs { "Folders only" } else { "Files only" }.to_string());
+        let place = (!f.folders.is_empty()).then(|| format!("In {}", f.folders.join(", ")));
+        KeywordRow {
+            keyword: f.keyword.as_str().into(),
+            name: f.exts.join(";").into(),
+            target: kind.into_iter().chain(place).collect::<Vec<_>>().join(". ").into(),
+            web: false,
+            enabled: true,
+        }
+    };
+    s.search.custom_filters.iter().map(row).collect()
+}
+
+/// Adds (`index` -1) or changes a filter. On an error `s` is untouched.
+pub fn save_filter(s: &mut Settings, index: i32, keyword: &str, exts: &str) -> Result<(), &'static str> {
+    let filters = &s.search.custom_filters;
+    let old = usize::try_from(index).ok().filter(|&i| i < filters.len());
+    // `src:` is how it is typed in the search field, so the colon may be typed here too.
+    let keyword = keyword.trim();
+    let keyword = fold(keyword.strip_suffix(':').unwrap_or(keyword));
+    if keyword.is_empty() {
+        return Err("Enter a keyword");
+    }
+    check_filter_keyword(&keyword)?;
+    if filters.iter().enumerate().any(|(i, f)| Some(i) != old && fold(&f.keyword) == keyword) {
+        return Err("This keyword is taken");
+    }
+    let mut list: Vec<String> = Vec::new();
+    for word in exts.split(|c: char| c == ';' || c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()) {
+        let ext = clean_extension(word).ok_or("Type extensions such as rs;toml")?;
+        if !list.contains(&ext) {
+            list.push(ext);
+        }
+    }
+    let previous = old.map(|i| &filters[i]);
+    // A filter from a file may limit folders only, without a list.
+    if list.is_empty() && previous.is_none_or(|f| !f.exts.is_empty()) {
+        return Err("Enter at least one extension, such as rs;toml");
+    }
+    let entry = CustomFilter {
+        keyword,
+        exts: list,
+        dirs: previous.and_then(|f| f.dirs),
+        folders: previous.map(|f| f.folders.clone()).unwrap_or_default(),
+    };
+    match old {
+        Some(i) => s.search.custom_filters[i] = entry,
+        None => s.search.custom_filters.push(entry),
+    }
+    Ok(())
+}
+
+pub fn remove_filter(s: &mut Settings, index: usize) {
+    if index < s.search.custom_filters.len() {
+        s.search.custom_filters.remove(index);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -711,5 +779,62 @@ mod tests {
         let (name, target) = (row.name.to_string(), row.target.to_string());
         assert_eq!(save_keyword(&mut s, 0, "g", &name, &target, true), Ok(()));
         assert_eq!(s, Settings::default());
+    }
+
+    #[test]
+    fn custom_filters_are_added_changed_and_removed() {
+        let mut s = Settings::default();
+        assert_eq!(save_filter(&mut s, -1, " SRC: ", "*.rs; .TOML, rs"), Ok(()));
+        assert_eq!(s.search.custom_filters[0].keyword, "src");
+        assert_eq!(s.search.custom_filters[0].exts, ["rs", "toml"]);
+        // Saved settings are not changed again by validation.
+        let before = s.clone();
+        s.validate();
+        assert_eq!(s, before);
+        // Its own keyword is not taken.
+        assert_eq!(save_filter(&mut s, 0, "src", "rs"), Ok(()));
+        let row = &filter_rows(&s)[0];
+        assert_eq!((row.keyword.as_str(), row.name.as_str(), row.target.as_str()), ("src", "rs", ""));
+        remove_filter(&mut s, 5);
+        remove_filter(&mut s, 0);
+        assert_eq!(s, Settings::default());
+    }
+
+    #[test]
+    fn custom_filters_are_checked() {
+        let mut s = Settings::default();
+        save_filter(&mut s, -1, "src", "rs").unwrap();
+        save_filter(&mut s, -1, "cfg", "toml").unwrap();
+        let before = s.clone();
+        for (index, keyword, exts, why) in [
+            (-1, " ", "rs", "Enter a keyword"),
+            (-1, "Src", "c", "This keyword is taken"),
+            (1, "src", "toml", "This keyword is taken"),
+            (-1, "doc", "c", "This keyword is a built-in filter"),
+            (-1, "SIZE:", "c", "This keyword is a built-in filter"),
+            (-1, "d", "c", "One letter and a colon is a drive"),
+            (-1, "a b", "c", "A keyword has up to 32 characters, without spaces, colons or quotes"),
+            (-1, "new", " ; ", "Enter at least one extension, such as rs;toml"),
+            (0, "src", "", "Enter at least one extension, such as rs;toml"),
+            (-1, "new", r"rs;a\b", "Type extensions such as rs;toml"),
+        ] {
+            assert_eq!(save_filter(&mut s, index, keyword, exts), Err(why), "{keyword} {exts}");
+        }
+        assert_eq!(s, before);
+    }
+
+    #[test]
+    fn a_filter_from_a_file_keeps_what_the_editor_does_not_show() {
+        let mut s = Settings::default();
+        s.search.custom_filters.push(CustomFilter {
+            keyword: "work".into(),
+            exts: vec![],
+            dirs: Some(true),
+            folders: vec![r"D:\Work".into()],
+        });
+        assert_eq!(filter_rows(&s)[0].target, r"Folders only. In D:\Work");
+        assert_eq!(save_filter(&mut s, 0, "job", ""), Ok(()));
+        let f = &s.search.custom_filters[0];
+        assert_eq!((f.keyword.as_str(), f.dirs, f.folders.len()), ("job", Some(true), 1));
     }
 }

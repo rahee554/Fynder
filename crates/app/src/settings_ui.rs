@@ -35,6 +35,7 @@ pub struct SettingsUi {
     programs: Rc<VecModel<SharedString>>,
     hotkeys: Rc<VecModel<HotkeyRow>>,
     keywords: Rc<VecModel<KeywordRow>>,
+    filters: Rc<VecModel<KeywordRow>>,
     /// Why the last key press of a hotkey row was not taken.
     rejected: RefCell<[String; 4]>,
     placed: Cell<bool>,
@@ -128,6 +129,7 @@ impl SettingsUi {
             programs: Rc::default(),
             hotkeys: Rc::default(),
             keywords: Rc::default(),
+            filters: Rc::default(),
             rejected: RefCell::default(),
             placed: Cell::new(false),
         };
@@ -138,6 +140,7 @@ impl SettingsUi {
         w.set_excluded_programs(ModelRc::from(ui.programs.clone()));
         w.set_hotkeys(ModelRc::from(ui.hotkeys.clone()));
         w.set_keywords(ModelRc::from(ui.keywords.clone()));
+        w.set_filters(ModelRc::from(ui.filters.clone()));
         let accents: Vec<slint::Color> =
             ACCENTS.iter().map(|&(r, g, b)| slint::Color::from_rgb_u8(r, g, b)).collect();
         w.set_accents(ModelRc::new(VecModel::from(accents)));
@@ -227,6 +230,20 @@ impl SettingsUi {
         });
         w.on_keyword_enabled(|i, on| {
             later(move |app, ui| ui.change(app, |s| model::enable_keyword(s, i as usize, on)))
+        });
+
+        // Checked at once, so that the editor can stay open and say why.
+        let core = self.core.clone();
+        w.on_filter_saved(move |i, keyword, exts| {
+            let mut next = (*core.settings()).clone();
+            if let Err(why) = model::save_filter(&mut next, i, &keyword, &exts) {
+                return why.into();
+            }
+            later(move |app, ui| ui.edit(app, |s| model::save_filter(s, i, &keyword, &exts)));
+            Default::default()
+        });
+        w.on_filter_removed(|i| {
+            later(move |app, ui| ui.change(app, |s| model::remove_filter(s, i as usize)))
         });
 
         w.on_clear_history(|| {
@@ -323,6 +340,7 @@ impl SettingsUi {
         fill(&self.exclusions, strings(model::exclusions(&s)));
         fill(&self.programs, strings(&model::programs(&s)));
         self.fill_keywords(&s);
+        fill(&self.filters, model::filter_rows(&s));
         self.fill_volumes();
     }
 

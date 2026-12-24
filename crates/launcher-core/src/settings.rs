@@ -647,22 +647,45 @@ fn sanitize_paths(paths: &mut Vec<String>) {
     *paths = out;
 }
 
+/// The words the parser reads as its own filters before it looks at custom ones.
+const BUILTIN_FILTERS: [&str; 15] = [
+    "folder", "dir", "file", "doc", "pic", "video", "audio", "app", "recent", "fav", "ext", "size",
+    "modified", "date", "dm",
+];
+
+/// Why `keyword` (without the colon) can not be a custom filter: it could never be typed, or it would
+/// hide a built-in filter or a drive.
+pub fn check_filter_keyword(keyword: &str) -> Result<(), &'static str> {
+    let word = folded(keyword);
+    if !valid_keyword(&word) || word.starts_with('-') || word.contains(['"', '\u{ff1a}']) {
+        Err("A keyword has up to 32 characters, without spaces, colons or quotes")
+    } else if BUILTIN_FILTERS.contains(&word.as_str()) {
+        Err("This keyword is a built-in filter")
+    } else if word.len() == 1 && word.as_bytes()[0].is_ascii_alphabetic() {
+        Err("One letter and a colon is a drive")
+    } else {
+        Ok(())
+    }
+}
+
+/// An extension as a custom filter stores it: `*.RS` is `rs`. `None`: not an extension.
+pub fn clean_extension(text: &str) -> Option<String> {
+    let folded = folded(text);
+    let ext = folded.trim_start_matches(['*', '.']);
+    let fits = !ext.is_empty() && ext.len() <= 16;
+    (fits && ext.chars().all(|c| c.is_ascii_alphanumeric() || "._-+".contains(c))).then(|| ext.to_string())
+}
+
 fn sanitize_filters(filters: &mut Vec<CustomFilter>) {
     for f in filters.iter_mut() {
         f.keyword = folded(&f.keyword);
-        f.exts = f
-            .exts
-            .iter()
-            .map(|e| folded(e).trim_start_matches('.').to_string())
-            .filter(|e| {
-                !e.is_empty() && e.len() <= 16 && e.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
-            })
-            .collect();
+        f.exts = f.exts.iter().filter_map(|e| clean_extension(e)).collect();
         dedupe_by(&mut f.exts, |e| e.clone());
         sanitize_paths(&mut f.folders);
     }
     filters.retain(|f| {
-        valid_keyword(&f.keyword) && (!f.exts.is_empty() || f.dirs.is_some() || !f.folders.is_empty())
+        check_filter_keyword(&f.keyword).is_ok()
+            && (!f.exts.is_empty() || f.dirs.is_some() || !f.folders.is_empty())
     });
     dedupe_by(filters, |f| f.keyword.clone());
     filters.truncate(MAX_ITEMS);
@@ -907,6 +930,48 @@ mod tests {
         assert_eq!(s.search.custom_filters.len(), 1);
         assert_eq!(s.search.custom_filters[0].keyword, "src");
         assert_eq!(s.search.custom_filters[0].exts, vec!["rs"]);
+    }
+
+    fn filter(keyword: &str, ext: &str) -> CustomFilter {
+        CustomFilter { keyword: keyword.into(), exts: vec![ext.into()], dirs: None, folders: vec![] }
+    }
+
+    #[test]
+    fn custom_filters_can_not_hide_a_built_in_or_a_drive() {
+        for name in BUILTIN_FILTERS {
+            // The parser does read the word as its own: a custom filter of that name does nothing.
+            let context = search_core::parser::ParseContext {
+                custom_filters: vec![filter(name, "zzz")],
+                ..Default::default()
+            };
+            let query = search_core::parser::parse(&format!("x {name}:"), &context).unwrap();
+            assert!(!query.filters.exts.iter().any(|e| e == "zzz"), "{name}");
+            assert!(check_filter_keyword(&name.to_uppercase()).is_err(), "{name}");
+        }
+        for bad in ["", "c", "a b", "a:b", "a\u{ff1a}b", "-x", "a\"b"] {
+            assert!(check_filter_keyword(bad).is_err(), "{bad:?}");
+        }
+        for good in ["src", "c++", "3", "docs"] {
+            assert_eq!(check_filter_keyword(good), Ok(()), "{good}");
+        }
+        assert_eq!(clean_extension(" *.C++ ").as_deref(), Some("c++"));
+        assert_eq!(clean_extension("tar.gz").as_deref(), Some("tar.gz"));
+        assert_eq!(clean_extension("a/b"), None);
+    }
+
+    #[test]
+    fn custom_filters_are_saved_exported_imported_and_absent_in_old_files() {
+        let dir = TempDir::new("settings-filters");
+        let path = dir.file("settings.json");
+        fs::write(&path, br#"{"version":1,"search":{"fuzzy":false}}"#).unwrap();
+        let (mut s, note) = Settings::load(&path);
+        assert_eq!(note, LoadNote::Loaded { from_version: 1, migrated: false });
+        assert!(s.search.custom_filters.is_empty() && !s.search.fuzzy);
+
+        s.search.custom_filters = vec![filter("src", "rs")];
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).0, s);
+        assert_eq!(Settings::import_bytes(&s.export_bytes().unwrap()).unwrap(), s);
     }
 
     #[test]

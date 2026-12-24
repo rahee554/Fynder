@@ -89,6 +89,11 @@ impl<W: ComponentHandle> Stage<W> {
         self.window.dispatch_event(WindowEvent::KeyReleased { text });
         slint::platform::update_timers_and_animations();
     }
+    fn scroll(&self, x: f32, y: f32, delta_y: f32) {
+        let position = slint::LogicalPosition::new(x, y);
+        self.window.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y });
+        slint::platform::update_timers_and_animations();
+    }
     /// Long enough for the key hints to appear.
     fn hold_ctrl(&self) {
         self.window.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
@@ -383,9 +388,34 @@ fn settings_states(dir: &Path) {
             s.save(dir, &format!("settings-{page}-{name}"));
         }
     }
+    filter_states(dir);
     let mut w = Stage::new(WidgetWindow::new(), 2.0);
     w.resize(240.0, 40.0);
     w.save(dir, "widget-light@2");
+}
+
+/// The custom filters at the end of the Search page: the list, then the editor refusing an entry.
+fn filter_states(dir: &Path) {
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        for scale in [1.0, 2.0] {
+            let mut s = Stage::new(SettingsWindow::new(), scale);
+            theme(&s.ui, dark);
+            fill_settings(&s.ui);
+            s.ui.on_filter_saved(|_, _, _| "This keyword is a built-in filter".into());
+            s.ui.set_page(1);
+            slint::platform::update_timers_and_animations();
+            s.resize(820.0, 820.0);
+            s.save(dir, &format!("settings-filters-{name}@{scale}"));
+            s.resize(820.0, 600.0);
+            s.draw_all();
+            // Scrolled to the end, "Add filter" is the last thing on the page.
+            s.scroll(500.0, 300.0, -2000.0);
+            s.click(268.0, 556.0);
+            s.key("doc");
+            s.key(Key::Return);
+            s.save(dir, &format!("settings-filter-editor-{name}@{scale}"));
+        }
+    }
 }
 
 type Log = Rc<RefCell<Vec<String>>>;
