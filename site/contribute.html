@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contribute: Fynder</title>
+<meta name="description" content="How to help with Fynder, how the code is laid out, and the licences of the project and of the parts it uses.">
+<link rel="canonical" href="https://rahee554.github.io/Fynder/contribute.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Fynder">
+<meta property="og:title" content="Contribute: Fynder">
+<meta property="og:description" content="How to help with Fynder, how the code is laid out, and the licences of the project and of the parts it uses.">
+<meta property="og:url" content="https://rahee554.github.io/Fynder/contribute.html">
+<meta property="og:image" content="https://rahee554.github.io/Fynder/img/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Fynder. Type a few letters. Open the file.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#2453d6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b3b9b" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="preload" href="fonts/archivo-expanded-bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<div class="field">
+  <header class="top wrap">
+    <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
+    <nav aria-label="Main">
+      <a href="features.html">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contribute.html" aria-current="page">Contribute</a>
+      <a href="https://github.com/rahee554/Fynder">GitHub</a>
+    </nav>
+  </header>
+  <div class="title wrap"><h1>Contribute</h1><p>How to help, how the code is laid out, and the licences.</p></div>
+</div>
+
+<main id="main">
+<div class="wrap doc">
+<nav class="toc" aria-labelledby="toc-h"><h2 id="toc-h">On this page</h2><ul>
+<li><a href="#help">Ways to help</a></li>
+<li><a href="#code">The code</a></li>
+<li><a href="#conduct">Be kind</a></li>
+<li><a href="#licence">Licences</a></li>
+<li><a href="#about">About</a></li>
+</ul></nav>
+<div class="prose">
+<section id="help" aria-labelledby="help-h"><h2 id="help-h">Ways to help</h2>
+<ul class="dots">
+<li><strong>Try it</strong> on your machine and <a href="https://github.com/rahee554/Fynder/issues">report</a> what goes wrong. Odd drives, unusual dialogs, other keyboard layouts and screen readers are worth the most.</li>
+<li><strong>Pick a task</strong> from the <a href="https://github.com/rahee554/Fynder/blob/main/docs/TASKS.md">task list</a> or the issues. For a larger idea, open an issue first.</li>
+<li><strong>Correct a text.</strong> Small fixes to the docs or this site are welcome.</li>
+</ul>
+</section>
+<section id="code" aria-labelledby="code-h"><h2 id="code-h">The code</h2>
+<p>Fynder is a Rust workspace. The parts that matter most have tests that need no window.</p>
+<table><caption>Crates</caption><thead><tr><th scope="col">Crate</th><th scope="col">Does</th></tr></thead><tbody>
+<tr><th scope="row"><code>search-core</code></th><td>Query syntax, matching, ranking, usage history. No input or output, a good place to start</td></tr>
+<tr><th scope="row"><code>index-engine</code></th><td>The index of each drive: snapshots, changes, search</td></tr>
+<tr><th scope="row"><code>launcher-core</code></th><td>Settings, commands, web keywords, calculator</td></tr>
+<tr><th scope="row"><code>windows-platform</code></th><td>Everything that calls Windows: file systems, keyboard, Explorer, shell</td></tr>
+<tr><th scope="row"><code>app</code></th><td>The program and its Slint interface</td></tr>
+<tr><th scope="row"><code>bench</code></th><td>Benchmarks</td></tr>
+</tbody></table>
+<pre tabindex="0" aria-label="Check commands"><code>cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace</code></pre>
+<p>The rest is in the <a href="https://github.com/rahee554/Fynder/blob/main/CONTRIBUTING.md">contributing guide</a>: ground rules, commit style and pull requests. How it all fits together is in <a href="https://github.com/rahee554/Fynder/blob/main/docs/ARCHITECTURE.md">Architecture</a>.</p>
+</section>
+<section id="conduct" aria-labelledby="conduct-h"><h2 id="conduct-h">Be kind</h2>
+<p>The project follows the <a href="https://github.com/rahee554/Fynder/blob/main/CODE_OF_CONDUCT.md">Contributor Covenant</a>.</p>
+</section>
+<section id="licence" aria-labelledby="licence-h"><h2 id="licence-h">Licences</h2>
+<p>Fynder is released under the <a href="https://github.com/rahee554/Fynder/blob/main/LICENSE">MIT licence</a>. You may use, change and share it, also in commercial work, as long as you keep the licence text. Contributions come under the same licence.</p>
+<p>The interface is made with <a href="https://slint.dev">Slint</a>, a toolkit for native interfaces. Slint has its own licences. The headings on this site and the name in the logo are set in Archivo, under the <a href="fonts/OFL.txt">SIL Open Font License 1.1</a>.</p>
+</section>
+<section id="about" aria-labelledby="about-h"><h2 id="about-h">About</h2>
+<p>Fynder is an independent project, started by <a href="https://github.com/rahee554">rahee554</a>. It is not affiliated with Listary, voidtools or Microsoft.</p>
+</section>
+</div>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-row">
+      <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
+      <nav aria-label="Footer">
+      <a href="features.html">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contribute.html">Contribute</a>
+        <a href="https://github.com/rahee554/Fynder">GitHub</a>
+        <a href="https://github.com/rahee554/Fynder/releases">Releases</a>
+        <a href="https://github.com/rahee554/Fynder/issues">Issues</a>
+      </nav>
+    </div>
+    <p>Free and open source under the <a href="https://github.com/rahee554/Fynder/blob/main/LICENSE">MIT licence</a>. The interface is made with <a href="https://slint.dev">Slint</a>. Headings are set in Archivo, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+    <p>Fynder is an independent project, not affiliated with Listary or voidtools. Windows is a trademark of Microsoft.</p>
+  </div>
+</footer>
+</body>
+</html>

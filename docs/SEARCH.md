@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Search specification
 ## Grammar
 `repo` global; `E: repo` and `E:\ repo` drive E only; `E:\Projects repo` directory subtree; `"E:\My Projects" repo` quoted path; `\\server\share repo` configured UNC; `folder: repo`, `file:`, `ext:rs;toml`, `doc:`, `pic:`, `video:`, `audio:`, `recent:`, `fav:`, `app:`, `size:>100MB`, `modified:7d`, `*.pdf`, quoted phrase, negative token `-temp`. Case insensitive Windows matching with original display text; preserve Unicode and non-UTF8 Windows paths internally using OsString/WTF-16 as appropriate. Define precedence: scope AND filters AND positive tokens, then exclude negatives. No regex by default; optional bounded regex in deep mode. Scope recognized only as a drive token or path, never confused with filter prefixes. Drive alone lists suggestions in that scope. `E:repo` is explicitly defined as drive-scoped shorthand, not Windows drive-relative resolution. Unknown filter falls back to literal or clear error, never silently broadens scope. Missing/offline drive gives status, no global fallback. Explicit path scope uses directory boundary, not string prefix. Never access UNC automatically unless enabled.

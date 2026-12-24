@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Windows integration
 NTFS: evaluate FSCTL_ENUM_USN_DATA, FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_USN_JOURNAL; enumerate records through supported APIs, handle versions, bounds and errors, journal ID/reset/wrap, rename pairs, hard links and deleted parents. Save cursor atomically with index commit. If journal missing or permission denied, use permitted directory enumeration + ReadDirectoryChangesW and reconcile overflow. Do not create journal or elevate silently. Raw volume APIs may require admin; optional explicitly installed broker only after security review. Enforce access checks before displaying metadata and at action time; if access cannot be established, omit result. Fallback for FAT/exFAT/network with bounded traversal, watchers where supported, polling backoff, reparse-point loop prevention, disconnect/reconnect. Avoid hydrating cloud placeholders.
 Hotkey: low-level keyboard hook or suitable supported alternative to observe Ctrl press/release only; detect two clean taps within configurable ~350ms, ignore repeats, modifiers/combos, injected events, secure desktop, full-screen exclusions; do not suppress original input; callback posts event and returns immediately. Register configurable fallback chord. Never store general keystrokes. Single instance named mutex scoped to user; focus launcher on active monitor, restore prior focus when appropriate. Tray via Shell_NotifyIcon, TaskbarCreated recovery, native menus.

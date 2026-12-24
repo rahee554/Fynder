@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy and security: Fynder</title>
+<meta name="description" content="What Fynder stores, what its keyboard hook sees, what goes online and how it checks access to files.">
+<link rel="canonical" href="https://rahee554.github.io/Fynder/privacy.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Fynder">
+<meta property="og:title" content="Privacy and security: Fynder">
+<meta property="og:description" content="What Fynder stores, what its keyboard hook sees, what goes online and how it checks access to files.">
+<meta property="og:url" content="https://rahee554.github.io/Fynder/privacy.html">
+<meta property="og:image" content="https://rahee554.github.io/Fynder/img/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Fynder. Type a few letters. Open the file.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#2453d6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b3b9b" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="preload" href="fonts/archivo-expanded-bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<div class="field">
+  <header class="top wrap">
+    <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
+    <nav aria-label="Main">
+      <a href="features.html">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="privacy.html" aria-current="page">Privacy</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contribute.html">Contribute</a>
+      <a href="https://github.com/rahee554/Fynder">GitHub</a>
+    </nav>
+  </header>
+  <div class="title wrap"><h1>Privacy and security</h1><p>What Fynder sees, what it keeps, and what never leaves your computer.</p></div>
+</div>
+
+<main id="main">
+<div class="wrap doc">
+<nav class="toc" aria-labelledby="toc-h"><h2 id="toc-h">On this page</h2><ul>
+<li><a href="#short">In short</a></li>
+<li><a href="#keyboard">What the keyboard hook sees</a></li>
+<li><a href="#stored">What is stored</a></li>
+<li><a href="#network">What goes online</a></li>
+<li><a href="#access">Who sees what</a></li>
+<li><a href="#actions">What it can do to your files</a></li>
+<li><a href="#report">Report a problem</a></li>
+</ul></nav>
+<div class="prose">
+<section id="short" aria-labelledby="short-h"><h2 id="short-h">In short</h2>
+<p>Fynder works on your computer and for you alone. It has no account, no telemetry and no online service. It contains no code that talks to a network service. The only thing that leaves is a web search you start yourself, and that goes through your browser.</p>
+</section>
+<section id="keyboard" aria-labelledby="keyboard-h"><h2 id="keyboard-h">What the keyboard hook sees</h2>
+<p>Two features need to notice keys while another program is in front: the double tap of Ctrl, and typing in Explorer. For this Fynder uses a low-level keyboard hook. You should know what that means.</p>
+<p>Windows calls such a hook for every key press on your desktop. So Fynder <em>could</em> see all of them. This is what it does with them:</p>
+<ul class="dots">
+<li>It checks whether the key belongs to a clean double tap of Ctrl. It remembers when the last tap was, not what you type.</li>
+<li>For a letter or digit, it checks whether a file list has the focus in Explorer, on the desktop or in a file dialog. If not, the key passes on untouched and Fynder turns it into no text.</li>
+<li>If so, that key opens the search bar. Keys go to the bar until it has the focus itself, and then this ends.</li>
+</ul>
+<p>Keys are never logged, stored or sent. Password prompts of Windows run on a separate, secure desktop that no hook can see. Windows also hides the keys typed into programs that run as administrator.</p>
+<p>You can check this: the code is in <a href="https://github.com/rahee554/Fynder/tree/main/crates/windows-platform/src/input"><code>crates/windows-platform/src/input</code></a>. You can turn both features off with <code>hotkeys.double_ctrl</code> and <code>explorer.type_to_search</code> in <a href="docs.html#settings">the settings</a>, and exclude single programs.</p>
+</section>
+<section id="stored" aria-labelledby="stored-h"><h2 id="stored-h">What is stored</h2>
+<p>All of it is in your own user folder, under <code>%LOCALAPPDATA%\Fynder</code>.</p>
+<ul class="dots">
+<li><strong>The index:</strong> names, folders, sizes and dates. Never what is inside a file. A preview reads a file when you open the preview, and does not keep it.</li>
+<li><strong>The history:</strong> which files, folders and apps you opened from Fynder, when, and the search you used. It makes the ranking better. Searches are recorded when you open something, not as you type.</li>
+<li><strong>Settings and favorites.</strong></li>
+</ul>
+<p>Set <code>privacy.history_enabled</code> to <code>false</code> and the history is deleted and no longer kept. Favorites stay.</p>
+</section>
+<section id="network" aria-labelledby="network-h"><h2 id="network-h">What goes online</h2>
+<p>Nothing by itself. There is no update check and no crash report.</p>
+<p>A web keyword such as <code>wiki fjord</code> opens an address in your browser when you press Enter. While you type, nothing is sent and no suggestions are fetched.</p>
+<p>Network folders are read only if you add them. Files that are only in the cloud are listed, but not downloaded by the index or the preview.</p>
+</section>
+<section id="access" aria-labelledby="access-h"><h2 id="access-h">Who sees what</h2>
+<p>The normal scan runs with your own rights. What you can not open in Explorer does not get into your index.</p>
+<p>The optional turbo scan is different. It reads the file table of a drive with administrator rights, after Windows has asked you. That table has the names of all files, also those of other users. So for a drive scanned this way, Fynder checks that you may open the folder, and all folders above it, before it shows a result. If it can not tell, it leaves the result out.</p>
+<p>The helper for that scan ends when the scan is done. No service is installed and nothing keeps running with extra rights.</p>
+</section>
+<section id="actions" aria-labelledby="actions-h"><h2 id="actions-h">What it can do to your files</h2>
+<ul class="dots">
+<li>Delete moves to the Recycle Bin, after a question.</li>
+<li>Shut down, restart and sign out ask first.</li>
+<li>Your own commands get the file as a separate argument. It is not pasted into a command line that a shell would read.</li>
+<li>Settings that you import arrive with their commands and actions switched off.</li>
+<li>Fynder does not load code into other programs.</li>
+</ul>
+</section>
+<section id="report" aria-labelledby="report-h"><h2 id="report-h">Report a problem</h2>
+<p>Fynder is pre-release and has not had its security review yet. If you find a hole, please <a href="https://github.com/rahee554/Fynder/security">report it privately on GitHub</a>, not in a public issue. The <a href="https://github.com/rahee554/Fynder/blob/main/SECURITY.md">security policy</a> says what to include.</p>
+</section>
+</div>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-row">
+      <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
+      <nav aria-label="Footer">
+      <a href="features.html">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contribute.html">Contribute</a>
+        <a href="https://github.com/rahee554/Fynder">GitHub</a>
+        <a href="https://github.com/rahee554/Fynder/releases">Releases</a>
+        <a href="https://github.com/rahee554/Fynder/issues">Issues</a>
+      </nav>
+    </div>
+    <p>Free and open source under the <a href="https://github.com/rahee554/Fynder/blob/main/LICENSE">MIT licence</a>. The interface is made with <a href="https://slint.dev">Slint</a>. Headings are set in Archivo, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+    <p>Fynder is an independent project, not affiliated with Listary or voidtools. Windows is a trademark of Microsoft.</p>
+  </div>
+</footer>
+</body>
+</html>

@@ -1,3 +1,9 @@
+<p>
+  <a href="README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg"><img src="assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Project](README.md) · [Documentation](docs/README.md)
+
 # Code of Conduct
 
 Fynder follows the [Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/). Please read the full text there.

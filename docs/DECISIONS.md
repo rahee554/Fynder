@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Decision log
 - Product name: **Fynder** (owner decision, 2026-12-24; formerly the working name "SwiftFind").
 - Windows x64 first, ARM64 later.

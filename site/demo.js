@@ -303,7 +303,7 @@ function surface(root, kind) {
   function step(d) { const n = box.children.length; if (!n) return; if (menu) act = (act + d + n) % n; else at = (at + d + n) % n; mark(); }
   function openMenu() {
     const e = rows[at]?.entry; if (!e) return;
-    menu = [["Open", "Enter", () => activate()], ["Show in folder", "Ctrl+Enter", () => activate(true)], ["Copy path", "Ctrl+Shift+C", () => `Path copied: ${e.path}`],
+    menu = [["Open", "Enter", () => activate()], ["Show in folder", "Ctrl+Enter", () => activate(true)], ["Copy path", "", () => `Path copied: ${e.path}`],
       ["Copy", "", () => `${e.name} copied.`], ["Cut", "", () => `${e.name} cut.`], ["Open terminal here", "", () => `A terminal would open in ${e.dir ? e.path : e.parent}.`],
       ["Move to Recycle Bin", "", () => `Fynder would ask first, then recycle ${e.name}.`]];
     act = 0; draw();

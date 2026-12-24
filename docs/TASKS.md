@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Task ledger
 States: Planned, In progress, Merged (targeted tests pass), Verified (reviewed on a real Windows run). Dependencies refer to integration readiness, not permission to start against agreed mocks.
 
