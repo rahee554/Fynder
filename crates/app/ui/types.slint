@@ -1,0 +1,159 @@
+// Data that Rust hands to the windows. Strings are ready for display; Slint formats nothing.
+
+export enum IconName {
+    none, search, file, folder, app, globe, calculator, terminal, star, clock, gear, keyboard, drive,
+    palette, shield, info, warning, close, check, plus, chevron-left, chevron-right, chevron-up,
+    chevron-down, copy, cut, trash, eye, open, pause, play, refresh, save, grip,
+}
+
+export enum RowKind { file, folder, app, command, web, calculator }
+
+/// One result in the launcher or the Explorer bar. Every row is selectable: section headings are not
+/// rows but a property of the first row below them, so index N is always result N (Ctrl+N).
+export struct ResultRow {
+    kind: RowKind,
+    /// The name with matched characters marked. Build it with `highlight()` (see examples/support).
+    title: styled-text,
+    /// The plain name: read by screen readers.
+    name: string,
+    /// The folder, split before its last component: `C:\Users\me` + `\Documents`. The head is elided when
+    /// space runs out, the tail stays visible. For non-files put the whole subtitle in `path-head`.
+    path-head: string,
+    path-tail: string,
+    /// Shell icon, at least 32 physical px * scale. Leave empty until loaded: a drawn glyph for `kind` shows.
+    icon: image,
+    /// Short tag at the right, e.g. `Offline`. Empty for none.
+    badge: string,
+    /// Heading above this row; only set on the first row of a section.
+    section: string,
+    /// Number of headings at or above this row (0 when the list has none).
+    sections-above: int,
+}
+
+export struct ActionItem {
+    id: string,
+    label: string,
+    icon: IconName,
+    shortcut: string,
+    /// Draws a hairline above this action.
+    divider: bool,
+    danger: bool,
+}
+
+export struct Modifiers { ctrl: bool, shift: bool, alt: bool }
+
+export enum StatusKind { ready, busy, warning }
+
+/// Index state in a footer.
+export struct Status {
+    kind: StatusKind,
+    text: string,
+    /// 0..1 while indexing with a known total, otherwise negative.
+    progress: float,
+}
+
+/// Shown in place of results. `title` empty = nothing to say.
+export struct Notice { icon: IconName, title: string, detail: string }
+
+export struct Fact { label: string, value: string }
+
+export struct Preview {
+    name: string,
+    kind: string,
+    image: image,
+    /// First lines of a text file. Used when `image` is empty.
+    text: string,
+    facts: [Fact],
+}
+
+// Deep search ---------------------------------------------------------------------------------------
+
+export enum Column { name, folder, size, modified, type }
+
+export struct DeepRow {
+    kind: RowKind,
+    title: styled-text,
+    name: string,
+    folder-head: string,
+    folder-tail: string,
+    icon: image,
+    size: string,
+    modified: string,
+    type: string,
+    selected: bool,
+}
+
+export struct Filter {
+    label: string,
+    /// User-defined filter or saved search: drawn after a gap.
+    custom: bool,
+}
+
+// Settings ------------------------------------------------------------------------------------------
+
+/// Everything on the settings pages that is a plain value.
+export struct SettingsData {
+    // General
+    start-with-windows: bool,
+    double-ctrl: bool,
+    double-ctrl-again-deep: bool,
+    pause-in-fullscreen: bool,
+    close-on-blur: bool,
+    show-widget: bool,
+    // Search
+    fuzzy: bool,
+    pinyin: bool,
+    search-apps: bool,
+    calculator: bool,
+    show-suggestions: bool,
+    /// 0: 8 rows, 1: 10, 2: 12
+    launcher-rows: int,
+    // Explorer
+    type-to-search: bool,
+    type-on-desktop: bool,
+    type-in-dialogs: bool,
+    quick-switch: bool,
+    /// 0: 6 rows, 1: 8, 2: 10
+    bar-rows: int,
+    // Indexing
+    index-removable: bool,
+    // Appearance
+    /// 0: follow Windows, 1: light, 2: dark
+    theme: int,
+    /// 0: the Windows accent, 1..6: `accents` of the settings window
+    accent: int,
+    /// 0: 90 %, 1: 100 %, 2: 115 %, 3: 130 %
+    text-size: int,
+    // Privacy
+    remember-history: bool,
+}
+
+export enum VolumeState { ready, scanning, paused, offline, off }
+
+export struct VolumeRow {
+    name: string,   // `Data (D:)`
+    detail: string, // `NTFS · 412,880 items · updated just now`
+    state: VolumeState,
+    /// 0..1 while scanning, negative when the total is unknown.
+    progress: float,
+}
+
+export struct HotkeyRow {
+    label: string,
+    detail: string,
+    /// Ready for display, `Ctrl+G`. Empty: not set.
+    keys: string,
+    /// Why the combination does not work, e.g. `Used by another program`. Empty: fine.
+    problem: string,
+}
+
+export struct HotkeyModifiers { ctrl: bool, shift: bool, alt: bool, win: bool }
+
+export struct KeywordRow {
+    keyword: string,
+    name: string,
+    /// URL with `{query}` or a command line.
+    target: string,
+    web: bool,
+    enabled: bool,
+}

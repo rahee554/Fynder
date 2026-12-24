@@ -1,0 +1,639 @@
+//! Renders every window and state offscreen to PNG, checks the keyboard flows and contrast ratios, and
+//! measures frame times. Opens no window.
+//!
+//! `cargo run --release -p fynder --example render_ui -- <output folder> [--time-only]`
+slint::include_modules!();
+#[path = "support/mod.rs"]
+mod support;
+
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType, SoftwareRenderer};
+use slint::platform::{Key, Platform, WindowAdapter, WindowEvent};
+use slint::{Color, ComponentHandle, Global, LogicalSize, Model, PhysicalSize, Rgb8Pixel, SharedString};
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Instant;
+use support::*;
+
+thread_local! {
+    static LAST: RefCell<Option<Rc<MinimalSoftwareWindow>>> = const { RefCell::new(None) };
+    static CLOCK: Cell<u64> = const { Cell::new(0) };
+}
+
+struct Offscreen;
+impl Platform for Offscreen {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+        let w = MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer);
+        LAST.with(|l| *l.borrow_mut() = Some(w.clone()));
+        Ok(w)
+    }
+    fn duration_since_start(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(CLOCK.get())
+    }
+}
+
+/// A component with its offscreen window and frame buffer.
+struct Stage<W: ComponentHandle> {
+    ui: W,
+    window: Rc<MinimalSoftwareWindow>,
+    pixels: Vec<Rgb8Pixel>,
+    size: PhysicalSize,
+    scale: f32,
+}
+
+impl<W: ComponentHandle> Stage<W> {
+    fn new(ui: Result<W, slint::PlatformError>, scale: f32) -> Self {
+        let ui = ui.expect("create window");
+        ui.show().expect("show offscreen window");
+        let window = LAST.with(|l| l.borrow_mut().take()).expect("adapter was created");
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+        window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+        Self { ui, window, pixels: Vec::new(), size: PhysicalSize::new(0, 0), scale }
+    }
+    fn resize(&mut self, width: f32, height: f32) {
+        self.window.set_size(LogicalSize::new(width, height));
+        self.size = self.window.size();
+        self.pixels = vec![Rgb8Pixel::default(); (self.size.width * self.size.height) as usize];
+        self.window.request_redraw();
+    }
+    fn draw(&mut self) -> f64 {
+        slint::platform::update_timers_and_animations();
+        let stride = self.size.width as usize;
+        let pixels = &mut self.pixels;
+        let start = Instant::now();
+        self.window.draw_if_needed(|r: &SoftwareRenderer| {
+            r.render(pixels, stride);
+        });
+        start.elapsed().as_secs_f64() * 1000.0
+    }
+    fn save(&mut self, dir: &Path, name: &str) {
+        self.draw();
+        let path = dir.join(format!("{name}.png"));
+        std::fs::write(&path, png(self.size.width, self.size.height, &self.pixels)).expect("write PNG");
+        println!("{} {}x{} @{}", path.display(), self.size.width, self.size.height, self.scale);
+    }
+    fn key(&self, text: impl Into<SharedString>) {
+        let text = text.into();
+        self.window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        self.window.dispatch_event(WindowEvent::KeyReleased { text });
+        slint::platform::update_timers_and_animations();
+    }
+    fn chord(&self, modifier: Key, text: impl Into<SharedString>) {
+        self.window.dispatch_event(WindowEvent::KeyPressed { text: modifier.into() });
+        self.key(text);
+        self.window.dispatch_event(WindowEvent::KeyReleased { text: modifier.into() });
+    }
+    fn click(&self, x: f32, y: f32) {
+        let position = slint::LogicalPosition::new(x, y);
+        let button = slint::platform::PointerEventButton::Left;
+        self.window.dispatch_event(WindowEvent::PointerMoved { position });
+        self.window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        self.window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        self.window.dispatch_event(WindowEvent::PointerExited);
+        // Otherwise the next click counts as a double click.
+        CLOCK.set(CLOCK.get() + 1000);
+    }
+}
+
+/// Launcher height for its content, as laid out by the window itself.
+fn fit(stage: &mut Stage<LauncherWindow>) {
+    let scale = stage.ui.global::<Theme>().get_font_scale();
+    stage.resize(640.0 * scale, stage.ui.get_wanted_height());
+}
+fn fit_bar(stage: &mut Stage<ExplorerBar>) {
+    stage.resize(440.0, stage.ui.get_wanted_height());
+}
+
+fn hit_color<'a, W: ComponentHandle>(ui: &'a W) -> Color
+where
+    Theme<'a>: Global<'a, W>,
+{
+    ui.global::<Theme>().get_text_accent()
+}
+
+fn launcher(dark: bool, scale: f32, query: &str) -> Stage<LauncherWindow> {
+    let s = Stage::new(LauncherWindow::new(), scale);
+    theme(&s.ui, dark);
+    s.ui.set_status(ready());
+    s.ui.invoke_prepare();
+    s.ui.invoke_set_query(query.into(), false);
+    s
+}
+fn set_rows(s: &mut Stage<LauncherWindow>, rows: Vec<ResultRow>) {
+    s.ui.set_rows(model(rows));
+    s.ui.invoke_results_updated(0);
+    fit(s);
+}
+
+fn launcher_states(dir: &Path) {
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        let mut s = launcher(dark, 1.0, "");
+        let hit = hit_color(&s.ui);
+        set_rows(&mut s, suggestions(hit));
+        s.save(dir, &format!("launcher-blank-{name}"));
+
+        for scale in [1.0, 1.5, 2.0] {
+            let mut s = launcher(dark, scale, "report");
+            set_rows(&mut s, files("report", hit, 12));
+            s.save(dir, &format!("launcher-matches-{name}@{scale}"));
+        }
+
+        let mut s = launcher(dark, 1.0, "report");
+        set_rows(&mut s, files("report", hit, 3));
+        s.ui.set_actions(model(actions()));
+        s.chord(Key::Control, "o");
+        assert!(s.ui.get_actions_open());
+        fit(&mut s);
+        s.save(dir, &format!("launcher-actions-{name}"));
+
+        let mut s = launcher(dark, 1.0, "report");
+        set_rows(&mut s, files("report", hit, 8));
+        s.ui.set_preview(preview());
+        s.ui.set_selected(1);
+        s.chord(Key::Alt, "p");
+        assert!(s.ui.get_preview_open());
+        fit(&mut s);
+        s.save(dir, &format!("launcher-preview-{name}"));
+    }
+
+    let mut s = launcher(false, 1.0, "zzyzx plans");
+    s.ui.set_notice(Notice {
+        icon: IconName::Search,
+        title: "No matches".into(),
+        detail: "Check the spelling, or search inside a folder with D:\\Projects plans".into(),
+    });
+    set_rows(&mut s, vec![]);
+    s.save(dir, "launcher-no-results");
+
+    let mut s = launcher(true, 1.0, "budget");
+    s.ui.set_status(busy());
+    s.ui.set_notice(Notice {
+        icon: IconName::Drive,
+        title: "Still reading your drives".into(),
+        detail: "C: is ready and has no match. Results from D: appear here as they are found.".into(),
+    });
+    set_rows(&mut s, vec![]);
+    s.save(dir, "launcher-indexing");
+
+    let mut s = launcher(false, 1.0, "wire");
+    s.ui.set_scope("Projects".into());
+    s.ui.set_status(Status { kind: StatusKind::Warning, text: r"\\nas\shared is offline".into(), progress: -1.0 });
+    let hit = hit_color(&s.ui);
+    let mut rows = vec![
+        row(RowKind::File, "wireframes.fig", r"D:\Projects\tracker\design", "wire", hit),
+        row(RowKind::File, "Wiring diagram.pdf", r"\\nas\shared\Projects\hardware", "wiri", hit),
+        row(RowKind::Folder, "firewire-driver", r"D:\Projects\legacy", "wire", hit),
+    ];
+    rows[1].badge = "Offline".into();
+    set_rows(&mut s, rows);
+    s.save(dir, "launcher-scoped-offline");
+
+    let mut s = launcher(true, 1.0, "12% * 480");
+    set_rows(
+        &mut s,
+        vec![
+            row(RowKind::Calculator, "57.6", "12% * 480. Enter copies the result.", "", hit),
+            row(RowKind::Web, "Search Google for \"12% * 480\"", "Web search", "", hit),
+        ],
+    );
+    s.save(dir, "launcher-calculator");
+
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        let mut s = launcher(dark, 1.0, "2026");
+        let hit = hit_color(&s.ui);
+        let r = |name, folder| row(RowKind::File, name, folder, "2026", hit);
+        let rows = vec![
+            r("Minutes of the extraordinary general meeting of the Northwind steering committee, 14 October 2026, second draft with comments.docx", r"D:\Clients\Northwind Traders International Holdings\Correspondence\Meetings and minutes\2026\October"),
+            r("2026年度事業計画書（最終版）.xlsx", r"D:\共有\経営企画部\予算"),
+            r("تقرير الميزانية 2026.pdf", r"D:\المستندات\المالية"),
+            r("דוח שנתי 2026.docx", r"D:\מסמכים\כספים"),
+            r("*_2026_* __init__ [draft] <b>&amp; `x`.md", r"C:\Users\sam\Documents\edge\cases"),
+            r("Отчёт 2026 – итоги 🎉.pptx", r"C:\Users\sam\Документы"),
+        ];
+        set_rows(&mut s, rows);
+        s.save(dir, &format!("launcher-long-intl-{name}"));
+    }
+
+    let mut s = launcher(true, 1.0, "report");
+    s.ui.global::<Theme>().set_high_contrast(true);
+    let hit = hit_color(&s.ui);
+    set_rows(&mut s, files("report", hit, 5));
+    s.save(dir, "launcher-high-contrast");
+
+    let mut s = launcher(false, 1.0, "report");
+    s.ui.global::<Theme>().set_font_scale(1.3);
+    s.ui.global::<Theme>().set_accent(Color::from_rgb_u8(184, 51, 106));
+    s.ui.set_square_border(true);
+    let hit = hit_color(&s.ui);
+    set_rows(&mut s, files("report", hit, 5));
+    s.save(dir, "launcher-text-130-magenta");
+}
+
+fn bar(dark: bool, scale: f32, query: &str, rows: impl Fn(Color) -> Vec<ResultRow>) -> Stage<ExplorerBar> {
+    let mut s = Stage::new(ExplorerBar::new(), scale);
+    theme(&s.ui, dark);
+    s.ui.set_folder("Northwind".into());
+    s.ui.set_status(ready());
+    s.ui.invoke_prepare();
+    s.ui.invoke_set_query(query.into(), false);
+    s.ui.set_rows(model(rows(hit_color(&s.ui))));
+    s.ui.invoke_results_updated(0);
+    fit_bar(&mut s);
+    s
+}
+fn bar_rows(hit: Color) -> Vec<ResultRow> {
+    let mut rows = files("rep", hit, 8);
+    for r in rows.iter_mut().take(3) {
+        r.path_head = Default::default();
+        r.path_tail = Default::default();
+    }
+    sectioned(rows, &[("This folder", 3), ("Everywhere", 5)])
+}
+
+fn bar_states(dir: &Path) {
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        for scale in [1.0, 2.0] {
+            bar(dark, scale, "rep", bar_rows).save(dir, &format!("bar-8-{name}@{scale}"));
+        }
+        bar(dark, 1.0, "quart", |h| {
+            sectioned(vec![row(RowKind::File, "Quarterly report Q3.docx", "", "quart", h)], &[("This folder", 1)])
+        })
+        .save(dir, &format!("bar-1-{name}"));
+    }
+    let mut s = bar(false, 1.0, "rep", bar_rows);
+    s.ui.set_actions(model(actions()));
+    s.chord(Key::Control, "o");
+    fit_bar(&mut s);
+    s.save(dir, "bar-actions");
+    let mut s = bar(false, 1.0, "qqq", |_| vec![]);
+    s.ui.set_notice(Notice { title: "No matches".into(), ..Default::default() });
+    s.save(dir, "bar-none");
+}
+
+fn deep(dark: bool, scale: f32, count: usize, selected: &[usize]) -> (Stage<DeepSearchWindow>, Rc<LazyRows>) {
+    let mut s = Stage::new(DeepSearchWindow::new(), scale);
+    theme(&s.ui, dark);
+    s.ui.set_filters(filters());
+    s.ui.set_status(ready());
+    s.ui.set_sort_column(Column::Modified);
+    s.ui.set_sort_descending(true);
+    s.ui.set_summary("12,408 results in 6 ms".into());
+    s.ui.invoke_prepare();
+    s.ui.invoke_set_query("report".into(), false);
+    let rows = LazyRows::new(count, "report", hit_color(&s.ui), selected);
+    s.ui.set_rows(rows.clone().into());
+    s.resize(960.0, 620.0);
+    s.ui.invoke_results_updated(selected.last().copied().unwrap_or(0) as i32);
+    (s, rows)
+}
+
+fn deep_states(dir: &Path) {
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        for scale in [1.0, 2.0] {
+            let (mut s, _) = deep(dark, scale, 12_408, &[]);
+            s.save(dir, &format!("deep-{name}@{scale}"));
+            let (mut s, _) = deep(dark, scale, 12_408, &[1]);
+            s.ui.set_list_active(true);
+            s.ui.set_selection_summary("1 selected, 1.8 MB".into());
+            s.ui.set_preview(preview());
+            s.ui.set_preview_open(true);
+            s.save(dir, &format!("deep-preview-{name}@{scale}"));
+        }
+        let (mut s, _) = deep(dark, 1.0, 12_408, &[1, 2, 3, 6]);
+        s.ui.set_list_active(true);
+        s.ui.set_scope("D:".into());
+        s.ui.set_active_filter(2);
+        s.ui.set_status(busy());
+        s.ui.set_selection_summary("4 selected, 8.2 MB".into());
+        s.resize(700.0, 400.0);
+        s.save(dir, &format!("deep-small-multi-{name}"));
+    }
+    let (mut s, _) = deep(false, 1.0, 0, &[]);
+    s.ui.set_summary("No results".into());
+    s.ui.set_notice(Notice {
+        icon: IconName::Search,
+        title: "No matches".into(),
+        detail: "Remove a filter or try fewer words.".into(),
+    });
+    s.save(dir, "deep-none");
+}
+
+const PAGES: [&str; 9] =
+    ["general", "search", "hotkeys", "explorer", "indexing", "commands", "appearance", "privacy", "about"];
+
+fn settings_states(dir: &Path) {
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        let mut s = Stage::new(SettingsWindow::new(), 1.0);
+        theme(&s.ui, dark);
+        fill_settings(&s.ui);
+        for (i, page) in PAGES.iter().enumerate() {
+            s.ui.set_page(i as i32);
+            slint::platform::update_timers_and_animations();
+            s.resize(820.0, if i == 4 { 860.0 } else { 600.0 });
+            s.save(dir, &format!("settings-{page}-{name}"));
+        }
+    }
+    let mut w = Stage::new(WidgetWindow::new(), 2.0);
+    w.resize(240.0, 40.0);
+    w.save(dir, "widget-light@2");
+}
+
+type Log = Rc<RefCell<Vec<String>>>;
+
+fn keyboard_checks() {
+    let events: Log = Default::default();
+    let log = || {
+        let events = events.clone();
+        move |s: String| events.borrow_mut().push(s)
+    };
+    let take = || std::mem::take(&mut *events.borrow_mut()).join(" ");
+
+    let mut s = launcher(false, 1.0, "");
+    set_rows(&mut s, files("", Color::default(), 12));
+    let e = log();
+    s.ui.on_query_changed(move |t| e(format!("query:{t}")));
+    let e = log();
+    s.ui.on_activate(move |i, m| e(format!("activate:{i}:{}{}", m.ctrl as u8, m.shift as u8)));
+    let e = log();
+    s.ui.on_dismissed(move || e("dismissed".into()));
+    let e = log();
+    s.ui.on_action_chosen(move |i, id| e(format!("action:{i}:{id}")));
+    let e = log();
+    s.ui.on_complete(move |i| e(format!("complete:{i}")));
+    let e = log();
+    s.ui.on_scope_removed(move || e("scope-removed".into()));
+    s.ui.set_actions(model(actions()));
+
+    s.key("r");
+    s.key("e");
+    assert_eq!(take(), "query:r query:re");
+    s.key(Key::DownArrow);
+    s.key(Key::DownArrow);
+    assert_eq!(s.ui.get_selected(), 2);
+    s.chord(Key::Control, "p");
+    assert_eq!(s.ui.get_selected(), 1);
+    s.key(Key::PageDown);
+    assert_eq!(s.ui.get_selected(), 9);
+    s.key(Key::PageDown);
+    assert_eq!(s.ui.get_selected(), 11);
+    s.key(Key::DownArrow);
+    assert_eq!(s.ui.get_selected(), 0, "a single step wraps");
+    s.key(Key::Return);
+    s.chord(Key::Control, Key::Return);
+    s.chord(Key::Shift, Key::Return);
+    s.chord(Key::Control, "3");
+    s.key(Key::Tab);
+    assert_eq!(take(), "activate:0:00 activate:0:10 activate:0:01 activate:2:00 complete:0");
+    s.draw();
+    s.key(Key::RightArrow);
+    assert!(s.ui.get_actions_open(), "right arrow at the end of the text opens the actions");
+    s.key(Key::DownArrow);
+    s.key(Key::Return);
+    assert_eq!(take(), "action:0:reveal");
+    s.chord(Key::Control, "o");
+    s.key("p");
+    assert!(!s.ui.get_actions_open(), "typing leaves the actions");
+    assert_eq!(take(), "query:rep");
+    s.key(Key::Home);
+    s.draw();
+    s.key(Key::RightArrow);
+    assert!(!s.ui.get_actions_open(), "right arrow inside the text moves the cursor");
+    s.chord(Key::Control, "o");
+    for _ in 0..3 {
+        s.key(Key::Escape);
+    }
+    assert_eq!(take(), "query: dismissed", "Esc: menu, query, close");
+    s.ui.set_scope("E:".into());
+    s.key(Key::Backspace);
+    assert_eq!(take(), "scope-removed");
+    fit(&mut s);
+    s.draw();
+    s.click(300.0, 57.0 + 6.0 + 44.0 + 20.0);
+    assert_eq!(take(), "activate:1:00");
+    s.key("x");
+    assert_eq!(take(), "query:x", "a click does not take the focus from the text field");
+
+    let (mut s, rows) = deep(false, 1.0, 12_408, &[]);
+    let e = log();
+    s.ui.on_select(move |i, c, sh| e(format!("select:{i}:{}{}", c as u8, sh as u8)));
+    let e = log();
+    s.ui.on_select_all(move || e("all".into()));
+    let e = log();
+    s.ui.on_command(move |c| e(c.into()));
+    s.chord(Key::Control, "a");
+    assert_eq!(take(), "", "Ctrl+A selects text while typing");
+    s.key(Key::DownArrow);
+    s.chord(Key::Shift, Key::DownArrow);
+    s.chord(Key::Control, "a");
+    s.chord(Key::Control, "c");
+    s.key(Key::Delete);
+    s.key(Key::End);
+    assert_eq!(take(), "select:0:00 select:1:01 all copy delete select:12407:00");
+    s.draw();
+    rows.reads.set(0);
+    s.key(Key::Home);
+    s.draw();
+    assert!(rows.reads.get() < 400, "only visible rows are read, got {}", rows.reads.get());
+    println!("keyboard: all checks passed; Home from row 12,407 made {} row reads", rows.reads.get());
+}
+
+fn luminance(c: Color) -> f64 {
+    let f = |v: u8| {
+        let v = v as f64 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * f(c.red()) + 0.7152 * f(c.green()) + 0.0722 * f(c.blue())
+}
+fn ratio(a: Color, b: Color) -> f64 {
+    let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
+    if a > b {
+        a / b
+    } else {
+        b / a
+    }
+}
+fn hex(c: Color) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue())
+}
+
+/// Every text colour on every surface it is used on: at least 4.5:1 (3:1 for control outlines and
+/// fills) for a range of accents, unreasonable ones included.
+fn contrast_checks() {
+    let ui = LauncherWindow::new().expect("window");
+    let t = ui.global::<Theme>();
+    let accents =
+        [0x3478d4u32, 0x0f7b8a, 0x2e8540, 0xb3541e, 0xb8336a, 0x6b5bd2, 0xffd400, 0x00ff66, 0x111111, 0xffffff];
+    let mut failed = 0;
+    for mode in ["light", "dark", "contrast"] {
+        t.set_dark(mode == "dark");
+        t.set_high_contrast(mode == "contrast");
+        let mut worst: Vec<(String, f64, f64, String)> = Vec::new();
+        for a in accents {
+            t.set_accent(Color::from_argb_encoded(0xff00_0000 | a));
+            let plain = [
+                ("base", t.get_base()),
+                ("surface", t.get_surface()),
+                ("raised", t.get_raised()),
+                ("hover", t.get_hover()),
+            ];
+            let sel = [("selection", t.get_selection())];
+            let fill = [("fill", t.get_fill())];
+            let table: [(&str, Color, &[(&str, Color)], f64); 12] = [
+                ("text", t.get_text(), &plain, 4.5),
+                ("text-dim", t.get_text_dim(), &plain, 4.5),
+                ("text-accent", t.get_text_accent(), &plain, 4.5),
+                ("warning", t.get_warning(), &plain, 4.5),
+                ("danger", t.get_danger(), &plain, 4.5),
+                ("selection-text", t.get_selection_text(), &sel, 4.5),
+                ("selection-text-dim", t.get_selection_text_dim(), &sel, 4.5),
+                ("text-accent (match)", t.get_text_accent(), &sel, 4.5),
+                ("on-fill", t.get_on_fill(), &fill, 4.5),
+                ("fill (bar, progress)", t.get_fill(), &plain[..3], 3.0),
+                ("outline", t.get_outline(), &plain, 3.0),
+                ("success (dot)", t.get_success(), &plain[..1], 3.0),
+            ];
+            for (name, fg, backs, min) in table {
+                for (back_name, back) in backs {
+                    let r = ratio(fg, *back);
+                    let label = format!("{name} on {back_name}");
+                    let colors = format!("{} on {}", hex(fg), hex(*back));
+                    match worst.iter_mut().find(|w| w.0 == label) {
+                        Some(w) if w.1 <= r => {}
+                        Some(w) => *w = (label, r, min, colors),
+                        None => worst.push((label, r, min, colors)),
+                    }
+                }
+            }
+        }
+        println!("contrast, {mode}, worst of {} accents", accents.len());
+        for (label, r, min, colors) in worst {
+            failed += (r < min) as u32;
+            println!("  {label:<34} {r:5.2}  {colors}{}", if r < min { "  TOO LOW" } else { "" });
+        }
+    }
+    assert_eq!(failed, 0, "contrast pairs below the minimum");
+}
+
+fn median(count: usize, mut f: impl FnMut(usize) -> f64) -> f64 {
+    let mut v: Vec<f64> = (0..count).map(&mut f).collect();
+    v.sort_by(f64::total_cmp);
+    v[count / 2]
+}
+
+fn timings() {
+    for scale in [1.0, 2.0] {
+        let mut s = launcher(false, scale, "report");
+        let hit = hit_color(&s.ui);
+        set_rows(&mut s, files("report", hit, 12));
+        s.draw();
+        let full = median(60, |_| {
+            fit(&mut s);
+            s.draw()
+        });
+        let step = median(60, |_| {
+            let start = Instant::now();
+            s.key(Key::DownArrow);
+            s.draw();
+            start.elapsed().as_secs_f64() * 1000.0
+        });
+        let sets: Vec<_> = ["rep", "repo", "report"].iter().map(|q| files(q, hit, 12)).collect();
+        let update = median(60, |i| {
+            let rows = model(sets[i % 3].clone());
+            let start = Instant::now();
+            s.ui.set_rows(rows);
+            s.ui.invoke_results_updated(0);
+            s.draw();
+            start.elapsed().as_secs_f64() * 1000.0
+        });
+        println!("launcher x{scale}: full frame {full:.2} ms, selection step {step:.2} ms, new 12-row results {update:.2} ms (median of 60)");
+
+        let (mut s, rows) = deep(false, scale, 1_000_000, &[0]);
+        s.draw();
+        let full = median(60, |_| {
+            s.resize(960.0, 620.0);
+            s.draw()
+        });
+        let page = median(60, |_| {
+            let start = Instant::now();
+            s.key(Key::PageDown);
+            s.draw();
+            start.elapsed().as_secs_f64() * 1000.0
+        });
+        println!(
+            "deep search x{scale}, {} rows: full frame {full:.2} ms, page down {page:.2} ms (median of 60)",
+            rows.row_count()
+        );
+    }
+    let start = Instant::now();
+    for _ in 0..10_000 {
+        std::hint::black_box(highlight("Quarterly report Q3.docx", &[(10, 16)], Color::from_rgb_u8(1, 2, 3)));
+    }
+    println!("highlight(): {:.2} us per name", start.elapsed().as_secs_f64() * 100.0);
+}
+
+/// PNG with stored (uncompressed) deflate blocks: no dependency needed.
+fn png(width: u32, height: u32, pixels: &[Rgb8Pixel]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity(pixels.len() * 3 + height as usize);
+    for line in pixels.chunks(width as usize) {
+        raw.push(0);
+        raw.extend(line.iter().flat_map(|p| [p.r, p.g, p.b]));
+    }
+    let mut z = vec![0x78, 0x01];
+    let mut blocks = raw.chunks(65535).peekable();
+    while let Some(b) = blocks.next() {
+        z.push(blocks.peek().is_none() as u8);
+        z.extend((b.len() as u16).to_le_bytes());
+        z.extend((!(b.len() as u16)).to_le_bytes());
+        z.extend(b);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for v in &raw {
+        a = (a + *v as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    z.extend(((b << 16) | a).to_be_bytes());
+
+    let table: Vec<u32> = (0..256u32)
+        .map(|n| (0..8).fold(n, |c, _| if c & 1 == 1 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 }))
+        .collect();
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+        out.extend((data.len() as u32).to_be_bytes());
+        let body = out.len();
+        out.extend(kind);
+        out.extend(data);
+        let crc = out[body..].iter().fold(!0u32, |c, v| table[((c ^ *v as u32) & 255) as usize] ^ (c >> 8));
+        out.extend((!crc).to_be_bytes());
+    };
+    let mut head = Vec::new();
+    head.extend(width.to_be_bytes());
+    head.extend(height.to_be_bytes());
+    head.extend([8, 2, 0, 0, 0]);
+    chunk(b"IHDR", &head);
+    chunk(b"IDAT", &z);
+    chunk(b"IEND", &[]);
+    out
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(dir) = args.iter().find(|a| !a.starts_with("--")).map(PathBuf::from) else {
+        eprintln!("usage: render_ui <output folder> [--time-only]");
+        std::process::exit(2);
+    };
+    std::fs::create_dir_all(&dir).expect("create output folder");
+    slint::platform::set_platform(Box::new(Offscreen)).expect("first platform");
+    if !args.iter().any(|a| a == "--time-only") {
+        launcher_states(&dir);
+        bar_states(&dir);
+        deep_states(&dir);
+        settings_states(&dir);
+        contrast_checks();
+        keyboard_checks();
+    }
+    timings();
+}

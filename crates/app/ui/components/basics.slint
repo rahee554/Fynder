@@ -1,0 +1,223 @@
+import { Theme } from "../theme.slint";
+import { IconName, Status, StatusKind, Notice } from "../types.slint";
+import { Icon } from "icon.slint";
+
+export component Label inherits Text {
+    color: Theme.text;
+    font-size: Theme.t-body;
+    vertical-alignment: center;
+}
+
+export component Hairline inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
+}
+
+/// Place inside a control; draws around it.
+export component FocusRing inherits Rectangle {
+    in property <bool> active;
+    in property <length> gap: 2px;
+    in property <length> radius: Theme.r-small;
+    if active: Rectangle {
+        x: -root.gap - 2px;
+        y: -root.gap - 2px;
+        width: root.width + 2 * (root.gap + 2px);
+        height: root.height + 2 * (root.gap + 2px);
+        border-width: 2px;
+        border-color: Theme.text;
+        border-radius: root.radius + root.gap;
+    }
+}
+
+/// One line with the match marked. StyledText can not elide, so an overlong name fades out.
+export component HitText inherits Rectangle {
+    in property <styled-text> text;
+    in property <color> ink: Theme.text;
+    in property <color> behind;
+    in property <length> size: Theme.t-title;
+    clip: true;
+    preferred-width: t.preferred-width;
+    min-width: 0px;
+    t := StyledText {
+        x: 0;
+        width: max(self.preferred-width, root.width);
+        height: root.height;
+        text: root.text;
+        default-color: root.ink;
+        default-font-size: root.size;
+        vertical-alignment: center;
+        max-lines: 1;
+    }
+    if t.preferred-width > root.width + 0.5px: Rectangle {
+        x: root.width - self.width;
+        width: min(28px, root.width);
+        background: @linear-gradient(90deg, root.behind.with-alpha(0) 0%, root.behind 100%);
+    }
+}
+
+/// A folder path that gives up its beginning first and keeps the last folder readable.
+export component PathText inherits Rectangle {
+    in property <string> head;
+    in property <string> tail;
+    in property <color> ink: Theme.text-dim;
+    in property <length> size: Theme.t-caption;
+    preferred-width: h.preferred-width + t.preferred-width;
+    min-width: 0px;
+    h := Text {
+        x: 0;
+        width: max(0px, min(self.preferred-width, root.width - t.width));
+        height: root.height;
+        text: root.head;
+        color: root.ink;
+        font-size: root.size;
+        overflow: elide;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+    t := Text {
+        x: h.width;
+        width: min(self.preferred-width, root.width);
+        height: root.height;
+        text: root.tail;
+        color: root.ink;
+        font-size: root.size;
+        overflow: elide;
+        vertical-alignment: center;
+        accessible-role: none;
+    }
+}
+
+export component KeyCap inherits Rectangle {
+    in property <string> text;
+    height: 18px * Theme.font-scale;
+    width: t.preferred-width + 10px;
+    border-width: 1px;
+    border-color: Theme.line;
+    border-radius: Theme.r-small;
+    background: Theme.raised;
+    t := Label {
+        text: root.text;
+        color: Theme.text-dim;
+        font-size: Theme.t-micro;
+        horizontal-alignment: center;
+    }
+}
+
+export component KeyHint inherits HorizontalLayout {
+    in property <string> keys;
+    in property <string> label;
+    spacing: 6px;
+    alignment: center;
+    VerticalLayout {
+        alignment: center;
+        KeyCap { text: root.keys; }
+    }
+    Label {
+        text: root.label;
+        color: Theme.text-dim;
+        font-size: Theme.t-caption;
+    }
+}
+
+export component StatusText inherits HorizontalLayout {
+    in property <Status> status;
+    spacing: 7px;
+    if status.text != "": VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 7px;
+            height: 7px;
+            border-radius: 3.5px;
+            background: status.kind == StatusKind.ready ? Theme.success : status.kind == StatusKind.busy ? Theme.fill : Theme.warning;
+        }
+    }
+    Label {
+        text: status.text;
+        color: Theme.text-dim;
+        font-size: Theme.t-caption;
+        overflow: elide;
+        horizontal-stretch: 1;
+        accessible-live-region: off;
+    }
+}
+
+/// The line below a query field. While an index is being built it fills up as the progress bar.
+export component ProgressLine inherits Rectangle {
+    in property <Status> status;
+    height: 1px;
+    background: Theme.line;
+    if status.kind == StatusKind.busy && status.progress >= 0: Rectangle {
+        x: 0;
+        y: 0px;
+        height: 2px;
+        width: parent.width * clamp(status.progress, 0.0, 1.0);
+        background: Theme.fill;
+    }
+}
+
+export component NoticeView inherits VerticalLayout {
+    in property <Notice> notice;
+    alignment: center;
+    spacing: Theme.s1;
+    padding: Theme.s4;
+    accessible-role: text;
+    accessible-label: notice.title + ". " + notice.detail;
+    accessible-live-region: polite;
+    HorizontalLayout {
+        alignment: center;
+        padding-bottom: Theme.s1;
+        Icon { name: notice.icon; size: 24px; weight: 1.0; color: Theme.text-dim; }
+    }
+    Label {
+        text: notice.title;
+        font-size: Theme.t-title;
+        font-weight: 600;
+        horizontal-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    Label {
+        text: notice.detail;
+        color: Theme.text-dim;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+        accessible-role: none;
+    }
+}
+
+/// Thin overlay scroll bar. Works in any unit (rows or pixels).
+export component ScrollBar inherits Rectangle {
+    in property <float> position;
+    in property <float> page;
+    in property <float> total;
+    callback moved(position: float);
+    property <float> range: max(0.0, total - page);
+    property <length> thumb: total <= 0 ? 0px : max(28px, self.height * min(1.0, page / total));
+    width: 12px;
+    visible: range > 0;
+    accessible-role: none;
+    ta := TouchArea {
+        property <float> start;
+        property <length> start-y;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                if (self.mouse-y < t.y || self.mouse-y > t.y + t.height) {
+                    root.moved(clamp((self.mouse-y - root.thumb / 2) / (root.height - root.thumb), 0.0, 1.0) * root.range);
+                }
+                self.start = root.position;
+                self.start-y = self.mouse-y;
+            }
+        }
+        moved => {
+            root.moved(clamp(self.start + (self.mouse-y - self.start-y) / max(1px, root.height - root.thumb) * root.range, 0.0, root.range));
+        }
+    }
+    t := Rectangle {
+        width: ta.has-hover || ta.pressed ? 6px : 4px;
+        x: parent.width - self.width - 3px;
+        y: root.range <= 0 ? 0px : (root.height - self.height) * clamp(root.position / root.range, 0.0, 1.0);
+        height: root.thumb;
+        border-radius: self.width / 2;
+        background: Theme.outline;
+    }
+}

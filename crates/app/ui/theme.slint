@@ -1,0 +1,88 @@
+// Design tokens. Globals are per window instance in Slint, so Rust sets the `in` properties on every
+// window it creates.
+
+/// Windows contrast theme colours (GetSysColor). Only used while `Theme.high-contrast` is true.
+export struct ContrastColors {
+    window: color,         // COLOR_WINDOW
+    text: color,           // COLOR_WINDOWTEXT
+    highlight: color,      // COLOR_HIGHLIGHT
+    highlight-text: color, // COLOR_HIGHLIGHTTEXT
+    hotlight: color,       // COLOR_HOTLIGHT
+}
+
+export global Theme {
+    in property <bool> dark: false;
+    in property <bool> high-contrast: false;
+    /// Any colour works: text and selection tones keep its hue but use fixed lightness, so the
+    /// contrast ratios do not depend on the user's choice.
+    in property <color> accent: #3478d4;
+    /// 1.0 = 100 %. Scales type and row heights, on top of the monitor's DPI scale.
+    in property <float> font-scale: 1.0;
+    in property <string> font-family: "Segoe UI";
+    in property <ContrastColors> contrast: {
+        window: #000000, text: #ffffff, highlight: #8ee3f0, highlight-text: #000000, hotlight: #ffee32
+    };
+
+    property <float> hue: root.accent.to-oklch().hue;
+    property <float> chroma: root.accent.to-oklch().chroma;
+    function tone(l: float, c: float) -> color {
+        oklch(l, min(c, root.chroma), root.hue)
+    }
+
+    // Surfaces, back to front.
+    /// Framed windows, rail, status bar.
+    out property <color> base: high-contrast ? contrast.window : dark ? #14161a : #f1f3f6;
+    /// Lists, launcher body.
+    out property <color> surface: high-contrast ? contrast.window : dark ? #1b1e23 : #fcfcfd;
+    /// Panels and controls lying on `surface`.
+    out property <color> raised: high-contrast ? contrast.window : dark ? #25292f : #ffffff;
+    out property <color> hover: high-contrast ? contrast.window : dark ? #262a31 : #eef1f5;
+    out property <color> selection: high-contrast ? contrast.highlight : dark ? tone(0.36, 0.062) : tone(0.93, 0.036);
+    /// Hairlines between regions: decorative, never the only cue.
+    out property <color> line: high-contrast ? contrast.text : dark ? #2e333b : #e1e5ea;
+    /// Outline of controls: at least 3:1 on every surface.
+    out property <color> outline: high-contrast ? contrast.text : dark ? #757f8c : #818a96;
+
+    // Text.
+    out property <color> text: high-contrast ? contrast.text : dark ? #eceef1 : #1a1e24;
+    out property <color> text-dim: high-contrast ? contrast.text : dark ? #a9b1bc : #566070;
+    /// Matched characters, links, active tab. Passes on surface, hover and selection.
+    out property <color> text-accent: high-contrast ? contrast.hotlight : dark ? tone(0.80, 0.105) : tone(0.47, 0.165);
+    out property <color> selection-text: high-contrast ? contrast.highlight-text : text;
+    out property <color> selection-text-dim: high-contrast ? contrast.highlight-text : dark ? #bcc4ce : #4c5666;
+    out property <color> selection-text-accent: high-contrast ? contrast.highlight-text : text-accent;
+    out property <color> warning: high-contrast ? contrast.hotlight : dark ? #f0b45a : #8a5300;
+    out property <color> danger: high-contrast ? contrast.hotlight : dark ? #ff9a8f : #b3261e;
+    out property <color> success: high-contrast ? contrast.text : dark ? #6fcf97 : #1b7a43;
+
+    // Filled accent: primary button, toggle, progress, caret bar.
+    out property <color> fill: high-contrast ? contrast.highlight : dark ? tone(0.72, 0.13) : tone(0.53, 0.165);
+    out property <color> on-fill: high-contrast ? contrast.highlight-text : dark ? #10141a : #ffffff;
+
+    // Type scale.
+    out property <length> t-query: 20px * font-scale;
+    out property <length> t-heading: 20px * font-scale;
+    out property <length> t-title: 14px * font-scale;
+    out property <length> t-body: 13px * font-scale;
+    out property <length> t-caption: 12px * font-scale;
+    out property <length> t-micro: 11px * font-scale;
+
+    // Shape and rhythm: 4 px grid.
+    out property <length> s1: 4px;
+    out property <length> s2: 8px;
+    out property <length> s3: 12px;
+    out property <length> s4: 16px;
+    out property <length> s6: 24px;
+    out property <length> r-small: 4px;
+    out property <length> r-row: 6px;
+    out property <length> r-panel: 8px;
+
+    // Fixed parts, scaled with the type.
+    out property <length> row: 44px * font-scale;
+    out property <length> row-compact: 34px * font-scale;
+    out property <length> row-table: 30px * font-scale;
+    out property <length> section: 26px * font-scale;
+    out property <length> query-height: 56px * font-scale;
+    out property <length> bar-height: 44px * font-scale;
+    out property <length> footer-height: 32px * font-scale;
+}
