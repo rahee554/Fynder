@@ -8,7 +8,9 @@ pub mod cmdline;
 pub mod commands;
 pub mod context_menu;
 pub mod icons;
+pub mod pick;
 pub mod preview;
+pub mod recent;
 mod recycle_sink;
 
 use std::ffi::{OsStr, OsString};

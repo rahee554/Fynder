@@ -185,14 +185,6 @@ pub fn options(core: &Core, settings: &Settings, query: &Query, typed: &str, lim
     }
 }
 
-/// Leaves out names that this user may not see. Costs nothing unless the volume was scanned with
-/// administrator rights.
-fn visible(core: &Core, hits: Vec<Hit>, cancel: &CancelToken) -> Vec<Hit> {
-    hits.into_iter()
-        .filter(|h| !core.is_strict(h.id.volume) || (!cancel.is_cancelled() && core.access.check(h.parent())))
-        .collect()
-}
-
 struct Files {
     hits: Vec<Hit>,
     status: ScopeStatus,
@@ -204,6 +196,7 @@ fn files(
     query: &Query,
     typed: &str,
     limit: usize,
+    fuzzy: bool,
     cancel: &CancelToken,
 ) -> Files {
     let browsing = query.terms.is_empty()
@@ -221,12 +214,23 @@ fn files(
             let hits = core.engine.list_folder(&folder, 200);
             let known = !hits.is_empty() || core.engine.lookup(&folder).is_some();
             let status = if known { ScopeStatus::Ok } else { ScopeStatus::NotIndexed };
-            return Files { hits: visible(core, hits, cancel), status };
+            return Files { hits, status };
         }
     }
-    let found = core.engine.search(query, &options(core, settings, query, typed, limit), cancel);
-    let hits = core.engine.resolve_all(&found.hits);
-    Files { hits: visible(core, hits, cancel), status: found.scope }
+    let mut options = options(core, settings, query, typed, limit);
+    options.fuzzy &= fuzzy;
+    let found = core.engine.search(query, &options, cancel);
+    let mut hits = core.engine.resolve_all(&found.hits);
+    // What lies in a folder that is in use matters more than its namesakes elsewhere.
+    let nearby = core.with_history(|h| h.usage.nearby(format::now()));
+    if !nearby.is_empty() {
+        for h in &mut hits {
+            let parent = text::fold(h.parent().trim_end_matches('\\'));
+            h.score += nearby.get(&parent).copied().unwrap_or(0);
+        }
+        hits.sort_by_key(|h| std::cmp::Reverse(h.score));
+    }
+    Files { hits, status: found.scope }
 }
 
 fn nothing(query: &Query, status: ScopeStatus, scanning: bool) -> Message {
@@ -378,7 +382,7 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
     }
     let mut status = ScopeStatus::Ok;
     if !query.filters.app && !query.is_blank() {
-        let found = files(core, s, &query, typed, MAX_ITEMS, cancel);
+        let found = files(core, s, &query, typed, MAX_ITEMS, true, cancel);
         status = found.status;
         others.extend(
             found.hits.iter().map(|h| source_item(Source::File, h.score, Item::from_hit(h, &query.terms))),
@@ -430,8 +434,7 @@ fn history_item(core: &Core, e: &UsageEntry) -> Option<Item> {
         return core.app_by_id(e.id).map(|app| Item::from_app(&app, &[]));
     }
     // Deleted and renamed files drop out as soon as the index knows.
-    let hit = core.engine.lookup(&e.path)?;
-    (!core.is_strict(hit.id.volume) || core.access.check(hit.parent())).then(|| Item::from_hit(&hit, &[]))
+    Some(Item::from_hit(&core.engine.lookup(&e.path)?, &[]))
 }
 
 fn suggestions(core: &Core, s: &Settings) -> (Vec<Item>, Message) {
@@ -445,36 +448,66 @@ fn suggestions(core: &Core, s: &Settings) -> (Vec<Item>, Message) {
     let now = format::now();
     let (favorites, recent) = core.with_history(|h| {
         let own = |v: Vec<&UsageEntry>| v.into_iter().cloned().collect::<Vec<_>>();
-        (own(h.usage.favorites()), own(h.usage.recent(60, now)))
+        (own(h.usage.favorites()), own(h.usage.recent(200, now)))
     });
-    let section = |entries: &[UsageEntry], apps: Option<bool>, source, title, max: usize| {
+    let section = |entries: &[UsageEntry], source, title, max: usize, wanted: fn(&UsageEntry) -> bool| {
         entries
             .iter()
-            .filter(|e| apps.is_none_or(|want| (e.id.volume == APP_VOLUME) == want))
+            .filter(|e| wanted(e))
             .filter_map(|e| history_item(core, e))
             .take(max)
             .map(|item| source_item(source, 0, Item { section: title, ..item }))
             .collect::<Vec<_>>()
     };
+    let is_app = |e: &UsageEntry| e.id.volume == APP_VOLUME;
     let rows = s.general.max_rows as usize;
+    const SECTIONS: [&str; 4] = ["Favorites", "Recent files", "Recent folders", "Apps"];
     let mut items = payloads(compose_blank(
-        section(&favorites, None, Source::Favorite, "Favorites", rows),
-        section(&recent, Some(false), Source::Recent, "Recent", rows),
-        section(&recent, Some(true), Source::App, "Apps", 5),
-        Limits { max_total: rows + 6, per_source: 5 },
+        vec![
+            section(&favorites, Source::Favorite, SECTIONS[0], rows, |_| true),
+            section(&recent, Source::Recent, SECTIONS[1], rows, |e| !e.is_dir && e.id.volume != APP_VOLUME),
+            section(&recent, Source::File, SECTIONS[2], rows, |e| e.is_dir),
+            section(&recent, Source::App, SECTIONS[3], 5, is_app),
+        ],
+        Limits { max_total: rows + 8, per_source: 4 },
     ));
     // The second pass of `compose_blank` appends; headings need each group in one piece.
-    items.sort_by_key(|i| ["Favorites", "Recent", "Apps"].iter().position(|t| *t == i.section));
+    items.sort_by_key(|i| SECTIONS.iter().position(|t| *t == i.section));
     (items, empty)
 }
 
-/// Explorer bar: what is in this folder first, then everything else.
+/// Rows for each section, so that all of them are visible at once: two for every section that has
+/// something, and the rest for the first ones.
+fn share(rows: usize, found: [usize; 3]) -> [usize; 3] {
+    let mut out = found.map(|n| n.min(2));
+    let mut left = rows.saturating_sub(out.iter().sum());
+    for (out, found) in out.iter_mut().zip(found) {
+        let more = (found - *out).min(left);
+        *out += more;
+        left -= more;
+    }
+    out
+}
+
+fn drive_of(folder: &str) -> Option<char> {
+    match folder.as_bytes() {
+        [letter, b':', ..] if letter.is_ascii_alphabetic() => Some(letter.to_ascii_uppercase() as char),
+        _ => None,
+    }
+}
+
+fn is_on(hit: &Hit, drive: char) -> bool {
+    drive_of(&hit.path) == Some(drive)
+}
+
+/// Explorer bar. In a folder: what is in it, then the rest of its drive, then the other drives. On
+/// the desktop, in This PC and in Home: all drives alike.
 fn bar(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Vec<Item>, Message) {
     let typed = r.text.trim();
-    let folder = r.scope.as_deref().or(r.folder.as_deref());
+    let place = r.scope.as_deref().or(r.folder.as_deref());
     let mut items = Vec::new();
     // Only commands that belong to a folder, so that a file called "lock" never locks the PC.
-    if let Some(folder) = folder {
+    if let Some(folder) = place {
         match commands::resolve_builtin(typed, true, &s.disabled_commands()) {
             Ok(Some(m)) if m.argument.is_some() || m.id == CommandId::ParentFolder => {
                 items.push(builtin(m.id, m.argument, Some(folder)));
@@ -491,41 +524,86 @@ fn bar(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Vec<Ite
         return (items, Message::default());
     }
     let limit = 40.max(r.rows);
-    let mut local = Vec::new();
+    let desktop = r.host.is_some_and(|h| h.host == TypeHost::Desktop);
+    // A place in the text wins over the one on screen.
+    let folder = place.filter(|_| query.scope == Scope::Global && (r.scope.is_some() || !desktop));
+    let drive = folder.and_then(drive_of);
+    let scoped = |scope: &str| {
+        let mut q = query.clone();
+        apply_scope(&mut q, scope);
+        q
+    };
     let mut status = ScopeStatus::Ok;
-    if let (Some(folder), Scope::Global) = (folder, &query.scope) {
-        let mut here = query.clone();
-        apply_scope(&mut here, folder);
-        let found = files(core, s, &here, typed, limit, cancel);
-        local = found.hits;
-        if query.is_blank() {
+    let mut here = Vec::new();
+    if let Some(folder) = folder {
+        // Loose matches are only worth the best places when there is nothing else.
+        let found = files(core, s, &scoped(folder), typed, limit, false, cancel);
+        (here, status) = (found.hits, found.status);
+    }
+    let (mut same_drive, mut elsewhere) = (Vec::new(), Vec::new());
+    if !query.is_blank() {
+        // Enough to see beyond the matches on this drive.
+        const WIDE: usize = 1_000;
+        let wide = if drive.is_some() { WIDE } else { limit };
+        let found = files(core, s, &query, typed, wide, true, cancel);
+        let complete = found.hits.len() < wide;
+        if folder.is_none() {
             status = found.status;
         }
+        (same_drive, elsewhere) = found.hits.into_iter().partition(|h| drive.is_some_and(|d| is_on(h, d)));
+        if let Some(letter) = drive.filter(|_| !complete && same_drive.len() < limit) {
+            same_drive = files(core, s, &scoped(&format!("{letter}:")), typed, limit, false, cancel).hits;
+        }
+        for list in [&mut same_drive, &mut elsewhere] {
+            list.retain(|h| !here.iter().any(|l| l.id == h.id));
+        }
     }
-    let mut global = Vec::new();
-    if !query.is_blank() {
-        let found = files(core, s, &query, typed, limit, cancel);
-        (global, status) = (found.hits, found.status);
-        global.retain(|h| !local.iter().any(|l| l.id == h.id));
+    let found = [here.len(), same_drive.len(), elsewhere.len()];
+    let sections = found.iter().filter(|n| **n > 0).count();
+    let shares = if sections > 1 { share(r.rows, found) } else { [limit; 3] };
+    for (i, hits) in [here, same_drive, elsewhere].into_iter().enumerate() {
+        let title = match i {
+            _ if sections < 2 => "",
+            0 => "This folder",
+            1 => "This drive",
+            _ if drive.is_some() => "Other drives",
+            _ => "Everywhere",
+        };
+        let row = |h: &Hit| Item { section: title, ..Item::from_hit(h, &query.terms) };
+        items.extend(hits.iter().take(shares[i]).map(row));
     }
-    // Both sections are visible at once whenever both have something.
-    let shown_global = global.len().min((r.rows / 3).max(2));
-    let shown_local = local.len().min(r.rows.saturating_sub(shown_global).max(1));
-    let headings = !local.is_empty() && !global.is_empty();
-    local.truncate(if global.is_empty() { limit } else { shown_local });
-    let mut add = |hits: Vec<Hit>, title: &'static str| {
-        items.extend(hits.iter().map(|h| {
-            let mut item = Item::from_hit(h, &query.terms);
-            item.section = if headings { title } else { "" };
-            item
-        }));
-    };
-    add(local, "This folder");
-    add(global, "Everywhere");
     let remark = match query.warnings.first() {
         Some(w) => Message { warning: true, ..message(sentence(w), "") },
         None if items.is_empty() => nothing(&query, status, core.summary().busy),
-        None => Message::default(),
+        None => match (status, drive) {
+            (ScopeStatus::NotIndexed, Some(d)) => {
+                message(format!("{d}: is not in the index"), "Turn it on in the settings, under Indexing.")
+            }
+            _ => Message::default(),
+        },
     };
     (items, remark)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sections_share_the_rows() {
+        assert_eq!(share(8, [20, 20, 20]), [4, 2, 2]);
+        assert_eq!(share(8, [1, 20, 20]), [1, 5, 2]);
+        assert_eq!(share(8, [0, 20, 20]), [0, 6, 2]);
+        assert_eq!(share(8, [20, 1, 0]), [7, 1, 0]);
+        assert_eq!(share(6, [9, 9, 9]), [2, 2, 2]);
+        assert_eq!(share(8, [1, 1, 1]), [1, 1, 1]);
+    }
+
+    #[test]
+    fn drives() {
+        assert_eq!(drive_of(r"e:\Projects"), Some('E'));
+        assert_eq!(drive_of("D:"), Some('D'));
+        assert_eq!(drive_of(r"\\server\share"), None);
+        assert_eq!(drive_of(""), None);
+    }
 }

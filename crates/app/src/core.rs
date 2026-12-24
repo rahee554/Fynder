@@ -2,23 +2,24 @@
 use index_engine::{index_dir, Engine, EngineEvent, VolumeState};
 use index_engine::{EngineConfig, Exclusions, VolumeInfo};
 use launcher_core::history::{self, History};
-use launcher_core::settings::{Settings, VolumeSetting};
+use launcher_core::settings::{LoadNote, Settings, VolumeSetting};
 use parking_lot::{Mutex, RwLock};
-use search_core::{matcher, text, StableId};
-use std::collections::{HashMap, HashSet};
+use search_core::matcher::{self, Needle};
+use search_core::{text, StableId};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+use windows_platform::events::RawHwnd;
 use windows_platform::explorer::ExplorerService;
-use windows_platform::input::Controller;
+use windows_platform::input::{window, Controller};
 use windows_platform::ntfs::elevated::Session;
 use windows_platform::shell::apps::{self, AppEntry};
 use windows_platform::shell::icons::{IconCache, IconKey};
+use windows_platform::shell::recent;
 use windows_platform::{fs, sys};
 
-use crate::access::Access;
 use crate::format;
 use crate::item::{app_id, Item};
 use crate::volumes;
@@ -61,12 +62,18 @@ pub struct Summary {
     pub progress: f32,
 }
 
+/// The front Explorer window with its title, which changes when it goes to another folder.
+#[derive(Default)]
+struct Visit {
+    window: Option<(RawHwnd, String)>,
+    noted: bool,
+}
+
 pub struct Core {
     pub data: PathBuf,
     pub engine: Engine,
     pub explorer: ExplorerService,
     pub icons: IconCache,
-    pub access: Access,
     /// Set once the input thread runs. Absent in tests.
     pub input: OnceLock<Controller>,
     settings: RwLock<Arc<Settings>>,
@@ -75,10 +82,8 @@ pub struct Core {
     history_dirty: AtomicBool,
     apps: RwLock<Arc<Vec<App>>>,
     mounted: Mutex<Vec<Mounted>>,
-    /// Volumes whose results need an access check.
-    strict: RwLock<HashSet<u64>>,
-    /// Number of the last full scan that was asked for, by volume.
-    scans: Mutex<HashMap<u64, u64>>,
+    /// False when the stored settings could not be read: they must not be overwritten.
+    may_save: AtomicBool,
     notify: Arc<dyn Fn(Notice) + Send + Sync>,
     stopping: AtomicBool,
 }
@@ -99,10 +104,35 @@ fn priority_folders(s: &Settings) -> Vec<String> {
     out
 }
 
+/// The stored settings, and whether the file may be written again. A file that is only locked, by a
+/// backup for example, is tried again; if it stays unreadable or is damaged, nothing is remembered in
+/// this session, because the user may have turned that off.
+fn load_settings(path: &Path) -> (Settings, bool) {
+    let mut tries = 0;
+    loop {
+        let (mut settings, note) = Settings::load(path);
+        match note {
+            LoadNote::Unreadable { .. } if tries < 10 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            LoadNote::Unreadable { .. } => {
+                settings.privacy.history_enabled = false;
+                return (settings, false);
+            }
+            LoadNote::Corrupt { .. } => {
+                settings.privacy.history_enabled = false;
+                return (settings, true);
+            }
+            _ => return (settings, true),
+        }
+    }
+}
+
 impl Core {
     pub fn start(data: PathBuf, notify: Arc<dyn Fn(Notice) + Send + Sync>) -> io::Result<Arc<Core>> {
         std::fs::create_dir_all(&data)?;
-        let (settings, _) = Settings::load(&data.join("settings.json"));
+        let (settings, readable) = load_settings(&data.join("settings.json"));
         let (history, _) =
             history::load_history(&data.join("history.json"), settings.privacy.history_enabled);
         let config = EngineConfig {
@@ -120,13 +150,11 @@ impl Core {
             })
         })?;
         let ready = notify.clone();
-        let strict = elevated(&settings);
         Ok(Arc::new(Core {
             data,
             engine,
             explorer: ExplorerService::start()?,
             icons: IconCache::new(move |key| ready(Notice::Icon(key.clone()))),
-            access: Access::default(),
             input: OnceLock::new(),
             settings: RwLock::new(Arc::new(settings)),
             save_lock: Mutex::new(()),
@@ -134,8 +162,7 @@ impl Core {
             history_dirty: AtomicBool::new(false),
             apps: RwLock::default(),
             mounted: Mutex::default(),
-            strict: RwLock::new(strict),
-            scans: Mutex::default(),
+            may_save: AtomicBool::new(readable),
             notify,
             stopping: AtomicBool::new(false),
         }))
@@ -165,7 +192,6 @@ impl Core {
         if *old == *new {
             return (old, new);
         }
-        *self.strict.write() = elevated(&new);
         if old.privacy != new.privacy {
             history::apply_privacy(&mut self.history.lock(), new.privacy.history_enabled);
             self.history_dirty.store(true, Relaxed);
@@ -189,6 +215,9 @@ impl Core {
     }
 
     fn save_settings(&self) {
+        if !self.may_save.load(Relaxed) {
+            return self.tell("Settings are not saved", "The settings file could not be read at the start.");
+        }
         let _one_at_a_time = self.save_lock.lock();
         let now = self.settings();
         if let Err(e) = now.save(&self.data.join("settings.json")) {
@@ -224,8 +253,11 @@ impl Core {
         let mut token = apps::watch_token();
         self.reload_apps();
         let (mut saved, mut looked) = (Instant::now(), Instant::now());
+        let mut visit = Visit::default();
+        let mut opened = self.note_opened_files(0);
         while !self.stopping.load(Relaxed) {
             std::thread::park_timeout(Duration::from_secs(2));
+            self.note_folder(&mut visit);
             let mask = sys::drive_mask();
             if mask != drives || (looked.elapsed() > Duration::from_secs(60) && self.missing_folders()) {
                 drives = mask;
@@ -233,6 +265,7 @@ impl Core {
             }
             if looked.elapsed() > Duration::from_secs(60) {
                 looked = Instant::now();
+                opened = self.note_opened_files(opened);
                 let now = apps::watch_token();
                 if now != token {
                     token = now;
@@ -244,6 +277,37 @@ impl Core {
                 self.save_history();
             }
         }
+    }
+
+    /// Remembers the folder in the front Explorer window once it was there for two rounds, so that
+    /// folders which are only passed through do not count.
+    fn note_folder(&self, last: &mut Visit) {
+        let now = window::explorer_in_front();
+        if now != last.window {
+            *last = Visit { window: now, noted: false };
+            return;
+        }
+        let Some((hwnd, _)) = last.window.as_ref().filter(|_| !last.noted) else { return };
+        last.noted = true;
+        if !self.settings().privacy.history_enabled {
+            return;
+        }
+        if let Ok(Some(folder)) = self.explorer.active_folder(*hwnd) {
+            self.record_visit(&folder, format::now());
+        }
+    }
+
+    /// Takes over files and folders that Windows lists as recently used since `after`. Returns the
+    /// time of the newest one.
+    fn note_opened_files(&self, after: i64) -> i64 {
+        if !self.settings().privacy.history_enabled {
+            return after;
+        }
+        let list = recent::list(after, 200);
+        for r in &list {
+            self.record_visit(&r.path, r.opened);
+        }
+        list.iter().map(|r| r.opened).max().unwrap_or(after)
     }
 
     pub fn shutdown(&self) {
@@ -385,77 +449,42 @@ impl Core {
         }
     }
 
-    fn next_scan(&self, key: u64) -> u64 {
-        let mut scans = self.scans.lock();
-        let n = scans.entry(key).or_default();
-        *n += 1;
-        *n
-    }
-
-    /// A scan with the user's own rights. Once it is complete, the access checks that an earlier
-    /// turbo scan made necessary end.
-    pub fn rebuild(self: &Arc<Self>, key: u64) {
-        let Some(slot) = self.volumes().iter().find(|m| m.info.key == key).and_then(|m| m.slot) else {
-            return;
-        };
-        let number = self.next_scan(key);
-        let last = move |core: &Core| core.engine.status().into_iter().find(|v| v.slot == slot);
-        let before = last(self).and_then(|v| v.last_scan);
-        self.engine.rebuild(slot);
-        if !self.is_strict(key) {
-            return;
+    /// A new scan with the user's own rights.
+    pub fn rebuild(&self, key: u64) {
+        if let Some(slot) = self.volumes().iter().find(|m| m.info.key == key).and_then(|m| m.slot) {
+            self.engine.rebuild(slot);
         }
-        let core = self.clone();
-        self.run("rebuild", move || loop {
-            std::thread::sleep(Duration::from_millis(500));
-            let current = core.scans.lock().get(&key) == Some(&number);
-            let Some(v) = last(&core).filter(|v| current && v.info.key == key) else { return };
-            match v.state {
-                _ if core.stopping.load(Relaxed) => return,
-                VolumeState::Ready if v.last_scan != before => {
-                    return core.change_volume(key, |v| v.elevated_scan = false);
-                }
-                VolumeState::Failed(_) => return,
-                _ => {}
-            }
-        });
     }
 
-    /// Drives that a turbo scan can read: key, slot and letter.
-    fn turbo_drives(&self) -> Vec<(u64, u16, char)> {
+    /// Drives that a turbo scan can read: slot and letter.
+    fn turbo_drives(&self) -> Vec<(u16, char)> {
         let ntfs = |v: &VolumeInfo| {
             v.is_drive() && !v.network && !v.removable && v.file_system.eq_ignore_ascii_case("NTFS")
         };
         self.volumes()
             .iter()
             .filter(|m| ntfs(&m.info))
-            .filter_map(|m| Some((m.info.key, m.slot?, m.info.root.chars().next()?)))
+            .filter_map(|m| Some((m.slot?, m.info.root.chars().next()?)))
             .collect()
     }
 
     pub fn can_turbo(&self) -> bool {
-        let scanning =
-            |slot| self.engine.status().iter().any(|v| v.slot == slot && v.state == VolumeState::Scanning);
-        let drives = self.turbo_drives();
-        !drives.is_empty() && !drives.iter().all(|d| self.is_strict(d.0) && scanning(d.1))
+        !self.turbo_drives().is_empty()
     }
 
     /// Reads the file tables of all local NTFS drives. Shows one UAC prompt, so only call it for a
-    /// click on the button. From then on names on these drives are checked before they are shown.
+    /// click on the button. What this user may not list is left out before it reaches the index.
     pub fn turbo_scan(self: &Arc<Self>) {
         let core = self.clone();
         self.run("turbo", move || {
             let drives = core.turbo_drives();
-            let letters: Vec<char> = drives.iter().map(|d| d.2).collect();
+            let letters: Vec<char> = drives.iter().map(|d| d.1).collect();
             let session = match Session::start(&letters) {
                 Ok(session) => Arc::new(session),
                 Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return,
                 Err(e) => return core.tell("The turbo scan could not start", &e.to_string()),
             };
-            for (key, slot, letter) in drives {
-                core.next_scan(key);
-                // First the checks, then the names that need them.
-                core.change_volume(key, |v| v.elevated_scan = true);
+            for (slot, letter) in drives {
                 let session = session.clone();
                 core.engine.scan_with(
                     slot,
@@ -469,10 +498,6 @@ impl Core {
         for m in self.volumes() {
             self.rebuild(m.info.key);
         }
-    }
-
-    pub fn is_strict(&self, volume: u64) -> bool {
-        self.strict.read().contains(&volume)
     }
 
     pub fn summary(&self) -> Summary {
@@ -548,6 +573,14 @@ impl Core {
         self.history_dirty.store(true, Relaxed);
     }
 
+    /// Only what the index knows is remembered, so nothing is read from the disk or the network.
+    fn record_visit(&self, path: &str, at: i64) {
+        if let Some(hit) = self.engine.lookup(path) {
+            self.history.lock().usage.record_visit(hit.id, &hit.path, hit.is_dir(), at);
+            self.history_dirty.store(true, Relaxed);
+        }
+    }
+
     pub fn is_favorite(&self, item: &Item) -> bool {
         item.id().is_some_and(|id| self.history.lock().usage.is_favorite(id))
     }
@@ -584,20 +617,52 @@ impl Core {
     }
 
     /// Score of an application for folded search terms, `None` if it does not match.
-    pub fn score_app(app: &App, needles: &[matcher::Needle]) -> Option<i32> {
-        if let Some(score) = matcher::score_terms(&app.folded, app.entry.name.as_bytes(), needles) {
+    pub fn score_app(app: &App, needles: &[Needle]) -> Option<i32> {
+        if let Some(score) = score_name(&app.folded, app.entry.name.as_bytes(), needles) {
             return Some(score);
         }
         // `code` finds Visual Studio Code by its program name, `vsc` by its initials.
         app.entry
             .keywords
             .iter()
-            .filter_map(|k| matcher::score_terms(k.as_bytes(), k.as_bytes(), needles))
+            .filter_map(|k| score_name(k.as_bytes(), k.as_bytes(), needles))
             .max()
             .map(|s| s - 300)
     }
 }
 
-fn elevated(s: &Settings) -> HashSet<u64> {
-    s.index.volumes.iter().filter(|v| v.elevated_scan).map(|v| v.key).collect()
+/// Like `score_terms`, but an abbreviation has to begin where a word begins: `chrm` is Chrome, while
+/// `report` is not b(r)av(e) (port)able.
+fn score_name(folded: &[u8], original: &[u8], needles: &[Needle]) -> Option<i32> {
+    let starts_a_word = |first: u8| {
+        (0..folded.len()).any(|i| {
+            let camel = || {
+                original.len() == folded.len()
+                    && original[i].is_ascii_uppercase()
+                    && original[i - 1].is_ascii_lowercase()
+            };
+            folded[i] == first && (i == 0 || !folded[i - 1].is_ascii_alphanumeric() || camel())
+        })
+    };
+    let fits = |n: &Needle| {
+        memchr::memmem::find(folded, &n.text).is_some() || n.text.first().is_some_and(|c| starts_a_word(*c))
+    };
+    needles.iter().all(fits).then(|| matcher::score_terms(folded, original, needles)).flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_abbreviations() {
+        let matches = |name: &str, typed: &str| {
+            score_name(text::fold(name).as_bytes(), name.as_bytes(), &[Needle::new(typed)]).is_some()
+        };
+        assert!(matches("Visual Studio Code", "vsc"));
+        assert!(matches("Google Chrome", "chrm"));
+        assert!(matches("PowerPoint", "ppt"));
+        assert!(matches("LibreOffice Writer", "office"));
+        assert!(!matches("Brave Portable", "report"));
+    }
 }

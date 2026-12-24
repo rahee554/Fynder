@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { ResultRow, ActionItem, Modifiers, Status, Notice, Preview, IconName, StatusKind, RowKind } from "../types.slint";
-import { Label, Hairline, KeyHint, StatusText, ProgressLine, NoticeView } from "../components/basics.slint";
+import { Label, Edge, KeyHint, StatusText, ProgressLine, NoticeView } from "../components/basics.slint";
 import { QueryField, ScopeChip, Nav } from "../components/query.slint";
 import { ResultList, ActionPanel, PreviewPane } from "../components/results.slint";
 import { IconButton } from "../components/controls.slint";
@@ -67,7 +67,6 @@ export component LauncherWindow inherits Window {
     }
 
     property <RowKind> kind: rows.length > 0 ? rows[list.selected].kind : RowKind.file;
-    property <bool> on-disk: rows.length > 0 && (kind == RowKind.file || kind == RowKind.folder || kind == RowKind.app);
     property <length> body-h: rows.length > 0 ? list.wanted-height : notice.title != "" ? 132px * Theme.font-scale : 0px;
 
     function open-actions(index: int) {
@@ -184,6 +183,8 @@ export component LauncherWindow inherits Window {
         height: footer.y - self.y;
         rows: root.rows;
         max-rows: root.max-rows;
+        show-keys: field.ctrl-held && !root.actions-open && !root.preview-open;
+        quiet: root.actions-open;
         clicked(i, m) => { root.activate(i, m); }
         context(i) => { root.open-actions(i); }
     }
@@ -214,7 +215,7 @@ export component LauncherWindow inherits Window {
         y: root.height - self.height;
         height: Theme.footer-height + 1px;
         background: Theme.base;
-        Hairline { y: 0; }
+        Edge { y: 0; }
         HorizontalLayout {
             y: 1px;
             height: Theme.footer-height;
@@ -222,12 +223,10 @@ export component LauncherWindow inherits Window {
             padding-right: 6px;
             spacing: 14px;
             StatusText { status: root.status; horizontal-stretch: 1; }
-            if !root.actions-open && rows.length > 0: KeyHint { keys: "Enter"; label: root.on-disk || kind != RowKind.calculator ? "Open" : "Copy"; }
-            if !root.actions-open && root.on-disk: KeyHint { keys: "Ctrl+Enter"; label: "Show in folder"; }
+            if !root.actions-open && rows.length > 0: KeyHint { keys: "Enter"; label: kind != RowKind.calculator ? "Open" : "Copy"; }
             if !root.actions-open && rows.length > 0: KeyHint { keys: "→"; label: "Actions"; }
             if root.actions-open: KeyHint { keys: "Enter"; label: "Run"; }
             if root.actions-open: KeyHint { keys: "←"; label: "Back"; }
-            if rows.length == 0: KeyHint { keys: "Esc"; label: field.text != "" ? "Clear" : "Close"; }
             VerticalLayout {
                 alignment: center;
                 IconButton { icon: IconName.gear; label: "Settings (Ctrl+,)"; clicked => { root.open-settings(); } }

@@ -151,31 +151,6 @@ pub fn contrast_theme() -> Option<Contrast> {
     })
 }
 
-/// Whether this user may list the folder. Names below a folder that can not be listed must not be
-/// shown (docs/SECURITY.md); an index built from the file table knows them all.
-pub fn can_list(folder: &Path) -> bool {
-    let mut path: Vec<u16> = folder.as_os_str().encode_wide().collect();
-    // Longer paths need the verbatim form.
-    if path.len() >= 248 && folder.to_string_lossy().as_bytes().get(1) == Some(&b':') {
-        path.splice(0..0, r"\\?\".encode_utf16());
-    }
-    path.push(0);
-    // SAFETY: the path is NUL terminated and outlives the call; the handle is closed at once.
-    unsafe {
-        CreateFileW(
-            PCWSTR(path.as_ptr()),
-            FILE_LIST_DIRECTORY.0,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            None,
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS,
-            None,
-        )
-        .map(|h| CloseHandle(h).is_ok())
-        .unwrap_or(false)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -201,9 +176,6 @@ mod tests {
 
     #[test]
     fn folder_access() {
-        assert!(can_list(&std::env::temp_dir()));
-        assert!(!can_list(&std::env::temp_dir().join("fynder-no-such-folder")));
-        assert!(!can_list(Path::new(r"C:\System Volume Information")), "not listable without rights");
         assert_ne!(drive_mask(), 0);
     }
 }

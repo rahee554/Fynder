@@ -9,10 +9,12 @@
 Owner: SF-07/SF-08. Sources: `crates/app/ui`. Everything the Rust controller may use is exported by `ui/main.slint`; anything else is private. Doc comments in the `.slint` files are the detailed contract, this page is the overview.
 
 ## Character
-A quiet Windows 11 tool: Segoe UI, cool neutral surfaces, hairlines instead of cards. Three things are its own:
+A quiet Windows 11 tool: Segoe UI, cool neutral surfaces. Regions are told apart by tone and space, not by lines and boxes; only contrast themes draw the edges. Three things are its own:
 - **The caret bar.** The selected row carries a short accent bar at its left edge, in every list, rail and size.
 - **The line that works.** The hairline below the query field is also the indexing progress bar. When nothing is being indexed it is only a hairline.
-- **Accent as ink.** The accent marks matched characters, the caret bar and the primary button. It is never a surface.
+- **Accent as ink.** The accent marks matched characters, the caret bar and the primary button. It is never a surface. Only one caret bar is visible at a time: it moves from the list to the action panel.
+
+Nothing speaks up without a reason: key hints for rows appear only while Ctrl is held (250 ms, so chords and the double tap show nothing), the footer has two hints, the status dot appears only for work in progress and problems, and the Explorer bar has a status strip only when there is something to say.
 
 No animation at all, no translucency, no shadow drawn by us. Shadow and outer rounding come from DWM. On Windows 10 set `square-border`.
 
@@ -30,19 +32,21 @@ Accent tones are computed in OKLCH: hue and chroma come from the user's accent, 
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `base` | #f1f3f6 | #14161a | footer, rail, table header |
+| `base` | #f1f3f6 | #14161a | footer, rail, action panel, preview |
 | `surface` | #fcfcfd | #1b1e23 | window body, lists |
-| `raised` | #ffffff | #25292f | panels, controls |
+| `raised` | #ffffff | #25292f | text fields, prompt |
+| `control` | #eceff3 | #30363f | buttons, segmented controls |
+| `control-hover` | #e3e7ec | #3a414b | the same under the pointer |
 | `hover` | #eef1f5 | #262a31 | pointer over a row |
 | `selection` | oklch(.93 .036 h) | oklch(.36 .062 h) | selected row |
-| `line` | #e1e5ea | #2e333b | hairlines, decorative |
-| `outline` | #818a96 | #757f8c | control borders, scroll thumb |
+| `line` | #e1e5ea | #2e333b | line under the query field; edges in contrast themes |
+| `outline` | #818a96 | #757f8c | borders of text fields and switches, scroll thumb |
 | `text` | #1a1e24 | #eceef1 | |
 | `text-dim` | #566070 | #a9b1bc | paths, hints |
 | `text-accent` | oklch(.47 .165 h) | oklch(.80 .105 h) | matched characters |
 | `fill` / `on-fill` | oklch(.53 .165 h) / white | oklch(.72 .13 h) / #10141a | caret bar, toggle, primary button |
 
-Type (px, times `font-scale`): query 20, heading 20, title 14, body 13, caption 12, micro 11 (key hints only). Weights 400 and 600.
+Type (px, times `font-scale`): query 20, heading 20, title 14, body 13, caption 12, micro 11 (section headings, key hints in rows). Weights 400 and 600.
 Spacing on a 4 px grid; radii 4 (control), 6 (row), 8 (panel).
 Rows: launcher 44, Explorer bar 34, table 30, section heading 26. Query field 56, bar 44, footer 32.
 
@@ -89,6 +93,11 @@ Worst case over ten accents (six presets, plus #ffd400, #00ff66, #111111, #fffff
 9. **Prompts (deep search).** Set `prompt` (`title`, `detail`, `confirm`, `danger`, `input`), then `open-prompt(text, select-end)`. `select-end` is a **byte** offset into `text`: select the name without its extension with `name.rfind('.')`. `prompt-accepted(text)` leaves the prompt open: answer with `close-prompt()` or set `prompt-error`. Esc and Cancel close it and fire `prompt-cancelled`. A `danger` prompt starts on Cancel. The rest of the window takes no input meanwhile.
 10. **Closing on focus loss** is up to Rust (`close-on-blur`); Slint has no signal for it here.
 
+### Explorer bar content
+An empty `folder` (This PC, home page) means all drives: the placeholder is "Search all drives", otherwise "Search in <folder>". Sections are "This folder", "This drive", "Other drives"; the blank launcher has "Favorites", "Recent files", "Recent folders", "Apps". `wanted-height` includes the headings, so `max-rows` rows are visible under any number of them.
+
+`enter-selects` of the bar has no visible effect any more, because the bar shows no key hints.
+
 ## Keyboard
 Focus stays in the text field. Keys go through its `key-pressed`, so typing, IME and the text cursor keep working.
 
@@ -99,6 +108,7 @@ Focus stays in the text field. Keys go through its `key-pressed`, so typing, IME
 | Enter, Ctrl+Enter, Shift+Enter | `activate` with modifiers | the same, for the whole selection |
 | Ctrl+1..9 | activate that row | choose that filter |
 | Right (at the end of the text), Ctrl+O | action menu | Ctrl+O or Menu: native context menu |
+| Ctrl held | shows the `Ctrl+1..9` hints | |
 | Tab | `complete` | |
 | Alt+P | preview (launcher only) | preview pane |
 | Ctrl+A, C, X, Delete, Home, End | edit the text | the list after an arrow key or click, the text after typing |

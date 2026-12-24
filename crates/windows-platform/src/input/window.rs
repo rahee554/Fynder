@@ -29,12 +29,13 @@ use windows::Win32::UI::Shell::{
     SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect,
+    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, SetForegroundWindow, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
+use super::hook;
 use crate::events::RawHwnd;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -239,6 +240,22 @@ pub fn foreground() -> RawHwnd {
 }
 
 static PREVIOUS: AtomicIsize = AtomicIsize::new(0);
+
+/// The front window if it is an Explorer window, with its title.
+pub fn explorer_in_front() -> Option<(RawHwnd, String)> {
+    // SAFETY: no preconditions.
+    let front = unsafe { GetForegroundWindow() };
+    let mut class = [0; 64];
+    if !hook::class_is(hook::class_name(front, &mut class), "CabinetWClass") {
+        return None;
+    }
+    let mut title = [0; 512];
+    // SAFETY: the buffer is passed with its length. For a window of another process this reads the
+    // stored title and sends no message.
+    let len = unsafe { GetWindowTextW(front, &mut title) };
+    let len = usize::try_from(len).unwrap_or(0).min(title.len());
+    Some((front.0 as RawHwnd, String::from_utf16_lossy(&title[..len])))
+}
 
 /// Call before showing the launcher. A foreground window of our own process is not recorded.
 pub fn remember_foreground() {

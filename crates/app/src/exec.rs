@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use windows_platform::events::{TypeHost, TypeTarget};
 use windows_platform::shell::actions::{self, Action, Outcome, Target};
 use windows_platform::shell::apps;
+use windows_platform::shell::cmdline::preview_command_line;
 use windows_platform::shell::cmdline::{CustomAction, CustomContext};
 use windows_platform::shell::commands::{self as system, SystemProgram};
 
@@ -227,20 +228,37 @@ fn split_program(template: &str) -> (String, String) {
 }
 
 fn custom(action: CustomAction, targets: &[Target], context: &Context, query: String) -> Result {
-    let context = CustomContext { query, current_folder: context.folder.as_ref().map(PathBuf::from) };
+    let context = custom_context(context, query);
     actions::execute(&Action::RunCustom { action, context }, targets, 0).map(|_| ()).map_err(text)
 }
 
-pub fn run_custom(stored: &StoredAction, item: &Item, context: &Context) -> Result {
-    let action = CustomAction {
+fn from_stored(stored: &StoredAction) -> CustomAction {
+    CustomAction {
         title: stored.title.clone(),
         program: stored.program.clone(),
         args_template: stored.args.clone(),
         working_dir: None,
         run_as_admin: stored.admin,
         hidden: stored.hidden,
-    };
-    custom(action, item.target().as_slice(), context, context.query.clone())
+    }
+}
+
+fn custom_context(context: &Context, query: String) -> CustomContext {
+    CustomContext { query, current_folder: context.folder.as_ref().map(PathBuf::from) }
+}
+
+pub fn run_custom(stored: &StoredAction, item: &Item, context: &Context) -> Result {
+    custom(from_stored(stored), item.target().as_slice(), context, context.query.clone())
+}
+
+/// What `run_custom` would start, for a question to the user.
+pub fn command_line(
+    stored: &StoredAction,
+    item: &Item,
+    context: &Context,
+) -> std::result::Result<String, String> {
+    let paths: Vec<PathBuf> = item.path().cloned().into_iter().collect();
+    preview_command_line(&from_stored(stored), &paths, &custom_context(context, context.query.clone()))
 }
 
 /// The shell action behind an entry of `choices`.

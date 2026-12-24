@@ -327,10 +327,11 @@ impl App {
         if let Some((title, label)) = exec::needs_confirmation(&item) {
             return self.confirm(o, title, label, IconName::Warning, item, "open");
         }
-        let swap = W::SURFACE == Surface::Bar && self.enter_selects(&item);
         let how = match (mods.ctrl, mods.shift) {
             (true, true) => Open::Admin,
-            (ctrl, _) if ctrl != swap => Open::Reveal,
+            // Always the location, whatever Enter is set to.
+            (true, false) => Open::Reveal,
+            _ if W::SURFACE == Surface::Bar && self.enter_selects(&item) => Open::Reveal,
             _ => Open::Default,
         };
         self.open_item(o, item, how);
@@ -428,7 +429,11 @@ impl App {
         if let Some(action) = custom.and_then(|n| self.core.settings().actions.get(n).cloned()) {
             if action.admin && !sure {
                 let title = format!("Run “{}” as administrator?", action.title);
-                return self.confirm(o, &title, "Run as administrator", IconName::Shield, item, id);
+                // The button says exactly what will run.
+                return match exec::command_line(&action, &item, &o.context()) {
+                    Ok(line) => self.confirm(o, &title, &line, IconName::Shield, item, id),
+                    Err(why) => self.core.tell(&format!("“{}” can not be run", action.title), &why),
+                };
             }
             let context = o.context();
             self.dismiss(o, true);

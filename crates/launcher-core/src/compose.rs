@@ -10,8 +10,8 @@
 //! so one source can not crowd out the others. The second fills what is left in score order. Items
 //! with an already used `key` are dropped. The total never exceeds `max_total`.
 //!
-//! Blank input: favorites, then recent, then frequent apps, each capped by `per_source` in the first
-//! pass and then filled in the same order.
+//! Blank input: the groups (favorites, recent, ...) in the order given, each source capped by
+//! `per_source` in the first pass and then filled in the same order.
 
 use std::collections::HashSet;
 
@@ -144,17 +144,12 @@ pub fn compose<P>(candidates: Candidates<P>, limits: Limits) -> Vec<LauncherItem
     builder.out
 }
 
-/// Merges the blank-input view: favorites, then recent, then frequent apps. Each list keeps its
-/// order; the caller sorts them. A key shown as a favorite is not shown again as recent.
-pub fn compose_blank<P>(
-    favorites: Vec<LauncherItem<P>>,
-    recent: Vec<LauncherItem<P>>,
-    frequent_apps: Vec<LauncherItem<P>>,
-    limits: Limits,
-) -> Vec<LauncherItem<P>> {
+/// Merges the groups of the blank-input view, for example favorites, recent files and apps. Each keeps
+/// its order; a key that an earlier group has shown is not shown again.
+pub fn compose_blank<P>(groups: Vec<Vec<LauncherItem<P>>>, limits: Limits) -> Vec<LauncherItem<P>> {
     let mut builder = Builder::new(limits);
     let overflow: Vec<Vec<LauncherItem<P>>> =
-        [favorites, recent, frequent_apps].into_iter().map(|group| builder.fill_capped(group)).collect();
+        groups.into_iter().map(|group| builder.fill_capped(group)).collect();
     for group in overflow {
         builder.fill_rest(group);
     }
@@ -302,7 +297,7 @@ mod tests {
         let favorites = vec![item(Source::Favorite, "fav1", 0), item(Source::Favorite, "shared", 0)];
         let recent = vec![item(Source::Recent, "shared", 0), item(Source::Recent, "rec1", 0)];
         let apps = vec![item(Source::App, "app1", 0), item(Source::App, "app2", 0)];
-        let out = compose_blank(favorites, recent, apps, Limits { max_total: 12, per_source: 8 });
+        let out = compose_blank(vec![favorites, recent, apps], Limits { max_total: 12, per_source: 8 });
         assert_eq!(keys(&out), vec!["fav1", "shared", "rec1", "app1", "app2"]);
         assert_eq!(out[1].source, Source::Favorite, "the favorite wins the shared key");
     }
@@ -312,7 +307,7 @@ mod tests {
         let favorites: Vec<LauncherItem<u32>> =
             (0..30).map(|i| item(Source::Favorite, &format!("fav{i}"), 0)).collect();
         let apps = vec![item(Source::App, "app1", 0)];
-        let out = compose_blank(favorites, vec![], apps, Limits { max_total: 12, per_source: 6 });
+        let out = compose_blank(vec![favorites, vec![], apps], Limits { max_total: 12, per_source: 6 });
         assert_eq!(out.len(), 12);
         assert!(out.iter().any(|i| i.key == "app1"));
         assert_eq!(out[0].key, "fav0");
@@ -320,7 +315,7 @@ mod tests {
 
     #[test]
     fn blank_input_empty_lists() {
-        let out: Vec<LauncherItem<u32>> = compose_blank(vec![], vec![], vec![], BIG);
+        let out: Vec<LauncherItem<u32>> = compose_blank(vec![], BIG);
         assert!(out.is_empty());
     }
 

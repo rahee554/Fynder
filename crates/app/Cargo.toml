@@ -8,6 +8,7 @@ search-core.workspace = true
 index-engine.workspace = true
 launcher-core.workspace = true
 crossbeam-channel.workspace = true
+memchr.workspace = true
 parking_lot.workspace = true
 slint = { workspace = true, features = [
     "std",

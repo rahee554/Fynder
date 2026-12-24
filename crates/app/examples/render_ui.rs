@@ -89,6 +89,13 @@ impl<W: ComponentHandle> Stage<W> {
         self.window.dispatch_event(WindowEvent::KeyReleased { text });
         slint::platform::update_timers_and_animations();
     }
+    /// Long enough for the key hints to appear.
+    fn hold_ctrl(&self) {
+        self.window.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
+        slint::platform::update_timers_and_animations();
+        CLOCK.set(CLOCK.get() + 300);
+        slint::platform::update_timers_and_animations();
+    }
     fn chord(&self, modifier: Key, text: impl Into<SharedString>) {
         self.window.dispatch_event(WindowEvent::KeyPressed { text: modifier.into() });
         self.key(text);
@@ -144,11 +151,15 @@ fn launcher_states(dir: &Path) {
         set_rows(&mut s, suggestions(hit));
         s.save(dir, &format!("launcher-blank-{name}"));
 
-        for scale in [1.0, 1.5, 2.0] {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
             let mut s = launcher(dark, scale, "report");
             set_rows(&mut s, files("report", hit, 12));
             s.save(dir, &format!("launcher-matches-{name}@{scale}"));
         }
+        let mut s = launcher(dark, 1.0, "report");
+        set_rows(&mut s, files("report", hit, 8));
+        s.hold_ctrl();
+        s.save(dir, &format!("launcher-ctrl-{name}"));
 
         let mut s = launcher(dark, 1.0, "report");
         set_rows(&mut s, files("report", hit, 3));
@@ -257,13 +268,14 @@ fn bar(dark: bool, scale: f32, query: &str, rows: impl Fn(Hit) -> Vec<ResultRow>
     fit_bar(&mut s);
     s
 }
+/// Eight rows under three headings, the most that `max-rows` allows.
 fn bar_rows(hit: Hit) -> Vec<ResultRow> {
     let mut rows = files("rep", hit, 8);
     for r in rows.iter_mut().take(3) {
         r.path_head = Default::default();
         r.path_tail = Default::default();
     }
-    sectioned(rows, &[("This folder", 3), ("Everywhere", 5)])
+    sectioned(rows, &[("This folder", 3), ("This drive", 3), ("Other drives", 2)])
 }
 
 fn bar_states(dir: &Path) {
@@ -284,8 +296,16 @@ fn bar_states(dir: &Path) {
     s.chord(Key::Control, "o");
     fit_bar(&mut s);
     s.save(dir, "bar-actions");
+    let mut s = bar(true, 1.0, "", |_| vec![]);
+    s.ui.set_folder("".into());
+    s.save(dir, "bar-all-drives");
+    let mut s = bar(false, 1.0, "rep", bar_rows);
+    s.ui.set_status(busy());
+    fit_bar(&mut s);
+    s.save(dir, "bar-indexing");
     let mut s = bar(false, 1.0, "qqq", |_| vec![]);
     s.ui.set_notice(Notice { title: "No matches".into(), ..Default::default() });
+    fit_bar(&mut s);
     s.save(dir, "bar-none");
 }
 
@@ -357,7 +377,7 @@ fn settings_states(dir: &Path) {
         for (i, page) in PAGES.iter().enumerate() {
             s.ui.set_page(i as i32);
             slint::platform::update_timers_and_animations();
-            s.resize(820.0, if i == 4 { 860.0 } else { 600.0 });
+            s.resize(820.0, if i == 4 { 820.0 } else { 600.0 });
             s.save(dir, &format!("settings-{page}-{name}"));
         }
     }
@@ -579,12 +599,16 @@ fn contrast_checks() {
             ];
             let sel = [("selection", t.get_selection())];
             let fill = [("fill", t.get_fill())];
-            let table: [ContrastRow; 12] = [
+            let control = [("control", t.get_control()), ("control-hover", t.get_control_hover())];
+            let table: [ContrastRow; 15] = [
                 ("text", t.get_text(), &plain, 4.5),
                 ("text-dim", t.get_text_dim(), &plain, 4.5),
                 ("text-accent", t.get_text_accent(), &plain, 4.5),
                 ("warning", t.get_warning(), &plain, 4.5),
                 ("danger", t.get_danger(), &plain, 4.5),
+                ("text", t.get_text(), &control, 4.5),
+                ("text-dim", t.get_text_dim(), &control, 4.5),
+                ("danger", t.get_danger(), &control, 4.5),
                 ("selection-text", t.get_selection_text(), &sel, 4.5),
                 ("selection-text-dim", t.get_selection_text_dim(), &sel, 4.5),
                 ("text-accent (match)", t.get_text_accent(), &sel, 4.5),

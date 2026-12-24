@@ -88,48 +88,31 @@ export component PathText inherits Rectangle {
     }
 }
 
-export component KeyCap inherits Rectangle {
-    in property <string> text;
-    height: 18px * Theme.font-scale;
-    width: t.preferred-width + 10px;
-    border-width: 1px;
-    border-color: Theme.line;
-    border-radius: Theme.r-small;
-    background: Theme.raised;
-    t := Label {
-        text: root.text;
-        color: Theme.text-dim;
-        font-size: Theme.t-micro;
-        horizontal-alignment: center;
-    }
-}
-
+/// A key and what it does. The key is set apart by weight of ink, not by a box.
 export component KeyHint inherits HorizontalLayout {
     in property <string> keys;
     in property <string> label;
     spacing: 6px;
-    alignment: center;
-    VerticalLayout {
-        alignment: center;
-        KeyCap { text: root.keys; }
-    }
-    Label {
-        text: root.label;
-        color: Theme.text-dim;
-        font-size: Theme.t-caption;
-    }
+    Label { text: root.keys; font-size: Theme.t-caption; }
+    Label { text: root.label; color: Theme.text-dim; font-size: Theme.t-caption; }
 }
 
+/// Edge of a region that is otherwise set apart by its tone: only contrast themes need the line.
+export component Edge inherits Hairline {
+    visible: Theme.high-contrast;
+}
+
+/// The dot appears only when there is something to notice.
 export component StatusText inherits HorizontalLayout {
     in property <Status> status;
     spacing: 7px;
-    if status.text != "": VerticalLayout {
+    if status.text != "" && status.kind != StatusKind.ready: VerticalLayout {
         alignment: center;
         Rectangle {
             width: 7px;
             height: 7px;
             border-radius: 3.5px;
-            background: status.kind == StatusKind.ready ? Theme.success : status.kind == StatusKind.busy ? Theme.fill : Theme.warning;
+            background: status.kind == StatusKind.busy ? Theme.fill : Theme.warning;
         }
     }
     Label {

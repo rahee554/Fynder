@@ -4,7 +4,7 @@ use crate::matcher::MAX_BONUS;
 use crate::text::fold;
 use crate::types::StableId;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// An open counts half as much after this long.
 const HALF_LIFE_SECS: f64 = 14.0 * 86_400.0;
@@ -13,6 +13,11 @@ const NEGLIGIBLE: f32 = 0.05;
 /// Weight at which the frequency part of the bonus saturates.
 const FULL_WEIGHT: f32 = 50.0;
 const MAX_WEIGHT: f32 = 1.0e6;
+/// A folder that was looked at, or a file opened in another program, counts less than a result that
+/// was picked here.
+const VISIT_WEIGHT: f32 = 0.3;
+/// Largest part of the bonus that a visited folder hands down to what is directly inside it.
+const NEARBY_BONUS: f32 = 300.0;
 const MAX_QUERIES: usize = 8;
 const MAX_QUERY_BYTES: usize = 256;
 /// Longest Windows path, 32 767 UTF-16 units, in UTF-8.
@@ -193,6 +198,33 @@ impl UsageStore {
         }
     }
 
+    /// A folder shown in Explorer or a file opened in another program at `at`. Older news than what
+    /// is already known changes nothing.
+    pub fn record_visit(&mut self, id: StableId, path: &str, is_dir: bool, at: i64) {
+        if !self.enabled || self.position(id).is_some_and(|i| self.entries[i].last_used >= at) {
+            return;
+        }
+        let Some(i) = self.upsert(id, path, is_dir, at) else { return };
+        let e = &mut self.entries[i];
+        e.weight = (e.weight_at(at) + VISIT_WEIGHT).min(MAX_WEIGHT);
+        e.last_used = at;
+    }
+
+    /// Folded paths of the folders in use, each with a bonus for the items directly inside.
+    pub fn nearby(&self, now: i64) -> HashMap<String, i32> {
+        if !self.enabled {
+            return HashMap::new();
+        }
+        let bonus = |weight: f32| (weight.ln_1p() / FULL_WEIGHT.ln_1p()).min(1.0) * NEARBY_BONUS;
+        self.entries
+            .iter()
+            .filter(|e| e.is_dir)
+            .map(|e| (e, e.weight_at(now)))
+            .filter(|(_, weight)| *weight >= NEGLIGIBLE)
+            .map(|(e, weight)| (fold(e.path.trim_end_matches('\\')), bonus(weight) as i32))
+            .collect()
+    }
+
     pub fn set_favorite(&mut self, id: StableId, path: &str, is_dir: bool, favorite: bool) {
         if favorite {
             // A favorite is always accepted, even when only favorites are left.
@@ -299,6 +331,30 @@ mod tests {
         assert_eq!(s.boosts("a", NOW + 365 * DAY), [(id(1), FAVORITE_BONUS)]);
         // Clock going backwards neither panics nor inflates.
         assert!(boost(&s, 2, "", NOW - 100 * DAY) <= MAX_BONUS);
+    }
+
+    #[test]
+    fn visits_count_less_and_reach_the_contents() {
+        let mut s = UsageStore::new();
+        s.record_visit(id(1), "E:\\Work", true, NOW);
+        open(&mut s, 2, "", NOW);
+        assert!(boost(&s, 1, "", NOW) > 0 && boost(&s, 1, "", NOW) < boost(&s, 2, "", NOW));
+        assert_eq!(s.recent(9, NOW).len(), 2);
+        // The same news twice, or older news, is no second visit.
+        let before = s.entries()[0].clone();
+        s.record_visit(id(1), "E:\\Work", true, NOW);
+        s.record_visit(id(1), "E:\\Work", true, NOW - DAY);
+        assert_eq!(s.entries()[0], before);
+        for i in 1..200 {
+            s.record_visit(id(1), "E:\\Work", true, NOW + i);
+        }
+        let near = s.nearby(NOW + 200);
+        assert_eq!(near.len(), 1, "files hand nothing down");
+        assert!((200..=300).contains(&near["e:\\work"]), "{near:?}");
+        assert!(s.nearby(NOW + 400 * DAY).is_empty());
+        s.enabled = false;
+        s.record_visit(id(3), "E:\\Private", true, NOW + 300);
+        assert!(s.nearby(NOW).is_empty() && s.entries().len() == 2);
     }
 
     #[test]

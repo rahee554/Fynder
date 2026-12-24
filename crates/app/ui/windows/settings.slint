@@ -2,7 +2,7 @@ import { AboutSlint, Palette } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { SettingsData, VolumeRow, VolumeState, HotkeyRow, HotkeyModifiers, KeywordRow, IconName, Status } from "../types.slint";
 import { Icon } from "../components/icon.slint";
-import { Label, Hairline, ScrollBar, FocusRing } from "../components/basics.slint";
+import { Label, ScrollBar, FocusRing } from "../components/basics.slint";
 import { Button, Toggle, Segmented, TextField, KeyCapture, TabRail, IconButton } from "../components/controls.slint";
 
 component Section inherits VerticalLayout {
@@ -20,7 +20,6 @@ component Setting inherits Rectangle {
     in property <string> title;
     in property <string> detail;
     in property <bool> problem;
-    in property <bool> last;
     min-height: lay.min-height;
     vertical-stretch: 0;
     lay := HorizontalLayout {
@@ -40,7 +39,6 @@ component Setting inherits Rectangle {
             @children
         }
     }
-    if !last: Hairline { y: parent.height - 1px; }
 }
 
 component SwitchRow inherits Setting {
@@ -62,20 +60,16 @@ component StringList inherits VerticalLayout {
     function add() {
         if (entry.text != "") { root.added(entry.text); entry.text = ""; }
     }
-    spacing: 8px;
+    spacing: 6px;
     Rectangle {
-        border-radius: Theme.r-row;
-        border-width: 1px;
-        border-color: Theme.line;
-        background: Theme.raised;
-        height: max(1, items.length) * 30px * Theme.font-scale + 6px;
-        if items.length == 0: Label { x: 12px; text: root.empty; color: Theme.text-dim; }
+        height: max(1, items.length) * 30px * Theme.font-scale;
+        if items.length == 0: Label { x: 0; text: root.empty; color: Theme.text-dim; }
         for s[i] in root.items: Rectangle {
-            x: 3px;
-            y: 3px + i * 30px * Theme.font-scale;
-            width: parent.width - 6px;
+            x: 0;
+            y: i * 30px * Theme.font-scale;
+            width: parent.width;
             height: 30px * Theme.font-scale;
-            Label { x: 9px; width: parent.width - 48px; text: s; overflow: elide; }
+            Label { x: 0; width: parent.width - 38px; text: s; overflow: elide; }
             IconButton { x: parent.width - 30px; icon: IconName.close; label: "Remove " + s; clicked => { root.removed(i); } }
         }
     }
@@ -89,26 +83,25 @@ component StringList inherits VerticalLayout {
 
 component VolumeView inherits Rectangle {
     in property <VolumeRow> item;
-    in property <bool> last;
     callback toggle-pause();
     callback rebuild();
     callback set-indexed(on: bool);
     property <bool> scanning: item.state == VolumeState.scanning;
     height: 56px * Theme.font-scale;
-    Icon { x: 14px; name: IconName.drive; size: 20px; color: Theme.text-dim; }
+    Icon { x: 0; name: IconName.drive; size: 20px; color: Theme.text-dim; }
     Label {
-        x: 48px;
+        x: 32px;
         y: 9px * Theme.font-scale;
-        width: root.width - 48px - 260px;
+        width: root.width - 32px - 250px;
         height: 19px * Theme.font-scale;
         text: item.name;
         font-weight: 600;
         overflow: elide;
     }
     Label {
-        x: 48px;
+        x: 32px;
         y: 28px * Theme.font-scale;
-        width: root.width - 48px - 260px;
+        width: root.width - 32px - 250px;
         height: 18px * Theme.font-scale;
         text: item.detail;
         color: item.state == VolumeState.offline ? Theme.warning : Theme.text-dim;
@@ -116,16 +109,16 @@ component VolumeView inherits Rectangle {
         overflow: elide;
     }
     HorizontalLayout {
-        x: root.width - self.width - 14px;
+        x: root.width - self.width;
         width: self.preferred-width;
-        spacing: 8px;
+        spacing: 4px;
         if item.state != VolumeState.off && item.state != VolumeState.offline: VerticalLayout {
             alignment: center;
-            Button { text: item.state == VolumeState.paused ? "Resume" : "Pause"; clicked => { root.toggle-pause(); } }
+            Button { text: item.state == VolumeState.paused ? "Resume" : "Pause"; quiet: true; clicked => { root.toggle-pause(); } }
         }
         if item.state == VolumeState.ready || item.state == VolumeState.paused: VerticalLayout {
             alignment: center;
-            Button { text: "Rebuild"; clicked => { root.rebuild(); } }
+            Button { text: "Rebuild"; quiet: true; clicked => { root.rebuild(); } }
         }
         VerticalLayout {
             alignment: center;
@@ -134,14 +127,13 @@ component VolumeView inherits Rectangle {
         }
     }
     if scanning && item.progress >= 0: Rectangle {
-        x: 48px;
+        x: 32px;
         y: parent.height - 4px;
-        height: 3px;
-        width: parent.width - 62px;
+        height: 2px;
+        width: parent.width - 32px;
         background: Theme.line;
         Rectangle { x: 0; width: parent.width * clamp(item.progress, 0.0, 1.0); background: Theme.fill; }
     }
-    if !last: Hairline { x: 48px; width: parent.width - 48px; y: parent.height - 1px; }
 }
 
 component Swatch inherits Rectangle {
@@ -276,7 +268,7 @@ export component SettingsWindow inherits Window {
                     { icon: IconName.info, label: "About" },
                 ];
             }
-            Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
+            if Theme.high-contrast: Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
         }
 
         flick := Flickable {
@@ -312,18 +304,17 @@ export component SettingsWindow inherits Window {
                     SwitchRow { title: "Double tap again for deep search"; detail: "Moves the current search to the full result table."; on <=> root.settings.double-ctrl-again-deep; changed => { root.changed(); } }
                     SwitchRow { title: "Pause shortcuts in full-screen apps"; detail: "Games and presentations keep every key."; on <=> root.settings.pause-in-fullscreen; changed => { root.changed(); } }
                     SwitchRow { title: "Close when clicking elsewhere"; on <=> root.settings.close-on-blur; changed => { root.changed(); } }
-                    SwitchRow { title: "Desktop search box"; detail: "A small search entry that you can place anywhere."; on <=> root.settings.show-widget; changed => { root.changed(); } last: true; }
+                    SwitchRow { title: "Desktop search box"; detail: "A small search entry that you can place anywhere."; on <=> root.settings.show-widget; changed => { root.changed(); } }
                 }
 
                 if root.page == 1: VerticalLayout {
-                    SwitchRow { title: "Fuzzy matching"; detail: "Finds \"quarterly report\" when you type \"qrep\". Exact matches always come first."; on <=> root.settings.fuzzy; changed => { root.changed(); } }
+                    SwitchRow { title: "Fuzzy matching"; detail: "Finds \"quarterly report\" when you type \"qrep\"."; on <=> root.settings.fuzzy; changed => { root.changed(); } }
                     SwitchRow { title: "Installed apps"; on <=> root.settings.search-apps; changed => { root.changed(); } }
                     SwitchRow { title: "Calculator"; detail: "Type a sum such as 12% * 480 to see the result."; on <=> root.settings.calculator; changed => { root.changed(); } }
-                    SwitchRow { title: "Suggestions before typing"; detail: "Favorites, recent files and apps."; on <=> root.settings.show-suggestions; changed => { root.changed(); } }
+                    SwitchRow { title: "Suggestions before typing"; detail: "Favorites, recent files and folders, apps."; on <=> root.settings.show-suggestions; changed => { root.changed(); } }
                     SwitchRow { title: "Hidden and system files"; on <=> root.settings.show-hidden; changed => { root.changed(); } }
                     Setting {
                         title: "Rows in the launcher";
-                        last: true;
                         Segmented { label: "Rows in the launcher"; options: ["8", "10", "12"]; current <=> root.settings.launcher-rows; chosen => { root.changed(); } }
                     }
                 }
@@ -334,7 +325,6 @@ export component SettingsWindow inherits Window {
                         title: h.label;
                         detail: h.problem != "" ? h.problem : h.detail;
                         problem: h.problem != "";
-                        last: i == root.hotkeys.length - 1;
                         KeyCapture {
                             item: h;
                             captured(k, m) => { root.hotkey-captured(i, k, m); }
@@ -344,15 +334,15 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.page == 3: VerticalLayout {
-                    SwitchRow { title: "Type to search in Explorer"; detail: "Start typing in a file list and results appear in the corner of the window."; on <=> root.settings.type-to-search; changed => { root.changed(); } }
+                    SwitchRow { title: "Type to search in Explorer"; detail: "Results appear in the corner of the window."; on <=> root.settings.type-to-search; changed => { root.changed(); } }
                     SwitchRow { title: "On the desktop"; on <=> root.settings.type-on-desktop; enabled: root.settings.type-to-search; changed => { root.changed(); } }
                     SwitchRow { title: "In Open and Save dialogs"; on <=> root.settings.type-in-dialogs; enabled: root.settings.type-to-search; changed => { root.changed(); } }
                     Setting {
                         title: "Rows in the corner popup";
                         Segmented { label: "Rows in the corner popup"; options: ["6", "8", "10"]; current <=> root.settings.bar-rows; chosen => { root.changed(); } }
                     }
-                    SwitchRow { title: "Enter shows files in Explorer"; detail: "Selects the file in the window instead of opening it. Ctrl+Enter does the opposite."; on <=> root.settings.enter-selects; changed => { root.changed(); } }
-                    SwitchRow { title: "Follow Explorer in dialogs"; detail: "Open and Save dialogs start in the folder that is open in Explorer."; on <=> root.settings.auto-quick-switch; changed => { root.changed(); } last: true; }
+                    SwitchRow { title: "Enter shows files in Explorer"; detail: "Ctrl+Enter opens them."; on <=> root.settings.enter-selects; changed => { root.changed(); } }
+                    SwitchRow { title: "Follow Explorer in dialogs"; detail: "Open and Save start in the folder that Explorer shows."; on <=> root.settings.auto-quick-switch; changed => { root.changed(); } }
                     Section {
                         title: "Stay off in these programs";
                         StringList {
@@ -368,17 +358,12 @@ export component SettingsWindow inherits Window {
                 if root.page == 4: VerticalLayout {
                     spacing: 6px;
                     Rectangle {
-                        border-radius: Theme.r-row;
-                        border-width: 1px;
-                        border-color: Theme.line;
-                        background: Theme.raised;
                         height: root.volumes.length * 56px * Theme.font-scale;
                         for v[i] in root.volumes: VolumeView {
                             x: 0;
                             y: i * self.height;
                             width: parent.width;
                             item: v;
-                            last: i == root.volumes.length - 1;
                             toggle-pause => { root.volume-pause(i); }
                             rebuild => { root.volume-rebuild(i); }
                             set-indexed(on) => { root.volume-indexed(i, on); }
@@ -387,13 +372,12 @@ export component SettingsWindow inherits Window {
                     SwitchRow { title: "Index removable drives"; on <=> root.settings.index-removable; changed => { root.changed(); } }
                     Setting {
                         title: "Turbo scan";
-                        detail: "Reads the file table of NTFS drives directly, which makes a full scan much faster. Windows will ask for permission. The extra rights end with the scan.";
-                        last: true;
+                        detail: "A much faster full scan of NTFS drives. Windows asks for permission each time.";
                         Button { text: "Scan now"; icon: IconName.shield; enabled: root.turbo-available; clicked => { root.turbo-scan(); } }
                     }
                     Section {
                         title: "Extra folders";
-                        detail: "Network shares and folders on drives that are not indexed as a whole.";
+                        detail: "Network shares, or folders on drives that are switched off above.";
                         StringList {
                             items: root.extra-folders;
                             placeholder: "\\\\server\\share or a folder";
@@ -406,7 +390,7 @@ export component SettingsWindow inherits Window {
                     }
                     Section {
                         title: "Leave out";
-                        detail: "A full path leaves out that folder. A name such as node_modules leaves out every folder with that name.";
+                        detail: "A path leaves out one folder, a name every folder called that.";
                         StringList {
                             items: root.exclusions;
                             placeholder: "Path or folder name";
@@ -422,28 +406,25 @@ export component SettingsWindow inherits Window {
                     Label { text: "Type the keyword, a space and your text: \"g slint\" searches the web for slint."; color: Theme.text-dim; wrap: word-wrap; }
                     Rectangle {
                         property <length> h: 46px * Theme.font-scale;
-                        border-radius: Theme.r-row;
-                        border-width: 1px;
-                        border-color: Theme.line;
-                        background: Theme.raised;
-                        height: root.keywords.length * self.h + 2px;
+                        height: root.keywords.length * self.h;
                         for k[i] in root.keywords: Rectangle {
-                            x: 1px;
-                            y: 1px + i * parent.h;
-                            width: parent.width - 2px;
+                            x: 0;
+                            y: i * parent.h;
+                            width: parent.width;
                             height: parent.h;
-                            Icon { x: 13px; name: k.web ? IconName.globe : IconName.terminal; color: Theme.text-dim; }
-                            Label { x: 42px; width: 64px * Theme.font-scale; text: k.keyword; font-weight: 600; overflow: elide; }
-                            Label { x: 110px * Theme.font-scale; y: 6px; width: parent.width - self.x - 156px; height: 18px * Theme.font-scale; text: k.name; overflow: elide; }
-                            Label { x: 110px * Theme.font-scale; y: 6px + 18px * Theme.font-scale; width: parent.width - self.x - 156px; height: 16px * Theme.font-scale; text: k.target; color: Theme.text-dim; font-size: Theme.t-caption; overflow: elide; }
+                            Icon { x: 0; name: k.web ? IconName.globe : IconName.terminal; color: Theme.text-dim; }
+                            Label { x: 28px; width: 64px * Theme.font-scale; text: k.keyword; font-weight: 600; overflow: elide; }
+                            Label { x: 96px * Theme.font-scale; y: 6px; width: parent.width - self.x - 156px; height: 18px * Theme.font-scale; text: k.name; overflow: elide; }
+                            Label { x: 96px * Theme.font-scale; y: 6px + 18px * Theme.font-scale; width: parent.width - self.x - 156px; height: 16px * Theme.font-scale; text: k.target; color: Theme.text-dim; font-size: Theme.t-caption; overflow: elide; }
                             HorizontalLayout {
-                                x: parent.width - self.width - 13px;
+                                x: parent.width - self.width;
                                 width: self.preferred-width;
                                 spacing: 6px;
                                 VerticalLayout {
                                     alignment: center;
                                     Button {
                                         text: "Edit";
+                                        quiet: true;
                                         clicked => {
                                             root.editing = i;
                                             root.edit-web = k.web;
@@ -455,7 +436,6 @@ export component SettingsWindow inherits Window {
                                 }
                                 VerticalLayout { alignment: center; Toggle { label: k.name; checked: k.enabled; toggled(on) => { root.keyword-enabled(i, on); } } }
                             }
-                            if i < root.keywords.length - 1: Hairline { x: 42px; width: parent.width - 42px; y: parent.height - 1px; }
                         }
                     }
                     if root.editing == -2: HorizontalLayout {
@@ -470,7 +450,7 @@ export component SettingsWindow inherits Window {
                         visible: root.editing != -2;
                         height: root.editing != -2 ? ed.preferred-height : 0px;
                         border-radius: Theme.r-row;
-                        border-width: 1px;
+                        border-width: Theme.high-contrast ? 1px : 0px;
                         border-color: Theme.line;
                         background: Theme.base;
                         ed := VerticalLayout {
@@ -521,7 +501,7 @@ export component SettingsWindow inherits Window {
                         HorizontalLayout {
                             spacing: 6px;
                             Swatch { label: "Same as Windows"; value: root.windows-accent; on: root.settings.accent == 0; chosen => { root.settings.accent = 0; root.changed(); } }
-                            Rectangle { width: 9px; Rectangle { width: 1px; height: 18px; background: Theme.line; } }
+                            Rectangle { width: 9px; }
                             for c[i] in root.accents: Swatch {
                                 label: root.accent-names[i];
                                 value: c;
@@ -533,17 +513,16 @@ export component SettingsWindow inherits Window {
                     Setting {
                         title: "Text size";
                         detail: "On top of the display scale of Windows.";
-                        last: true;
                         Segmented { label: "Text size"; options: ["90%", "100%", "115%", "130%"]; current <=> root.settings.text-size; chosen => { root.changed(); } }
                     }
                 }
 
                 if root.page == 7: VerticalLayout {
-                    VerticalLayout { padding-bottom: 8px; Label { text: "Fynder works offline. It has no account and sends nothing. File contents are never read for the index, only names, sizes and dates."; color: Theme.text-dim; wrap: word-wrap; } }
-                    SwitchRow { title: "Remember what I open"; detail: "Puts files that you use often higher in the results. Stored only on this PC."; on <=> root.settings.remember-history; changed => { root.changed(); } }
+                    VerticalLayout { padding-bottom: 8px; Label { text: "Fynder has no account and sends nothing. It indexes names, sizes and dates, never file contents."; color: Theme.text-dim; wrap: word-wrap; } }
+                    SwitchRow { title: "Remember what I open and which folders I visit"; detail: "Kept on this PC only. Improves the order of results."; on <=> root.settings.remember-history; changed => { root.changed(); } }
                     Setting {
                         title: "History";
-                        detail: "Forgets opened files and past searches. Favorites stay.";
+                        detail: "Opened files, visited folders and past searches. Favorites stay.";
                         Button { text: "Clear history"; danger: true; clicked => { root.clear-history(); } }
                     }
                     Setting {
@@ -558,7 +537,6 @@ export component SettingsWindow inherits Window {
                     Setting {
                         title: "Data folder";
                         detail: root.data-folder;
-                        last: true;
                         Button { text: "Open"; clicked => { root.open-data-folder(); } }
                     }
                 }
@@ -583,7 +561,6 @@ export component SettingsWindow inherits Window {
                         Button { text: "Website"; icon: IconName.open; clicked => { root.open-website(); } }
                         Button { text: "Licenses"; clicked => { root.open-licenses(); } }
                     }
-                    Hairline { }
                     HorizontalLayout {
                         alignment: start;
                         AboutSlint { width: 136px; height: 110px; }
