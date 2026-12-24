@@ -14,8 +14,14 @@ The files are not code signed yet. Windows SmartScreen may warn when they are do
 ("More info", then "Run anyway"). Compare a download with its `.sha256` file: `Get-FileHash <file>`.
 
 ## What the installer changes
-Everything is per user. It needs no administrator rights and installs no service, driver or file
-association. Requires x64-compatible Windows 10 1809 or later.
+The first dialog asks who Fynder is for. **Only for me** is the default and needs no administrator
+rights. **For all users** shows one administrator prompt and is needed for the turbo scan: Fynder asks
+for administrator rights only when no other program can have replaced it (see
+[DECISIONS.md](DECISIONS.md)). There is no service, driver or file association either way. Requires
+x64-compatible Windows 10 1809 or later.
+
+"Only for me" puts these in place. "For all users" uses `%ProgramFiles%\Fynder`, shortcuts for everyone
+and `HKLM`, and leaves "start with Windows" to each user's Fynder settings.
 
 | What | Where |
 | --- | --- |
@@ -34,6 +40,7 @@ existing shortcut and start-with-Windows setting.
 ## Silent switches
     fynder-<version>-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 - `/SILENT` shows progress only; `/VERYSILENT` shows nothing.
+- `/ALLUSERS` installs for all users (run it as administrator), `/CURRENTUSER` only for this one.
 - `/TASKS="desktopicon,autostart"` selects the optional tasks (none by default).
 - `/LOG="<file>"` writes a log.
 
@@ -53,6 +60,7 @@ For the portable zip: turn off "start with Windows" in Fynder, quit it, delete t
 
 ## Virtual machine checklist (not yet run)
 - Install as a standard user: no elevation prompt; files, shortcut and Installed apps entry present.
+- Install for all users: one prompt; the turbo scan button is enabled; a second user can start Fynder.
 - Each optional task; the app's own start-with-Windows setting shows the matching state.
 - Upgrade while Fynder runs: it closes and is replaced; a setting turned off stays off.
 - Uninstall while Fynder runs: it closes; program, shortcuts and Run value are gone.
