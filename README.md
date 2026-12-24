@@ -48,6 +48,22 @@
 | **Remembers for you** | Files you opened and folders you visited rise to the top. One switch turns that off. |
 | **Private** | No account, no telemetry, no ads. Everything stays on your computer. |
 
+## Light on your computer
+
+Fynder is one small program without a background service. Measured with the release build on Windows 11, with **4.5 million files and folders** on seven drives:
+
+| Fynder is | Memory in use |
+|---|---|
+| Waiting in the notification area | **8 to 12 MB** |
+| Showing the launcher | 13 MB |
+| Showing the launcher, after four searches | 20 MB |
+| Showing deep search with results | 26 MB |
+
+- **What the number means:** memory that belongs to Fynder alone, as in the Memory column of Task Manager. The index is a set of files on the disk (393 MB here). While you search, Windows keeps parts of them in its file cache, and takes that back when another program needs it.
+- **Peaks:** Fynder reserved up to 38 MB during the start and up to 120 MB for a moment during searches in the deep search window.
+- **Speed:** four deep searches over all of it took 6 to 71 ms.
+- **Indexed once:** later starts load the saved index and only pick up what changed.
+
 ## A closer look
 
 <table>

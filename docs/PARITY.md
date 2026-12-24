@@ -53,7 +53,7 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Recent and favorite folders | Partly | `app/src/core.rs`, `launcher-core` history | No bookmark list |
 | Folder bookmarks | Not | none | |
 | Tray menu | Implemented | `windows-platform/src/input/tray.rs`, `input/service.rs` | Live run |
-| Start with Windows | Implemented | `windows-platform/src/input/window.rs` (`set_autostart`), installer | Not run live |
+| Start with Windows | Implemented | `windows-platform/src/input/window.rs` (`set_autostart`), installer | Installer test on GitHub: entry set, silent start in the tray, removed on uninstall |
 | Single instance | Implemented | `windows-platform/src/input/instance.rs` | Live: second start shows launcher |
 | Widget | Implemented | `app/src/widget.rs`, `app/ui/windows/widget.slint` | Off by default; not run live |
 | Deep search window | Implemented | `app/src/deep.rs`, `app/src/deep/*`, `app/ui/windows/deep-search.slint` | Live: Ctrl+F and typing |

@@ -6,7 +6,7 @@
 
 # Task ledger
 
-Release 0.1.0 state at 1c0d032. Facts only.
+Release 0.1.0 state on 2026-12-25. Facts only.
 
 States (as defined here):
 - **Planned**: no commit.
@@ -21,7 +21,7 @@ Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 10
 | SF-01 | Contracts and workspace | coordinator | Merged | 94c7e6d, ff99265 | workspace tests (see STATUS) | none known |
 | SF-02 | Query parser and scope routing | search-parser | Merged | 84a9ef0, 2284a11 | parser tests in workspace run | no Windows-specific scope checks (UNC, offline) |
 | SF-03 | Ranking and hot cache | ranking | Merged | 1143756, 448fa65 | matcher and ranking tests | hot cache not in code (SEARCH.md) |
-| SF-04 | Partition storage and snapshots | storage | Merged | efc8608, 8f2d6d9, 67924d7 | index-engine 17 passed at 4b2c8e5 | idle memory with all drives not measured |
+| SF-04 | Partition storage and snapshots | storage | Merged | efc8608, 8f2d6d9, 67924d7 | index-engine 42 passed at d2cc570; memory with real drives in STATUS | none known |
 | SF-05 | NTFS and USN ingestion | ntfs | Merged | 3f80ed4, 6e7d55f, 0b702aa, 4fe3ac0 | code; SF-19 round 2 engine review | turbo scan with real elevation not run; SF-16b R1 accepted (DECISIONS) |
 | SF-06 | Fallback roots, network, watchers | filesystem | Merged | f443fa3, 11f346e | walker timings (STATUS) | SF-16a/16b low items; offline folder not searchable after restart (SF-19 M5) |
 | SF-07 | Launcher design and tokens | ui-designer | Merged | 4952f8b ... 034eefe, 5757358 | three critique rounds on renders; live run of the windows | screen reader, IME, touch not tested |
@@ -35,19 +35,19 @@ Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 10
 | SF-15 | Performance benchmarks | benchmark | Merged | 4af126b, c9ab7f6 | harness; real drives measured, see STATUS | targets at 100k, 1M, 5M not run |
 | SF-16 | Security review and fixes | security-reviewer | In progress | b43e9e5, 81da7a7, 0b0e10c, 4b2c8e5, 2f6e5d0, 96756b7, e574104, 92f8274 | rounds 1 to 3 (docs/reviews); no High, critical or Medium open per SF-16a round 3 | fixes of the last low findings not looked at by a reviewer; R1 accepted (DECISIONS) |
 | SF-17 | UX and parity review | ui-designer | In progress | inside SF-07 critique, live run | live run | screen reader, IME, touch not tested |
-| SF-17a | Lean index: build in pieces, compare instead of rebuild | storage | In progress | none yet | measurements in STATUS | not merged |
-| SF-17b | One scan per physical disk, quiet checks | filesystem | In progress | none yet | none yet | not merged |
-| SF-18 | Windows packaging and smoke | packaging | Merged | 56adf8d, 5501937, d749523, 78f7e09, 663062f, 55daa15 | installer built by `scripts/package.ps1` at a32620d | VM checklist in docs/PACKAGING.md not run; no code signing |
+| SF-17a | Lean index: build in pieces, compare instead of rebuild | storage | Merged | ecafd81, d2cc570, 867719f | reviewed twice, no lost entries; index-engine 42 passed; measurements in STATUS | one low finding accepted (DECISIONS) |
+| SF-17b | One scan per physical disk, quiet checks | filesystem | Merged | 54497fc | reviewed; windows-platform 159 passed, 19 ignored | first scan of a slow hard disk takes long; the turbo scan is the fast way |
+| SF-18 | Windows packaging and smoke | packaging | Merged | 56adf8d, 5501937, d749523, 78f7e09, 663062f, 55daa15, b3d9d88, 026e3f4, f0d0f93 | installed, started, upgraded and removed on GitHub Actions at f0d0f93; security review with no blocker left | not tried on a personal PC or as a standard user; no code signing |
 | SF-19 | Final critique and release gates | coordinator | In progress | review rounds 1 and 2 (docs/reviews) | round 2: no open H or M in the code at 14805d3, except as listed in SF-08 | round 2 N1 (medium) and N2 to N7 (low) fixed in 9c1e6fa and 18fa02d, not looked at by a reviewer |
 | SF-20 | Brand, logo, landing page | ui-designer | Merged | c0d439b, 9452cc8, fd0a124, f329f26 | files only | owner chose the folder-with-lens logo (f329f26) |
 | SF-21 | Open-source project files and CI | coordinator | Merged | 93fd60f, 9802646 | files only; CI not run here | none recorded |
 
 ## Release 0.1.0 gates
-- Tests: 323 passed, 0 failed, 18 ignored (whole workspace, a32620d). To be repeated on the released commit.
-- Clippy: clean for fynder and windows-platform at 1c0d032. Whole workspace to be repeated on the released commit.
-- Real drives: release build of a32620d with 8 real volumes, 5.5 million items, on a busy machine: start with a saved index ready after about 6 s, peak private memory 72 MB; in the tray 27 to 33 MB private working set; after a deep search 49 MB; index files 476 MB. First full index: peak 824 MB private, being reduced (SF-17a).
-- Installer: built at a32620d, to be rebuilt from the released commit.
-- Not done: VM checklist (install, upgrade, uninstall as standard user), screen reader and IME tests, code signing.
+- Tests, clippy, formatting: passed on GitHub Actions at 0c17e60 (whole workspace); 341 passed, 0 failed, 20 ignored in the last local run. The Release workflow repeats them on the tagged commit and publishes only if they pass.
+- Real drives: 8 to 12 MB in the tray and 26 MB in deep search with 4.5 million items (STATUS).
+- Installer: built and tested by the Release workflow from the tagged commit.
+- Security: no critical, high or medium finding open in the program or in setup. Tags are not protected (STATUS).
+- Not done: installer as a standard user and on a personal PC, Explorer typing, double Ctrl and Quick Switch by hand, turbo scan with a real administrator prompt, screen reader and IME tests, code signing.
 
 ## File ownership
 | Task | Owned paths |
