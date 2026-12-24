@@ -113,7 +113,7 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Writes `bytes` to a new temporary file in the same folder, flushes it, then renames it over
 /// `path`. A failure leaves the previous file intact and removes the temporary file.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),

@@ -14,4 +14,4 @@ pub mod web;
 mod clean;
 mod persist;
 
-pub use persist::LoadNote;
+pub use persist::{write_atomic, LoadNote};

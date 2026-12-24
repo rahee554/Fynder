@@ -517,6 +517,9 @@ struct Script {
     quiet: Vec<bool>,
     /// A scan waits while this is set, and is cut short if its token is cancelled.
     hold: bool,
+    /// Listing a folder does not end until it is cancelled; `reading` says that one has begun.
+    slow_folder: bool,
+    reading: bool,
     /// The next poll returns at once: with an error, or with nothing.
     error: bool,
     nothing: bool,
@@ -593,8 +596,15 @@ impl Provider for Fake {
         path: &[u16],
         id: FileId,
         sink: &mut dyn EntrySink,
-        _: &CancelToken,
+        cancel: &CancelToken,
     ) -> io::Result<()> {
+        while self.script.lock().slow_folder && !cancel.is_cancelled() {
+            self.script.lock().reading = true;
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if cancel.is_cancelled() {
+            return Ok(());
+        }
         let path = String::from_utf16_lossy(path);
         if path.ends_with("moved-in") || path.ends_with("reopened") {
             push(sink, &entry(901, id, "came-along.txt", false));
@@ -708,6 +718,27 @@ fn live_changes_restart_and_delta_file() {
     assert_eq!(files, 1, "one snapshot is left");
     e.remove_volume(slot, true);
     assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+#[test]
+fn a_folder_read_cut_short_by_quitting_is_found_at_the_next_start() {
+    let dir = TempDir::new();
+    let (e, _, s) = one_volume(&dir, true);
+    {
+        let mut s = s.lock();
+        s.slow_folder = true;
+        s.log.push(Change::Upsert(entry(900, 10, "moved-in", true)));
+        s.entries.push(entry(900, 10, "moved-in", true));
+        s.entries.push(entry(901, 900, "came-along.txt", false));
+    }
+    wait("reading the folder", || s.lock().reading);
+    e.shutdown();
+    drop(e);
+    s.lock().slow_folder = false;
+    let e = engine(&dir);
+    add(&e, "E:", 1, &s, true);
+    wait("the rest", || hits(&e, "came-along").len() == 1);
+    assert_eq!(scans(&s), 2);
 }
 
 #[test]

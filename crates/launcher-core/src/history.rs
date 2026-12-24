@@ -87,6 +87,9 @@ pub struct History {
     /// the files set aside as `history.corrupt-<n>.json`. Not stored.
     #[serde(skip)]
     pub purge: bool,
+    /// The file is there but could not be read. [`save_history`] then refuses to replace it. Not stored.
+    #[serde(skip)]
+    pub unread: bool,
 }
 
 /// Applies the privacy switch. When off, usage stops recording and all history is cleared;
@@ -132,6 +135,7 @@ pub fn load_history(path: &Path, history_enabled: bool) -> (History, LoadNote) {
             }
         }
     };
+    history.unread = matches!(note, LoadNote::Unreadable { .. });
     history.version = CURRENT_VERSION;
     history.queries.sanitize();
     apply_privacy(&mut history, history_enabled);
@@ -144,6 +148,9 @@ pub fn load_history(path: &Path, history_enabled: bool) -> (History, LoadNote) {
 /// Writes the history atomically. The caller decides when (debounce) and applies privacy first. With
 /// [`History::purge`] set it is an error if an old file could not be deleted; the new one is written.
 pub fn save_history(path: &Path, history: &History) -> io::Result<()> {
+    if history.unread {
+        return Err(io::Error::other("the file could not be read, so it is not replaced"));
+    }
     let mut copy = history.clone();
     copy.version = CURRENT_VERSION;
     copy.queries.sanitize();
@@ -161,6 +168,26 @@ mod tests {
     use super::*;
     use crate::persist::testutil::TempDir;
     use std::fs;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_history_is_never_replaced() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = TempDir::new("locked-history");
+        let path = dir.file("history.json");
+        let stored = br#"{"version":1,"queries":{"queries":["kept"]}}"#;
+        fs::write(&path, stored).unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        for enabled in [true, false] {
+            let (mut history, note) = load_history(&path, enabled);
+            assert!(matches!(note, LoadNote::Unreadable { .. }) && history.unread);
+            clear_history(&mut history);
+            assert!(save_history(&path, &history).is_err());
+        }
+        drop(lock);
+        assert_eq!(fs::read(&path).unwrap(), stored);
+        assert!(!load_history(&path, true).0.unread);
+    }
 
     #[test]
     fn query_history_is_off_when_history_is_off() {

@@ -59,4 +59,5 @@ Private working set unless noted, release build of 9d12679, Windows 11 build 263
 - A look by the reviewers at the fixes for the last low findings (SF-16a S1 to S3, SF-16b R2 to R6, SF-19 N1 to N7).
 - Protection of release tags: anyone with push rights can publish a release by pushing a tag (GitHub setting for the owner).
 - Screen reader, IME and touch tests.
+- SF-19 round 3: L3 (two external disks under one letter), L9 ("Safely remove" with open handles) and L10 (one portable folder used by two signed-in users).
 - Benchmarks at 100k, 1M and 5M records.

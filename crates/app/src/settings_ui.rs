@@ -232,8 +232,13 @@ impl SettingsUi {
         w.on_clear_history(|| {
             later(|_, ui| {
                 let core = ui.core.clone();
-                ui.core.run("history", move || core.clear_history());
-                ui.say("History cleared");
+                ui.say("");
+                ui.core.run("history", move || {
+                    let done = core.clear_history();
+                    later(move |_, ui| {
+                        ui.say(if done { "History cleared" } else { "The history was not cleared" })
+                    });
+                });
             })
         });
         w.on_export_settings(|| later(|_, ui| ui.export()));

@@ -1,6 +1,7 @@
 //! One instance per user session. A second start hands its arguments to the first and exits.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use windows::core::{Error, Result, PCWSTR};
 use windows::Win32::Foundation::{
@@ -52,12 +53,31 @@ pub enum Instance {
 /// `args` are passed to the running instance, if there is one. Errors if one exists but does not
 /// accept them, or the arguments are too large.
 pub fn acquire(args: &[String]) -> Result<Instance> {
-    let (guard, exists) = create_mutex(&format!("Local\\Fynder-{:016x}", user_hash()?))?;
-    if !exists {
-        return Ok(Instance::Primary(guard));
+    let name = format!("Local\\Fynder-{:016x}", user_hash()?);
+    acquire_within(&name, WAIT, || forward(args))
+}
+
+/// How long to wait for another copy that is still starting or already ending.
+const WAIT: Duration = Duration::from_secs(8);
+
+/// `deliver` is false while the other copy has no window to take the arguments.
+fn acquire_within(name: &str, wait: Duration, mut deliver: impl FnMut() -> Result<bool>) -> Result<Instance> {
+    let until = Instant::now() + wait;
+    loop {
+        let (guard, exists) = create_mutex(name)?;
+        if !exists {
+            return Ok(Instance::Primary(guard));
+        }
+        // Our handle must not keep the mutex of a copy that is ending alive.
+        drop(guard);
+        if deliver()? {
+            return Ok(Instance::Forwarded);
+        }
+        if Instant::now() >= until {
+            return Err(Error::new(E_FAIL, "Fynder is already running but does not answer"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
-    forward(args)?;
-    Ok(Instance::Forwarded)
 }
 
 /// The mutex, and whether it already existed.
@@ -74,22 +94,13 @@ pub(super) fn window_class() -> Result<String> {
     Ok(format!("FynderInput-{:016x}", user_hash()?))
 }
 
-fn forward(args: &[String]) -> Result<()> {
+fn forward(args: &[String]) -> Result<bool> {
     let payload = encode(args).ok_or_else(|| Error::from(E_INVALIDARG))?;
     let class = super::wide(&window_class()?);
-    // The first instance may still be starting.
-    let mut found = None;
-    for _ in 0..40 {
-        // SAFETY: the class name outlives the call.
-        match unsafe { FindWindowW(PCWSTR(class.as_ptr()), PCWSTR::null()) } {
-            Ok(window) => {
-                found = Some(window);
-                break;
-            }
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
-        }
-    }
-    let target = found.ok_or_else(|| Error::from(E_FAIL))?;
+    // SAFETY: the class name outlives the call.
+    let Ok(target) = (unsafe { FindWindowW(PCWSTR(class.as_ptr()), PCWSTR::null()) }) else {
+        return Ok(false);
+    };
     let data =
         COPYDATASTRUCT { dwData: TAG, cbData: payload.len() as u32, lpData: payload.as_ptr() as *mut _ };
     // The receiver reads the sender's session from a window it owns. A hidden message window of a
@@ -114,7 +125,7 @@ fn forward(args: &[String]) -> Result<()> {
     if sent.0 == 0 || answer != 1 {
         return Err(E_FAIL.into());
     }
-    Ok(())
+    Ok(true)
 }
 
 struct SenderWindow(HWND);
@@ -283,6 +294,31 @@ mod tests {
         assert!(create_mutex(&name).unwrap().1);
         drop(first);
         assert!(!create_mutex(&name).unwrap().1);
+    }
+
+    #[test]
+    fn a_start_waits_for_a_copy_that_is_ending() {
+        let name = format!("Local\\Fynder-test-ending-{}", std::process::id());
+        let mut old = Some(create_mutex(&name).unwrap().0);
+        let mut asked = 0;
+        // The old copy has no window any more and goes away a little later.
+        let got = acquire_within(&name, Duration::from_secs(5), || {
+            asked += 1;
+            if asked == 3 {
+                old = None;
+            }
+            Ok(false)
+        });
+        assert!(matches!(got, Ok(Instance::Primary(_))));
+        assert_eq!(asked, 3);
+    }
+
+    #[test]
+    fn a_start_gives_up_on_a_copy_that_never_answers() {
+        let name = format!("Local\\Fynder-test-stuck-{}", std::process::id());
+        let _old = create_mutex(&name).unwrap();
+        assert!(acquire_within(&name, Duration::from_millis(100), || Ok(false)).is_err());
+        assert!(matches!(acquire_within(&name, Duration::ZERO, || Ok(true)), Ok(Instance::Forwarded)));
     }
 
     #[test]
