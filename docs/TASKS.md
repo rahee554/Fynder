@@ -43,9 +43,10 @@ Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 10
 | SF-21 | Open-source project files and CI | coordinator | Merged | 93fd60f, 9802646 | CI and Release workflows run on GitHub | none recorded |
 | SF-22 | Live test with real keys and clicks | windows-shell | Merged | ac7b025, f22ae25, 1ff25da, f3dfea2, 39185f5, 403bbbe, a2a82a0, 09d36e6 | five groups, all passed on GitHub (STATUS). It found and fixed: double Ctrl did nothing in Fynder's own windows, a slow Explorer got a second window, Show in folder did not select the file | runs on Windows Server 2025 only |
 | SF-23 | Texts of README and website | docs-writer | Merged | 7a9d125, fae028d, a8517e4 | pictures looked at | none known |
-| SF-24 | Pinyin (after 0.1.0) | ranking | Merged | 3a600b5 (merge ee5cf29) | unit tests; search cost for Latin names 3 to 9 % higher in a benchmark | live test with SF-27 |
-| SF-25 | Folder favorites and quick drive selection (after 0.1.0) | ui-designer | Merged | 8b5aa9e, 7af2b53, d6cd4ae, 1896be4, 0ff420c | two reviews, findings fixed; pictures and key checks (`render_ui`), unit tests | live test with SF-27; not run on a locked drive |
-| SF-26 | Editor for search filters (after 0.1.0) | settings | Merged | 4f42d52, 7494c6d, 05721fc, 54ced26 | pictures looked at, unit tests | not run live |
+| SF-24 | Pinyin (after 0.1.0) | ranking | Merged | 3a600b5 (merge ee5cf29) | unit tests; search cost for Latin names 3 to 9 % higher in a benchmark; live test (SF-27) | none known |
+| SF-25 | Folder favorites and quick drive selection (after 0.1.0) | ui-designer | Merged | 8b5aa9e, 7af2b53, d6cd4ae, 1896be4, 0ff420c | two reviews, findings fixed; pictures and key checks (`render_ui`), unit tests; live test (SF-27) | recent folders in Places and locked, offline and removable drives not run live |
+| SF-26 | Editor for search filters (after 0.1.0) | settings | Merged | 4f42d52, 7494c6d, 05721fc, 54ced26 | pictures looked at, unit tests; filters from the settings file in the live test (SF-27) | editor not run live |
+| SF-27 | Live test of Places, favorites, Pinyin and filters (after 0.1.0) | windows-shell | Merged | 06f5e5f | 32 checks passed on GitHub, and the five older groups again ([run](https://github.com/rahee554/Fynder/actions/runs/51680252855)) | the save dialog and the old open dialog with Places |
 
 ## Release 0.1.0 gates
 - Tests, clippy, formatting: passed on GitHub Actions at 0109fda (whole workspace); 341 passed, 0 failed, 20 ignored in the last local run. The Release workflow repeats them on the tagged commit and publishes only if they pass.

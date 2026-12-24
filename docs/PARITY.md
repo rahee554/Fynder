@@ -20,7 +20,7 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Filters `ext:`, `doc:`, `pic:`, `video:`, `audio:`, `folder:`, `file:` | Implemented | `search-core/src/parser.rs`, `kinds.rs` | |
 | `size:`, `date:` / `modified:` / `dm:` | Implemented | `search-core/src/parser.rs` | Parser tests |
 | `recent:`, `fav:`, `app:` | Implemented | `search-core/src/parser.rs`, `app/src/search.rs` | |
-| Custom filters | Implemented | `search-core/src/parser.rs` (`CustomFilter`), `app/src/settings_ui.rs` | Editor in Settings > Search; folder and kind limits only in the settings file |
+| Custom filters | Implemented | `search-core/src/parser.rs` (`CustomFilter`), `app/src/settings_ui.rs` | Live test on GitHub. Editor in Settings > Search, not run live; folder and kind limits only in the settings file |
 | Aliases | Implemented | `launcher-core/src/commands.rs` (`resolve_user`), settings page Commands & web | A custom command is a short name for a program, folder or file |
 | Web keyword searches | Implemented | `launcher-core/src/web.rs` | |
 | Calculator | Implemented | `launcher-core/src/calc.rs` | Live at a5ae8e7 |
@@ -33,11 +33,11 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Previews on demand | Implemented | `app/src/preview.rs`, `windows-platform/src/shell/preview.rs` | Live test on GitHub. Image codecs run in-process (SECURITY.md) |
 | Action panel | Implemented | `app/src/overlay.rs`, `app/ui/components/controls.slint` | Live at a5ae8e7 |
 | History | Implemented | `launcher-core/src/history.rs`, `app/src/core.rs` | Query history recorded, not read |
-| Favorites | Implemented | `app/src/overlay.rs` (`toggle_favorite`), `search-core/src/usage.rs` | Ctrl+D or the action panel; not run live |
+| Favorites | Implemented | `app/src/overlay.rs` (`toggle_favorite`), `search-core/src/usage.rs` | Ctrl+D: live test on GitHub; action panel not run live |
 | Ranking | Implemented | `search-core/src/matcher.rs`, `usage.rs`, `index-engine/src/search.rs`, `app/src/search.rs` (`bar`) | In Explorer: this folder, this drive, other drives |
 | Recommendations | Partly | blank launcher sections, `app/src/search.rs` | Favorites, recent files and folders, apps |
 | Visited folders | Implemented | `app/src/core.rs` (`note_folder`, `record_visit`) | Not run live |
-| Pinyin | Implemented | `search-core/src/pinyin.rs` | Full syllables, first letters and mixed; tests and benchmark, no live run |
+| Pinyin | Implemented | `search-core/src/pinyin.rs` | Full syllables, first letters and mixed; live test on GitHub |
 | Unicode matching | Implemented | `search-core/src/text.rs` | |
 | Indexed NTFS drives | Implemented | `windows-platform/src/ntfs/*`, `index-engine/src/engine.rs` | Walker timed; turbo scan not run elevated |
 | Non-NTFS fallback walk | Implemented | `windows-platform/src/fs/walk.rs`, `fs/watch.rs` | |
@@ -50,8 +50,8 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Explorer type-to-search | Implemented | `windows-platform/src/input/hook.rs`, `input/state.rs`, `windows-platform/src/explorer/*` | Live test on GitHub: folder, This PC, desktop. Explorer tabs not run |
 | Quick Switch to Open and Save dialogs | Implemented | `app/src/app.rs` (`quick_switch`), `windows-platform/src/explorer/dialogs.rs` | Live test on GitHub: new, old and save dialogs. Following without a key is off by default and not run |
 | Ctrl+G | Implemented | `app/src/app.rs`, `explorer/dialogs.rs` | Live test on GitHub |
-| Recent and favorite folders | Partly | `app/src/places.rs`, `launcher-core` history | Going there not run live |
-| Folder bookmarks | Implemented | `app/src/places.rs`, `search-core/src/usage.rs` | Ctrl+B; own order; not run live |
+| Recent and favorite folders | Partly | `app/src/places.rs`, `launcher-core` history | Favorites: live test on GitHub (launcher, Explorer, open dialog); recent folders in Places not run live |
+| Folder bookmarks | Implemented | `app/src/places.rs`, `search-core/src/usage.rs` | Ctrl+B; own order; live test on GitHub |
 | Tray menu | Implemented | `windows-platform/src/input/tray.rs`, `input/service.rs` | Live test on GitHub |
 | Start with Windows | Implemented | `windows-platform/src/input/window.rs` (`set_autostart`), installer | Installer test on GitHub: entry set, silent start in the tray, removed on uninstall |
 | Single instance | Implemented | `windows-platform/src/input/instance.rs` | Live: second start shows launcher |
@@ -64,7 +64,7 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Settings import and export | Implemented | `app/src/settings_ui.rs`, `settings_ui/model.rs` | Not run live |
 | Light, dark, accent, font scale | Implemented | `app/ui/theme.slint` | Renders reviewed (SF-07) |
 | Launcher position (drag) | Implemented | `app/src/app.rs` (`launcher_moved`, `place_launcher`), `launcher.slint` | Not run live |
-| Quick drive selection | Implemented | `app/src/places.rs` | Ctrl+B and a letter; not run live |
+| Quick drive selection | Implemented | `app/src/places.rs` | Ctrl+B and a letter: live test on GitHub with C:; offline, locked and removable drives not run |
 | Portable mode | Implemented | `app/src/main.rs` (`own_data_folder`), docs/PACKAGING.md | A folder `fynder-data` next to the program, or `FYNDER_DATA` |
 | Full-text content search, AI, clipboard history | Not | none | Out of scope |
 

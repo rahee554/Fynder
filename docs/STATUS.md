@@ -13,6 +13,7 @@ Release 0.1.0, 2026-12-25. The gates and what was left out are in [TASKS.md](TAS
 - Same run repeated with the release build of 9d12679: launcher, settings, second start, Alt+F4 and deep search work.
 - Installer: installed, started, upgraded while running, quit and removed on a clean Windows Server of GitHub Actions (`scripts/test-installer.ps1`, f0d0f93). That run starts Fynder in the background as sign-in does and checks that no window shows.
 - Live test with real keys and clicks (`scripts/test-live.ps1`, workflow Live) on Windows Server 2025 of GitHub Actions, 21533d9, three runs, 80 checks each, all passed ([one of them](https://github.com/rahee554/Fynder/actions/runs/51679375320)): double Ctrl and what must not trigger it; open, reveal, previews and actions in the launcher; typing in an Explorer folder, in This PC and on the desktop; no reaction in the address bar, the search box and while renaming; Ctrl+G and picking in new, old and save dialogs; deep search, settings and the tray menu. Only difference to the released program: it takes the keys that the test sends for typed ones. Before them, one run of the same program missed its very first double Ctrl, on a machine that had just started; the cause is not known.
+- After 0.1.0, on `main` but in no release yet: Places (Ctrl+B), favorites, Pinyin and own filters. Live test in the same way: 32 more checks passed, and the five groups above passed again ([run](https://github.com/rahee554/Fynder/actions/runs/51680252855)).
 - Not run live: Explorer tabs of Windows 11, Quick Switch without Ctrl+G, drag and drop, the widget, the installer on a personal PC.
 - Review status: no critical, high or medium finding is open in the latest round for each review track (docs/reviews). The low findings of the last rounds are fixed too; what is accepted is listed in docs/SECURITY.md.
 
@@ -74,6 +75,7 @@ Idle CPU of the engine: 0 to 0.16 % of one core over 20 s, target 0.5 %. The tim
 | 0c17e60, 807ff09, 7c2d2bf, 0109fda | GitHub Actions, CI workflow: fmt, clippy, tests, release build | all passed | whole workspace |
 | f0d0f93 | GitHub Actions, Release workflow: package and installer test | passed | setup, zip, install, upgrade, uninstall |
 | 21533d9 | GitHub Actions, Live workflow: launcher, Explorer bar, dialogs, windows, Explorer functions | all passed | real keys and clicks |
+| 846a17a | GitHub Actions, Live workflow: the five groups and Places | all passed | after 0.1.0: Places, favorites, Pinyin, filters |
 | a32620d | Installer build by `scripts/package.ps1` | setup 7.11 MB, zip 6.97 MB | not installed or published; the build after 4ee06d2 no longer needs the Visual C++ runtime |
 
 ## Not done for 0.1.0
