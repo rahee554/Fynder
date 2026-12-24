@@ -1,6 +1,6 @@
 //! System commands. Each runs one documented API or a system program with fixed arguments.
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, LUID};
@@ -155,6 +155,64 @@ fn open_fixed(file: &str, params: &str) -> Result<(), ActionError> {
     }
 }
 
+/// System programs the launcher's own commands start, from System32 with fixed arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SystemProgram {
+    Cmd,
+    PowerShell,
+    TaskManager,
+    /// The editor for the user's environment variables.
+    Environment,
+    /// Notepad with the hosts file. Saving needs administrator rights.
+    Hosts,
+}
+
+/// `dir` is where a console starts. `admin` shows the Windows prompt.
+pub fn start(program: SystemProgram, dir: Option<&Path>, admin: bool) -> Result<(), ActionError> {
+    let _com = ComGuard::new();
+    let system = system_dir();
+    let (file, params) = match program {
+        SystemProgram::Cmd => (system.join("cmd.exe"), String::new()),
+        SystemProgram::PowerShell => (system.join(r"WindowsPowerShell\v1.0\powershell.exe"), String::new()),
+        SystemProgram::TaskManager => (system.join("taskmgr.exe"), String::new()),
+        SystemProgram::Environment => {
+            (system.join("rundll32.exe"), "sysdm.cpl,EditEnvironmentVariables".to_string())
+        }
+        SystemProgram::Hosts => {
+            (system.join("notepad.exe"), format!("\"{}\"", system.join(r"drivers\etc\hosts").display()))
+        }
+    };
+    let (file, params) = (wide(file), wide(params));
+    let dir = wide(dir.map_or(system, Path::to_path_buf));
+    let verb = wide(if admin { "runas" } else { "open" });
+    // SAFETY: NUL terminated strings that outlive the call.
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(file.as_ptr()),
+            PCWSTR(params.as_ptr()),
+            PCWSTR(dir.as_ptr()),
+            SW_SHOWNORMAL,
+        )
+    };
+    if result.0 as usize > 32 {
+        Ok(())
+    } else {
+        Err(last_error())
+    }
+}
+
+/// Opens a web address in the default browser. Anything but http and https is refused.
+pub fn open_url(url: &str) -> Result<(), ActionError> {
+    let lower = url.get(..8).unwrap_or(url).to_ascii_lowercase();
+    let web = lower.starts_with("https://") || lower.starts_with("http://");
+    if !web || url.chars().any(|c| c.is_control() || c.is_whitespace() || c == '"') {
+        return Err(ActionError::Refused("not a web address".into()));
+    }
+    open_fixed(url, "")
+}
+
 /// Pages that can be opened, as the part after `ms-settings:`.
 pub const SETTINGS_PAGES: &[&str] = &[
     "",
@@ -280,6 +338,13 @@ pub fn toggle_extensions() -> Result<bool, ActionError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_web_addresses_open() {
+        for bad in ["file:///C:/x", "ms-settings:about", "C:\\x.exe", "https://a b", "http://a\"b", "", "http"] {
+            assert!(matches!(open_url(bad), Err(ActionError::Refused(_))), "{bad}");
+        }
+    }
 
     #[test]
     fn fixed_arguments_and_allow_lists() {

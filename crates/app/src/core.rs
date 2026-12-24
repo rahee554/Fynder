@@ -1,0 +1,521 @@
+//! State shared by all threads: engine, settings, history, applications and mounted volumes.
+use index_engine::engine::{index_dir, Engine, EngineEvent, VolumeState};
+use index_engine::provider::{EngineConfig, Exclusions, VolumeInfo};
+use launcher_core::history::{self, History};
+use launcher_core::settings::{Settings, VolumeSetting};
+use parking_lot::{Mutex, RwLock};
+use search_core::{matcher, text, StableId};
+use std::collections::HashSet;
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+use windows_platform::explorer::ExplorerService;
+use windows_platform::input::Controller;
+use windows_platform::shell::apps::{self, AppEntry};
+use windows_platform::shell::icons::{IconCache, IconKey};
+use windows_platform::{fs, sys};
+
+use crate::access::Access;
+use crate::format;
+use crate::item::{app_id, Item};
+use crate::volumes;
+
+/// Something the windows may want to redraw for. Sent from worker threads.
+#[derive(Clone, Debug)]
+pub enum Notice {
+    /// Index state of some volume.
+    Status,
+    /// Files were created, renamed or removed.
+    Changed,
+    Icon(IconKey),
+    /// The list of drives and folders.
+    Volumes,
+}
+
+pub struct App {
+    pub entry: Arc<AppEntry>,
+    pub id: StableId,
+    pub folded: Vec<u8>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Mounted {
+    pub info: VolumeInfo,
+    /// `None`: known but not indexed.
+    pub slot: Option<u16>,
+    /// Added by the user as a folder rather than found as a drive.
+    pub extra: bool,
+}
+
+/// One line about the index for footers and the tray.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Summary {
+    pub busy: bool,
+    pub paused: bool,
+    pub warning: bool,
+    pub text: String,
+    /// 0..1, or negative when unknown.
+    pub progress: f32,
+}
+
+pub struct Core {
+    pub data: PathBuf,
+    pub engine: Engine,
+    pub explorer: ExplorerService,
+    pub icons: IconCache,
+    pub access: Access,
+    /// Set once the input thread runs. Absent in tests.
+    pub input: OnceLock<Controller>,
+    settings: RwLock<Arc<Settings>>,
+    save_lock: Mutex<()>,
+    history: Mutex<History>,
+    history_dirty: AtomicBool,
+    apps: RwLock<Arc<Vec<App>>>,
+    mounted: Mutex<Vec<Mounted>>,
+    /// Volumes whose results need an access check.
+    strict: RwLock<HashSet<u64>>,
+    notify: Arc<dyn Fn(Notice) + Send + Sync>,
+    stopping: AtomicBool,
+}
+
+fn engine_exclusions(s: &Settings) -> Exclusions {
+    Exclusions { paths: s.index.exclusions.paths.clone(), names: s.index.exclusions.names.clone() }
+}
+
+/// The user's own folders rank higher than the rest of the disk.
+fn priority_folders(s: &Settings) -> Vec<String> {
+    let mut out = s.index.priority_folders.clone();
+    out.extend(sys::desktop_folder());
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        for name in ["Desktop", "Documents", "Downloads"] {
+            out.push(PathBuf::from(&home).join(name).to_string_lossy().into_owned());
+        }
+    }
+    out
+}
+
+impl Core {
+    pub fn start(data: PathBuf, notify: Arc<dyn Fn(Notice) + Send + Sync>) -> io::Result<Arc<Core>> {
+        std::fs::create_dir_all(&data)?;
+        let (settings, _) = Settings::load(&data.join("settings.json"));
+        let (history, _) =
+            history::load_history(&data.join("history.json"), settings.privacy.history_enabled);
+        let config = EngineConfig {
+            data_dir: index_dir(&data),
+            exclusions: engine_exclusions(&settings),
+            high_priority: priority_folders(&settings),
+            low_priority: Vec::new(),
+            search_threads: 0,
+        };
+        let events = notify.clone();
+        let engine = Engine::new(config, move |e| {
+            events(match e {
+                EngineEvent::Status(_) => Notice::Status,
+                EngineEvent::Changed(_) => Notice::Changed,
+            })
+        })?;
+        let ready = notify.clone();
+        let strict = elevated(&settings);
+        Ok(Arc::new(Core {
+            data,
+            engine,
+            explorer: ExplorerService::start()?,
+            icons: IconCache::new(move |key| ready(Notice::Icon(key.clone()))),
+            access: Access::default(),
+            input: OnceLock::new(),
+            settings: RwLock::new(Arc::new(settings)),
+            save_lock: Mutex::new(()),
+            history: Mutex::new(history),
+            history_dirty: AtomicBool::new(false),
+            apps: RwLock::default(),
+            mounted: Mutex::default(),
+            strict: RwLock::new(strict),
+            notify,
+            stopping: AtomicBool::new(false),
+        }))
+    }
+
+    // ---- settings -----------------------------------------------------------------------------
+
+    pub fn settings(&self) -> Arc<Settings> {
+        self.settings.read().clone()
+    }
+
+    /// Changes, validates and saves the settings and applies what the index needs. Returns the old
+    /// and the new settings so that the caller can apply the rest.
+    pub fn change_settings(self: &Arc<Self>, change: impl FnOnce(&mut Settings)) -> (Arc<Settings>, Arc<Settings>) {
+        let (old, new) = {
+            let mut guard = self.settings.write();
+            let old = guard.clone();
+            let mut next = (*old).clone();
+            change(&mut next);
+            next.validate();
+            *guard = Arc::new(next);
+            (old, guard.clone())
+        };
+        if *old == *new {
+            return (old, new);
+        }
+        *self.strict.write() = elevated(&new);
+        if old.privacy != new.privacy {
+            history::apply_privacy(&mut self.history.lock(), new.privacy.history_enabled);
+            self.history_dirty.store(true, Relaxed);
+        }
+        let core = self.clone();
+        let (before, after) = (old.clone(), new.clone());
+        self.run("settings", move || {
+            core.save_settings();
+            let (a, b) = (&before.index, &after.index);
+            if a.exclusions != b.exclusions || a.priority_folders != b.priority_folders {
+                core.engine.configure(|c| {
+                    c.exclusions = engine_exclusions(&after);
+                    c.high_priority = priority_folders(&after);
+                });
+            }
+            if a != b {
+                core.sync_volumes();
+            }
+        });
+        (old, new)
+    }
+
+    fn save_settings(&self) {
+        let _one_at_a_time = self.save_lock.lock();
+        let now = self.settings();
+        if let Err(e) = now.save(&self.data.join("settings.json")) {
+            self.tell("Settings could not be saved", &e.to_string());
+        }
+    }
+
+    // ---- background work ----------------------------------------------------------------------
+
+    /// Runs a job that may block on a thread of its own.
+    pub fn run(&self, name: &str, job: impl FnOnce() + Send + 'static) {
+        if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(job) {
+            self.tell("Windows is out of resources", &e.to_string());
+        }
+    }
+
+    /// A message for the user when no window is there to show it.
+    pub fn tell(&self, title: &str, text: &str) {
+        if let Some(input) = self.input.get() {
+            input.notify(title, text);
+        }
+    }
+
+    /// Loads apps, mounts volumes and then looks for new drives and programs now and then.
+    pub fn spawn_maintenance(self: &Arc<Self>) {
+        let core = self.clone();
+        self.run("maintenance", move || core.maintain());
+    }
+
+    fn maintain(&self) {
+        let mut drives = sys::drive_mask();
+        self.sync_volumes();
+        let mut token = apps::watch_token();
+        self.reload_apps();
+        let (mut saved, mut looked) = (Instant::now(), Instant::now());
+        while !self.stopping.load(Relaxed) {
+            std::thread::park_timeout(Duration::from_secs(2));
+            let mask = sys::drive_mask();
+            if mask != drives || (looked.elapsed() > Duration::from_secs(60) && self.missing_folders()) {
+                drives = mask;
+                self.sync_volumes();
+            }
+            if looked.elapsed() > Duration::from_secs(60) {
+                looked = Instant::now();
+                let now = apps::watch_token();
+                if now != token {
+                    token = now;
+                    self.reload_apps();
+                }
+            }
+            if saved.elapsed() > Duration::from_secs(10) {
+                saved = Instant::now();
+                self.save_history();
+            }
+        }
+    }
+
+    pub fn shutdown(&self) {
+        if self.stopping.swap(true, Relaxed) {
+            return;
+        }
+        if let Some(input) = self.input.get() {
+            input.shutdown();
+        }
+        self.save_history();
+        self.engine.shutdown();
+    }
+
+    // ---- volumes ------------------------------------------------------------------------------
+
+    /// Whether a volume is indexed with these settings when the user has not decided otherwise.
+    pub fn wants(settings: &Settings, info: &VolumeInfo, extra: bool) -> bool {
+        match settings.index.volumes.iter().find(|v| v.key == info.key) {
+            Some(v) => v.enabled,
+            None => extra || (!info.network && (!info.removable || settings.index.removable_allowed)),
+        }
+    }
+
+    fn missing_folders(&self) -> bool {
+        let settings = self.settings();
+        let mounted = self.mounted.lock();
+        settings.index.extra_folders.iter().any(|f| {
+            !mounted.iter().any(|m| m.info.root.eq_ignore_ascii_case(f.trim_end_matches('\\')))
+        })
+    }
+
+    /// Brings the engine's volumes in line with the drives and the settings. Blocks on the disk.
+    pub fn sync_volumes(&self) {
+        let settings = self.settings();
+        let mut found: Vec<(VolumeInfo, bool)> = fs::list_volumes().into_iter().map(|v| (v, false)).collect();
+        for folder in &settings.index.extra_folders {
+            if let Ok(info) = fs::folder_root(folder) {
+                found.push((info, true));
+            }
+        }
+        let mut mounted = self.mounted.lock();
+        let before: Vec<_> = mounted.iter().map(|m| (m.info.key, m.slot)).collect();
+        // Gone drives stay, so that their last known content can still be found. Removed folders go.
+        mounted.retain(|m| {
+            let known = !m.extra || found.iter().any(|(v, _)| v.key == m.info.key);
+            if !known {
+                if let Some(slot) = m.slot {
+                    self.engine.remove_volume(slot, true);
+                }
+            }
+            known
+        });
+        for (info, extra) in found {
+            match mounted.iter_mut().find(|m| m.info.key == info.key) {
+                // The same volume under another letter: paths changed, so it is mounted again.
+                Some(m) if m.info.root != info.root => {
+                    if let Some(slot) = m.slot.take() {
+                        self.engine.remove_volume(slot, false);
+                    }
+                    m.info = info;
+                }
+                Some(m) => m.info = info,
+                None => mounted.push(Mounted { info, slot: None, extra }),
+            }
+        }
+        let drives: Vec<String> = mounted
+            .iter()
+            .filter(|m| !m.extra && Core::wants(&settings, &m.info, false))
+            .map(|m| m.info.root.to_lowercase())
+            .collect();
+        for m in mounted.iter_mut() {
+            let covered = m.extra
+                && drives.iter().any(|d| m.info.root.to_lowercase().starts_with(&format!("{d}\\")));
+            let wanted = !covered && Core::wants(&settings, &m.info, m.extra);
+            match (wanted, m.slot) {
+                (true, None) => {
+                    let provider = volumes::provider(m.info.clone(), engine_exclusions(&settings));
+                    match self.engine.add_volume(provider) {
+                        Ok(slot) => {
+                            m.slot = Some(slot);
+                            let paused = settings.index.volumes.iter().any(|v| v.key == m.info.key && v.paused);
+                            if paused {
+                                self.engine.pause(slot);
+                            }
+                        }
+                        Err(e) => self.tell(&format!("{} can not be indexed", m.info.root), &e.to_string()),
+                    }
+                }
+                (false, Some(slot)) => {
+                    self.engine.remove_volume(slot, true);
+                    m.slot = None;
+                }
+                _ => {}
+            }
+        }
+        let changed = before != mounted.iter().map(|m| (m.info.key, m.slot)).collect::<Vec<_>>();
+        drop(mounted);
+        if changed {
+            (self.notify)(Notice::Volumes);
+        }
+    }
+
+    pub fn volumes(&self) -> Vec<Mounted> {
+        self.mounted.lock().clone()
+    }
+
+    /// Changes the stored switches of one volume.
+    pub fn change_volume(self: &Arc<Self>, key: u64, change: impl FnOnce(&mut VolumeSetting)) {
+        let known = self.mounted.lock().iter().find(|m| m.info.key == key).cloned();
+        self.change_settings(|s| {
+            let enabled = known.is_none_or(|m| Core::wants(s, &m.info, m.extra));
+            let list = &mut s.index.volumes;
+            let i = list.iter().position(|v| v.key == key).unwrap_or_else(|| {
+                list.push(VolumeSetting { key, enabled, ..Default::default() });
+                list.len() - 1
+            });
+            change(&mut list[i]);
+        });
+    }
+
+    pub fn set_paused(self: &Arc<Self>, key: u64, paused: bool) {
+        self.change_volume(key, |v| v.paused = paused);
+        let slot = self.mounted.lock().iter().find(|m| m.info.key == key).and_then(|m| m.slot);
+        match slot {
+            Some(slot) if paused => self.engine.pause(slot),
+            Some(slot) => self.engine.resume(slot),
+            None => {}
+        }
+    }
+
+    pub fn pause_all(self: &Arc<Self>, paused: bool) {
+        for m in self.volumes() {
+            if m.slot.is_some() {
+                self.set_paused(m.info.key, paused);
+            }
+        }
+    }
+
+    /// A scan with the user's own rights; drops the access checks of an earlier elevated scan.
+    pub fn rebuild(self: &Arc<Self>, key: u64) {
+        let slot = self.mounted.lock().iter().find(|m| m.info.key == key).and_then(|m| m.slot);
+        if let Some(slot) = slot {
+            self.engine.rebuild(slot);
+        }
+    }
+
+    pub fn rebuild_all(self: &Arc<Self>) {
+        for m in self.volumes() {
+            self.rebuild(m.info.key);
+        }
+    }
+
+    pub fn is_strict(&self, volume: u64) -> bool {
+        self.strict.read().contains(&volume)
+    }
+
+    pub fn summary(&self) -> Summary {
+        let status = self.engine.status();
+        let total: usize = status.iter().map(|v| v.records).sum();
+        let scanning: Vec<_> = status.iter().filter(|v| v.state == VolumeState::Scanning).collect();
+        let failed = status.iter().find_map(|v| match &v.state {
+            VolumeState::Failed(_) => Some(v.info.root.clone()),
+            _ => None,
+        });
+        let paused = !status.is_empty() && status.iter().all(|v| v.state == VolumeState::Paused);
+        let mut out = Summary { progress: -1.0, paused, ..Default::default() };
+        if let Some(first) = scanning.first() {
+            let scanned: u64 = scanning.iter().map(|v| v.scanned).sum();
+            let known: usize = scanning.iter().map(|v| v.records).sum();
+            let place = match scanning.len() {
+                1 => first.info.root.clone(),
+                n => format!("{n} drives"),
+            };
+            out.busy = true;
+            out.text = format!("Indexing {place}, {} items", format::count(scanned as usize));
+            if known > 0 {
+                out.progress = (scanned as f32 / known as f32).min(0.99);
+            }
+        } else if status.is_empty() || status.iter().any(|v| v.state == VolumeState::Starting) {
+            (out.busy, out.text) = (true, "Starting".into());
+        } else if let Some(root) = failed {
+            (out.warning, out.text) = (true, format!("{root} could not be indexed"));
+        } else if paused {
+            out.text = "Indexing paused".into();
+        } else {
+            out.text = format::plural(total, "item", "items");
+        }
+        out
+    }
+
+    // ---- applications -------------------------------------------------------------------------
+
+    pub fn reload_apps(&self) {
+        let list = match apps::list() {
+            Ok(list) => list,
+            Err(e) => return self.tell("The list of apps could not be read", &e.message()),
+        };
+        let to_app = |entry: AppEntry| App {
+            id: app_id(&entry),
+            folded: text::fold(&entry.name).into_bytes(),
+            entry: Arc::new(entry),
+        };
+        *self.apps.write() = Arc::new(list.into_iter().map(to_app).collect());
+    }
+
+    pub fn apps(&self) -> Arc<Vec<App>> {
+        self.apps.read().clone()
+    }
+
+    pub fn app_by_id(&self, id: StableId) -> Option<Arc<AppEntry>> {
+        self.apps.read().iter().find(|a| a.id == id).map(|a| a.entry.clone())
+    }
+
+    // ---- history ------------------------------------------------------------------------------
+
+    pub fn with_history<T>(&self, f: impl FnOnce(&History) -> T) -> T {
+        f(&self.history.lock())
+    }
+
+    /// Remembers that an item was opened for a query, unless the user turned that off.
+    pub fn record_open(&self, item: &Item, query: &str) {
+        let Some((id, path)) = self.identity(item) else { return };
+        let mut h = self.history.lock();
+        let enabled = h.usage.enabled;
+        h.usage.record_open(id, &path, item.is_dir(), query, format::now());
+        h.queries.record(query, enabled);
+        self.history_dirty.store(true, Relaxed);
+    }
+
+    pub fn is_favorite(&self, item: &Item) -> bool {
+        item.id().is_some_and(|id| self.history.lock().usage.is_favorite(id))
+    }
+
+    pub fn set_favorite(&self, item: &Item, on: bool) {
+        let Some((id, path)) = self.identity(item) else { return };
+        self.history.lock().usage.set_favorite(id, &path, item.is_dir(), on);
+        self.history_dirty.store(true, Relaxed);
+    }
+
+    /// An item that came from somewhere else than the index is looked up there first.
+    fn identity(&self, item: &Item) -> Option<(StableId, String)> {
+        let path = match item.path() {
+            Some(p) => p.to_string_lossy().into_owned(),
+            None => item.name.clone(),
+        };
+        let id = item.id().or_else(|| self.engine.lookup(&path).map(|h| h.id))?;
+        Some((id, path))
+    }
+
+    pub fn clear_history(&self) {
+        history::clear_history(&mut self.history.lock());
+        self.history_dirty.store(true, Relaxed);
+        self.save_history();
+    }
+
+    fn save_history(&self) {
+        if self.history_dirty.swap(false, Relaxed) {
+            let copy = self.history.lock().clone();
+            if let Err(e) = history::save_history(&self.data.join("history.json"), &copy) {
+                self.tell("The history could not be saved", &e.to_string());
+            }
+        }
+    }
+
+    /// Score of an application for folded search terms, `None` if it does not match.
+    pub fn score_app(app: &App, needles: &[matcher::Needle]) -> Option<i32> {
+        if let Some(score) = matcher::score_terms(&app.folded, app.entry.name.as_bytes(), needles) {
+            return Some(score);
+        }
+        // `code` finds Visual Studio Code by its program name, `vsc` by its initials.
+        app.entry
+            .keywords
+            .iter()
+            .filter_map(|k| matcher::score_terms(k.as_bytes(), k.as_bytes(), needles))
+            .max()
+            .map(|s| s - 300)
+    }
+}
+
+fn elevated(s: &Settings) -> HashSet<u64> {
+    s.index.volumes.iter().filter(|v| v.elevated_scan).map(|v| v.key).collect()
+}

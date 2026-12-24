@@ -497,6 +497,13 @@ fn set_clipboard_text(text: &[u16], owner: isize) -> Result<(), ActionError> {
     Clipboard::open(owner)?.set(CF_UNICODETEXT, &utf16_bytes(text))
 }
 
+/// Puts plain text on the clipboard.
+pub fn copy_text(text: &str, owner_hwnd: isize) -> Result<(), ActionError> {
+    let mut wide: Vec<u16> = text.encode_utf16().collect();
+    wide.retain(|&c| c != 0);
+    set_clipboard_text(&wide, owner_hwnd)
+}
+
 fn set_clipboard_files(paths: &[PathBuf], cut: bool, owner: isize) -> Result<(), ActionError> {
     const CF_HDROP: u32 = 15;
     let name = wide("Preferred DropEffect");

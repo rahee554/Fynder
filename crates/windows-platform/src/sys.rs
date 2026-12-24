@@ -16,6 +16,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 use windows::Win32::UI::WindowsAndMessaging::{
     IsWindow, SetWindowPos, SystemParametersInfoW, HWND_TOPMOST, SPI_GETHIGHCONTRAST, SWP_NOACTIVATE,
     SWP_NOOWNERZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
@@ -83,6 +84,13 @@ pub fn short_date(t: LocalTime) -> String {
         )
     };
     String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
+}
+
+/// The folder behind the desktop, also when it was moved (OneDrive).
+pub fn desktop_folder() -> Option<String> {
+    // SAFETY: the returned string is owned by us and freed by `take_pwstr`.
+    let path = unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None) }.ok()?;
+    Some(crate::shell::take_pwstr(path)).filter(|p| !p.is_empty())
 }
 
 /// Bit 0 is A:, bit 1 is B: and so on.
