@@ -43,7 +43,7 @@ impl Tray {
             window: window.0 as isize,
             callback,
             icon: HICON::default(),
-            tooltip: "SwiftFind".into(),
+            tooltip: "Fynder".into(),
             status: TrayStatus::Idle,
             visible: false,
         }

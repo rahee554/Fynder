@@ -15,7 +15,7 @@ struct TempTree(PathBuf);
 
 impl TempTree {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("swiftfind-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("fynder-{name}-{}", std::process::id()));
         std::fs::create_dir_all(root.join("sub folder #1")).expect("temp folder");
         std::fs::write(root.join("sub folder #1").join("target.txt"), "x").expect("temp file");
         Self(root)
@@ -147,11 +147,11 @@ fn drive_dialog(save: bool, title: &'static str) {
 #[test]
 #[ignore = "shows an open dialog and sends Ctrl+L"]
 fn open_dialog() {
-    drive_dialog(false, "swiftfind-open-test");
+    drive_dialog(false, "fynder-open-test");
 }
 
 #[test]
 #[ignore = "shows a save dialog and sends Ctrl+L"]
 fn save_dialog() {
-    drive_dialog(true, "swiftfind-save-test");
+    drive_dialog(true, "fynder-save-test");
 }

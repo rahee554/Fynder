@@ -42,7 +42,7 @@ pub enum Instance {
 /// `args` are passed to the running instance, if there is one. Errors if one exists but does not
 /// accept them, or the arguments are too large.
 pub fn acquire(args: &[String]) -> Result<Instance> {
-    let (guard, exists) = create_mutex(&format!("Local\\SwiftFind-{:016x}", user_hash()?))?;
+    let (guard, exists) = create_mutex(&format!("Local\\Fynder-{:016x}", user_hash()?))?;
     if !exists {
         return Ok(Instance::Primary(guard));
     }
@@ -61,7 +61,7 @@ fn create_mutex(name: &str) -> Result<(InstanceGuard, bool)> {
 }
 
 pub(super) fn window_class() -> Result<String> {
-    Ok(format!("SwiftFindInput-{:016x}", user_hash()?))
+    Ok(format!("FynderInput-{:016x}", user_hash()?))
 }
 
 fn forward(args: &[String]) -> Result<()> {
@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn second_mutex_of_a_name_is_seen_as_existing() {
-        let name = format!("Local\\SwiftFind-test-{}", std::process::id());
+        let name = format!("Local\\Fynder-test-{}", std::process::id());
         let (first, existed) = create_mutex(&name).unwrap();
         assert!(!existed);
         assert!(create_mutex(&name).unwrap().1);

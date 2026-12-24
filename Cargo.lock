@@ -4158,7 +4158,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "swiftfind"
+name = "fynder"
 version = "0.1.0"
 dependencies = [
  "index-engine",

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const NONE: u32 = u32::MAX;
-const MAGIC: u64 = u64::from_le_bytes(*b"SWFTIDX1");
+const MAGIC: u64 = u64::from_le_bytes(*b"FYNDIDX1");
 const VERSION: u64 = 1;
 const ALIGN: usize = 64;
 const HEADER_WORDS: usize = 48;

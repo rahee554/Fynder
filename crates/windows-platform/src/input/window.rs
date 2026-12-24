@@ -294,7 +294,7 @@ pub fn trim_working_set() {
 }
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const RUN_VALUE: PCWSTR = w!("SwiftFind");
+const RUN_VALUE: PCWSTR = w!("Fynder");
 
 fn autostart_command() -> Result<String> {
     let exe = std::env::current_exe()
@@ -439,7 +439,7 @@ mod tests {
     }
 
     /// Manual: `cargo test -p windows-platform -- --ignored --nocapture manual_window`
-    /// Writes and removes the SwiftFind value under HKCU Run and reads it back, then prints theme,
+    /// Writes and removes the Fynder value under HKCU Run and reads it back, then prints theme,
     /// accent and monitor. `style_overlay`, `activate`, `set_cloaked` and focus restore need a
     /// real window and are to be checked in the app.
     #[test]

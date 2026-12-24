@@ -66,8 +66,6 @@ cd Fynder
 cargo run --release -p fynder
 ```
 
-The package is currently still named `swiftfind` in this branch. It will be renamed to `fynder` before release. Until then, use `cargo run --release -p swiftfind`.
-
 ## Architecture
 
 Fynder is one per-user process with a native UI thread and a bounded worker pool. It has no network listener and no always-on service. The index is stored per volume as an immutable snapshot plus a small in-memory delta. The design is described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -78,7 +76,7 @@ Fynder is one per-user process with a native UI thread and a bounded worker pool
 | `index-engine` | Per-volume file name index: storage, snapshots and reconciliation. |
 | `windows-platform` | All Windows API code: NTFS, file system, input, Explorer and Shell. |
 | `launcher-core` | Settings, commands, web keywords, calculator and history persistence. |
-| `app` (package `swiftfind`, planned `fynder`) | Slint user interface and application state. |
+| `app` (package `fynder`) | Slint user interface and application state. |
 | `bench` | Benchmark harness. |
 
 ## Privacy

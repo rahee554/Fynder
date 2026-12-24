@@ -4,7 +4,7 @@ Opus coordinator dispatches 10–16 agents when work exists, maximum 20 subject 
 ## Lane rules (every implementation agent)
 1. Work only in your own git worktree and only in the paths your task owns (docs/TASKS.md, "File ownership"). Contracts and `Cargo.toml` files belong to the coordinator: if one blocks you, work around it locally and report the exact change you need.
 2. Build into your own lane, from Git Bash:
-   `export CARGO_HOME=Z:/RUST/cargo SCCACHE_DIR=Z:/RUST/cache/sccache RUSTC_WRAPPER=Z:/RUST/tools/bin/sccache.exe CARGO_TARGET_DIR=Z:/RUST/builds/swiftfind-lanes/<task-id>`
+   `export CARGO_HOME=Z:/RUST/cargo SCCACHE_DIR=Z:/RUST/cache/sccache RUSTC_WRAPPER=Z:/RUST/tools/bin/sccache.exe CARGO_TARGET_DIR=Z:/RUST/builds/fynder-lanes/<task-id>`
    Build and test only your crate (`-p`), not the workspace.
 3. This is the owner's live desktop. Automated tests must not send input, take the foreground, show windows, install global hooks, change the registry or clipboard, or start programs. Put such checks behind `#[ignore]` with a comment saying what to look for, and do not run them. Read-only inspection (window classes, volumes, journals, Start Menu) is fine. File system tests use a temp folder under `std::env::temp_dir()`, never the owner's files.
 4. Never elevate, and never kill processes you did not start.

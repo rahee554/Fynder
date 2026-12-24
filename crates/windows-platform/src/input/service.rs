@@ -294,7 +294,7 @@ fn create_window() -> Result<(HWND, Vec<u16>, HINSTANCE)> {
         let window = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             PCWSTR(class.as_ptr()),
-            w!("SwiftFind"),
+            w!("Fynder"),
             WS_POPUP,
             0,
             0,
@@ -419,7 +419,7 @@ fn run_commands(window: HWND) {
                 });
                 if let Err(_error) = sync_keyboard_hook(false) {
                     with_service(|s| {
-                        s.tray.notify("SwiftFind", "Keyboard shortcuts could not be enabled.");
+                        s.tray.notify("Fynder", "Keyboard shortcuts could not be enabled.");
                     });
                 }
                 with_service(|s| {
@@ -653,7 +653,7 @@ mod tests {
         let results =
             controller.set_hotkeys(&[HotkeySpec { id: 7, hotkey: "Ctrl+Alt+F12".parse().expect("hotkey") }]);
         println!("hotkeys: {results:?}");
-        controller.notify("SwiftFind", "Manual input test running");
+        controller.notify("Fynder", "Manual input test running");
         let end = std::time::Instant::now() + Duration::from_secs(60);
         while let Ok(event) = receiver.recv_deadline(end) {
             println!("{event:?}");

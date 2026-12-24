@@ -1,5 +1,5 @@
 # Decision log
-- Working name SwiftFind; change freely before release.
+- Product name: **Fynder** (owner decision, 2026-12-24; formerly the working name "SwiftFind").
 - Windows x64 first, ARM64 later.
 - Native Slint, no browser UI.
 - Local metadata search, no content indexing or AI in initial scope.

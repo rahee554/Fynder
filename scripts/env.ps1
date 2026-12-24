@@ -10,7 +10,7 @@ param([ValidatePattern('^[A-Za-z0-9_-]*$')][string]$Lane = '')
 $root = if ($env:RUST_SHARED_ROOT) { $env:RUST_SHARED_ROOT } else { 'Z:\RUST' }
 if ($env:CI -or -not (Test-Path -LiteralPath $root -PathType Container)) { return }
 $env:CARGO_HOME = "$root\cargo"
-$env:CARGO_TARGET_DIR = if ($Lane) { "$root\builds\swiftfind-lanes\$Lane" } else { "$root\builds\swiftfind" }
+$env:CARGO_TARGET_DIR = if ($Lane) { "$root\builds\fynder-lanes\$Lane" } else { "$root\builds\fynder" }
 $sccache = "$root\tools\bin\sccache.exe"
 if (Test-Path -LiteralPath $sccache) {
     $env:SCCACHE_DIR = "$root\cache\sccache"
