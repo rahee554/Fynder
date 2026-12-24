@@ -354,7 +354,11 @@ impl Core {
         let before: Vec<_> = mounted.iter().map(|m| (m.info.key, m.slot)).collect();
         // Gone drives stay, so that their last known content can still be found. Removed folders go.
         mounted.retain(|m| {
-            let known = !m.extra || found.iter().any(|(v, _)| v.key == m.info.key);
+            // A listed folder that can not be opened now is offline, for example a network share.
+            let listed = |f: &String| f.trim_end_matches('\\').eq_ignore_ascii_case(&m.info.root);
+            let known = !m.extra
+                || found.iter().any(|(v, _)| v.key == m.info.key)
+                || settings.index.extra_folders.iter().any(listed);
             if !known {
                 if let Some(slot) = m.slot {
                     self.engine.remove_volume(slot, true);
@@ -495,8 +499,11 @@ impl Core {
     }
 
     pub fn rebuild_all(self: &Arc<Self>) {
-        for m in self.volumes() {
-            self.rebuild(m.info.key);
+        // A rebuild would end the pause of a paused drive.
+        let paused =
+            |slot| self.engine.status().iter().any(|v| v.slot == slot && v.state == VolumeState::Paused);
+        for slot in self.volumes().iter().filter_map(|m| m.slot).filter(|&s| !paused(s)) {
+            self.engine.rebuild(slot);
         }
     }
 

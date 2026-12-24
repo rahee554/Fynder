@@ -1,8 +1,11 @@
 //! The behaviour that the launcher and the Explorer bar share: showing results, keys that arrive
 //! before the results do, actions, confirmations and renaming.
+use launcher_core::commands::CommandId;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::WinitWindowAccessor;
-use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use slint::{
+    ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, VecModel,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -113,6 +116,10 @@ pub struct State {
     pub shown: u64,
     /// Enter pressed before the results of the current text were there.
     pub waiting: Option<Modifiers>,
+    /// The user moved the selection since the last change of the text.
+    pub moved: bool,
+    /// What the action panel is about, even if the rows change below it.
+    pub subject: Option<Item>,
     pub mode: Mode,
     pub scope: Option<String>,
     pub host: Option<TypeTarget>,
@@ -249,6 +256,7 @@ impl App {
             let mut s = o.state.borrow_mut();
             s.waiting = None;
             s.confirm = None;
+            s.moved = false;
             s.mode.clone()
         };
         match mode {
@@ -257,7 +265,7 @@ impl App {
             Mode::Rename { item, .. } => {
                 let row =
                     Item::new(Kind::Prompt, format!("Rename to “{text}”"), format!("Now “{}”", item.name));
-                self.show_items(o, vec![row], Message::default(), 0);
+                self.show_items(o, vec![row], Message::default());
             }
         }
     }
@@ -281,16 +289,20 @@ impl App {
     }
 
     pub fn answered<W: Panel>(&self, o: &Overlay<W>, reply: Reply) {
-        let (select, waiting) = {
+        let waiting = {
             let mut s = o.state.borrow_mut();
             if reply.seq != s.asked || !matches!(s.mode, Mode::Search) {
                 return;
             }
             s.shown = reply.seq;
             s.folder = reply.folder;
-            (0, s.waiting.take())
+            if W::SURFACE == Surface::Launcher && s.folder.is_none() {
+                // Not an Explorer window: no need to ask it again for every key.
+                s.host = None;
+            }
+            s.waiting.take()
         };
-        self.show_items(o, reply.items, reply.message, select);
+        self.show_items(o, reply.items, reply.message);
         if W::SURFACE == Surface::Bar {
             self.bar_folder_changed();
         }
@@ -299,23 +311,27 @@ impl App {
         }
     }
 
-    fn show_items<W: Panel>(&self, o: &Overlay<W>, items: Vec<Item>, message: Message, select: usize) {
+    fn show_items<W: Panel>(&self, o: &Overlay<W>, items: Vec<Item>, message: Message) {
         {
             let mut s = o.state.borrow_mut();
             (s.items, s.message) = (items, message);
         }
         o.redraw(self);
-        o.window.updated(select as i32);
+        o.window.updated(0);
         o.refresh_status(self);
+        if W::SURFACE == Surface::Launcher {
+            self.renew_preview();
+        }
     }
 
     /// Enter, a click or Ctrl+1..9.
     pub fn activate<W: Panel>(&self, o: &Overlay<W>, index: usize, mods: Modifiers) {
         {
             let mut s = o.state.borrow_mut();
-            // The rows still belong to the text before the last key. The first one is only what the
-            // user means if it was chosen on purpose, so wait for the new rows.
-            if matches!(s.mode, Mode::Search) && s.shown != s.asked && index == 0 {
+            // The rows still belong to the text before the last key. Unless one of them was chosen on
+            // purpose, the user means the first of the new ones.
+            let chosen = s.moved || index != o.window.selection();
+            if matches!(s.mode, Mode::Search) && s.shown != s.asked && !chosen {
                 s.waiting = Some(mods);
                 return;
             }
@@ -339,25 +355,25 @@ impl App {
 
     fn open_item<W: Panel>(&self, o: &Overlay<W>, item: Item, how: Open) {
         if let Kind::Builtin { id, .. } = &item.kind {
-            if self.own_command(*id) {
-                return self.dismiss(o, true);
+            if exec::is_own(*id) {
+                // The settings window takes the keyboard itself.
+                self.dismiss(o, *id != CommandId::Options);
+                return self.own_command(*id);
             }
         }
         let context = o.context();
         self.hide(o);
         let core = self.core.clone();
-        let restore = o.hwnd();
+        // Whatever is started gets its chance to come to the front. After that the hidden window must
+        // not keep the keyboard, also when a dead network drive keeps the job busy.
+        Timer::single_shot(Duration::from_millis(1200), || on_ui(|app| app.give_back(W::overlay(app))));
         self.core.run("open", move || {
             match exec::open(&core, &item, &context, how) {
                 Ok(()) => core.record_open(&item, &context.query),
                 Err(why) => core.tell(&format!("“{}” could not be opened", item.name), &why),
             }
-            // Whatever was started had its chance to come to the front. The hidden window must not
-            // keep the keyboard.
             std::thread::sleep(Duration::from_millis(400));
-            if window::foreground() == restore {
-                window::restore_foreground();
-            }
+            on_ui(|app| app.give_back(W::overlay(app)));
         });
     }
 
@@ -377,18 +393,25 @@ impl App {
 
     /// The action panel opens for this row.
     pub fn fill_actions<W: Panel>(&self, o: &Overlay<W>, index: usize) {
-        o.state.borrow_mut().confirm = None;
-        let Some(item) = o.item(index) else { return };
+        let item = o.item(index);
+        {
+            let mut s = o.state.borrow_mut();
+            (s.confirm, s.subject) = (None, item.clone());
+        }
+        let Some(item) = item else { return };
         o.window.offer("", exec::choices(&self.core, &item, &o.context()));
     }
 
     /// An entry of the action panel.
     pub fn choose<W: Panel>(&self, o: &Overlay<W>, index: usize, id: &str) {
-        let confirmed = o.state.borrow_mut().confirm.take();
+        let (confirmed, subject) = {
+            let mut s = o.state.borrow_mut();
+            (s.confirm.take(), s.subject.take())
+        };
         let (item, id, sure) = match (confirmed, id) {
             (Some(_), "cancel") => return,
             (Some((item, id)), "confirm") => (item, id, true),
-            _ => match o.item(index) {
+            _ => match subject.or_else(|| o.item(index)) {
                 Some(item) => (item, id.to_string(), false),
                 None => return,
             },
@@ -470,15 +493,22 @@ impl App {
         let core = self.core.clone();
         self.core.run("menu", move || {
             let outcome = context_menu::show(&[path], point, owner, false);
+            let elsewhere =
+                window::cursor().is_some_and(|at| at != point) && !window::is_own(window::foreground());
             if let Err(e) = &outcome {
                 core.tell("The Windows menu could not be shown", &e.to_string());
             }
             on_ui(move |app| {
                 let o = W::overlay(app);
                 o.state.borrow_mut().hold = false;
+                if !o.is_visible() {
+                    return;
+                }
                 match outcome {
                     Ok(MenuOutcome::Rename) => app.start_rename(o, item),
                     Ok(MenuOutcome::Invoked) => app.dismiss(o, false),
+                    // A click into another program closed the menu: it keeps the keyboard.
+                    _ if elsewhere => app.dismiss(o, false),
                     _ => {
                         window::activate(o.hwnd());
                     }
@@ -575,19 +605,29 @@ impl App {
             if !s.visible {
                 return;
             }
-            let (anchor, asked) = (s.anchor, s.asked);
-            *s = State { anchor, asked, ..Default::default() };
+            // A new number: a late answer must not fill the hidden window.
+            *s = State { anchor: s.anchor, asked: self.next_number(), ..Default::default() };
         }
         window::set_cloaked(o.hwnd(), true);
         o.window.close_offer();
+        // The next text starts without the rows, icons and selection of this one.
+        o.model.clear();
+        o.window.updated(0);
         self.after_hide();
     }
 
     /// Hides the window. `restore`: the window that was in front before gets the keyboard back.
     pub fn dismiss<W: Panel>(&self, o: &Overlay<W>, restore: bool) {
         self.hide(o);
-        if restore {
-            window::restore_foreground();
+        if restore && !window::restore_foreground() {
+            self.give_back(o);
+        }
+    }
+
+    /// A hidden window must not keep the keyboard.
+    fn give_back<W: Panel>(&self, o: &Overlay<W>) {
+        if !o.is_visible() && window::foreground() == o.hwnd() && !window::restore_foreground() {
+            window::focus_desktop();
         }
     }
 }

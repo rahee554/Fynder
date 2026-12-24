@@ -66,6 +66,7 @@ impl Widget {
             }
             EventResult::Propagate
         });
+        w.window().on_close_requested(|| slint::CloseRequestResponse::KeepWindowShown);
         w.show()?;
         Ok(Widget { window: w })
     }

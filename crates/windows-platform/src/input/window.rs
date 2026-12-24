@@ -29,10 +29,11 @@ use windows::Win32::UI::Shell::{
     SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetShellWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_FRAMECHANGED,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST,
 };
 
 use super::hook;
@@ -276,6 +277,20 @@ pub fn restore_foreground() -> bool {
     // SAFETY: a stale handle is checked first.
     !window.is_invalid()
         && unsafe { IsWindow(Some(window)).as_bool() && SetForegroundWindow(window).as_bool() }
+}
+
+/// Gives the keyboard to the desktop, for when no other window is known.
+pub fn focus_desktop() {
+    // SAFETY: plain calls; a missing shell window is refused by the system.
+    let _ = unsafe { SetForegroundWindow(GetShellWindow()) };
+}
+
+/// Whether the window belongs to this process. No window counts as ours: nobody else has it.
+pub fn is_own(hwnd: RawHwnd) -> bool {
+    let mut process = 0;
+    // SAFETY: a stale handle gives 0.
+    unsafe { GetWindowThreadProcessId(raw(hwnd), Some(&mut process)) };
+    process == 0 || process == std::process::id()
 }
 
 /// A full-screen game, video or presentation is in front.

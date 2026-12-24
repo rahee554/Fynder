@@ -1,8 +1,9 @@
 //! Preview pane content for the launcher and deep search.
-use search_core::CancelToken;
-use std::path::PathBuf;
+use parking_lot::Mutex;
+use search_core::{CancelSource, CancelToken};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use windows_platform::shell::icons::IconPixels;
 use windows_platform::shell::preview::{preview, Info, Preview as Content};
 
@@ -27,8 +28,8 @@ struct Loaded {
     facts: Vec<(&'static str, String)>,
 }
 
-fn load_now(path: &PathBuf) -> Loaded {
-    let content = preview(path, MAX_TEXT, false, &CancelToken::never());
+fn load_now(path: &Path, cancel: &CancelToken) -> Loaded {
+    let content = preview(path, MAX_TEXT, false, cancel);
     // A remote or cloud file gives no content, and is then not asked for anything else either.
     let read = !matches!(content, Content::None | Content::Info(Info { offline: true, .. }));
     let meta = read.then(|| std::fs::symlink_metadata(path).ok()).flatten();
@@ -86,10 +87,51 @@ fn load_now(path: &PathBuf) -> Loaded {
     out
 }
 
-/// Reads the preview on a worker thread and hands it over on the UI thread.
+type Done = Box<dyn FnOnce(&Rc<App>, Preview) + Send>;
+
+struct Job {
+    path: PathBuf,
+    cancel: CancelToken,
+    done: Done,
+}
+
+/// Holding an arrow key asks for many previews: only the newest one is loaded, on one thread that
+/// ends when nothing is left to do.
+#[derive(Default)]
+struct Queue {
+    next: Option<Job>,
+    running: bool,
+    source: CancelSource,
+}
+
+static QUEUE: LazyLock<Mutex<Queue>> = LazyLock::new(Mutex::default);
+
+/// Reads the preview on a worker thread and hands it over on the UI thread, unless a newer request
+/// came in between.
 pub fn load(core: &Arc<Core>, path: PathBuf, done: impl FnOnce(&Rc<App>, Preview) + Send + 'static) {
-    core.run("preview", move || {
-        let l = load_now(&path);
+    let mut queue = QUEUE.lock();
+    let cancel = queue.source.next();
+    queue.next = Some(Job { path, cancel, done: Box::new(done) });
+    if !std::mem::replace(&mut queue.running, true) {
+        core.run("preview", work);
+    }
+}
+
+fn work() {
+    loop {
+        let job = {
+            let mut queue = QUEUE.lock();
+            queue.running = queue.next.is_some();
+            match queue.next.take() {
+                Some(job) => job,
+                None => return,
+            }
+        };
+        let l = load_now(&job.path, &job.cancel);
+        if job.cancel.is_cancelled() {
+            continue;
+        }
+        let done = job.done;
         on_ui(move |app| {
             let facts: Vec<Fact> = l
                 .facts
@@ -105,5 +147,5 @@ pub fn load(core: &Arc<Core>, path: PathBuf, done: impl FnOnce(&Rc<App>, Preview
             };
             done(app, preview);
         });
-    });
+    }
 }
