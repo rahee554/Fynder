@@ -442,8 +442,10 @@ impl<'a> Eval<'a> {
         Some(min + (sum / named - min) / 16 - penalty + self.place(node))
     }
 
-    /// Like `score`, but plain terms may also match as abbreviations; `None` when no term needs that.
-    fn score_fuzzy(&self, node: u32, folded: &[u8]) -> Option<i32> {
+    /// Like `score`, but plain terms may also match as abbreviations; `None` when no term needs that,
+    /// or when `score` accepts the record (a term found in a parent folder), so that it is not
+    /// reported twice.
+    fn score_fuzzy(&mut self, node: u32, folded: &[u8]) -> Option<i32> {
         let vol = self.vol;
         let orig = vol.st.name(&vol.v, node);
         let (mut min, mut sum, mut used) = (i32::MAX, 0, false);
@@ -459,7 +461,7 @@ impl<'a> Eval<'a> {
             min = min.min(s);
             sum += s;
         }
-        if !used || !self.passes(node, folded) {
+        if !used || !self.passes(node, folded) || self.score(node, folded, None).is_some() {
             return None;
         }
         Some(min + (sum / self.plan.terms.len() as i32 - min) / 16 + self.place(node))

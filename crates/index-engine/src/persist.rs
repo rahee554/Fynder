@@ -117,7 +117,7 @@ fn encode(cursor: Cursor, changes: &[Change]) -> Vec<u8> {
                 b.extend_from_slice(&id.to_le_bytes());
             }
             // Never produced by `State::delta_changes`.
-            Change::UpsertPath { .. } | Change::DeletePath { .. } => continue,
+            Change::UpsertPath { .. } | Change::DeletePath { .. } | Change::Listing { .. } => continue,
         }
         count += 1;
     }

@@ -15,7 +15,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const NONE: u32 = u32::MAX;
 const MAGIC: u64 = u64::from_le_bytes(*b"FYNDIDX1");
-const VERSION: u64 = 1;
+/// 2: older snapshots may hold names from a turbo scan that this user may not list.
+const VERSION: u64 = 2;
 const ALIGN: usize = 64;
 const HEADER_WORDS: usize = 48;
 const HEADER_LEN: usize = HEADER_WORDS * 8;

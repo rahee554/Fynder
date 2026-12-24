@@ -1,7 +1,10 @@
 //! Contract between the engine and whatever feeds it (NTFS MFT, directory walk, tests).
+use parking_lot::Mutex;
 use search_core::CancelToken;
+use std::cell::RefCell;
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Id of the volume root or indexed root folder itself.
@@ -81,6 +84,12 @@ pub enum Change {
     DeletePath {
         path: Vec<u16>,
     },
+    /// The access rights of folder `id` changed. Not listable: everything below it leaves the index
+    /// and the folder stays. Listable: if the index has nothing below it, it is listed again.
+    Listing {
+        id: FileId,
+        listable: bool,
+    },
 }
 
 /// Position in the volume's change stream. Persisted with the snapshot it belongs to.
@@ -124,7 +133,8 @@ pub trait Provider: Send {
     ) -> io::Result<ScanOutcome>;
 
     /// Waits up to `timeout` for changes after `cursor` and appends them to `out`, oldest first.
-    /// Must return early (within ~250 ms) once `cancel` fires. Must not spin while idle.
+    /// Must return early (within ~100 ms) once `cancel` fires. Must not spin or wake periodically
+    /// while idle: a provider that sleeps in the kernel asks to be woken with [`on_interrupt`].
     fn poll(
         &mut self,
         cursor: &mut Cursor,
@@ -144,6 +154,49 @@ pub trait Provider: Send {
     ) -> io::Result<()> {
         Ok(())
     }
+}
+
+type Hook = Box<dyn Fn() + Send>;
+
+/// How the engine wakes a provider that sleeps in the kernel. A [`CancelToken`] can only be polled,
+/// so each worker thread has one of these, and a sleeping provider puts its wake-up call in it.
+#[derive(Clone, Default)]
+pub struct Interrupter(Arc<Mutex<Option<Hook>>>);
+
+thread_local!(static CURRENT: RefCell<Option<Interrupter>> = const { RefCell::new(None) });
+
+impl Interrupter {
+    /// Makes this the one that [`on_interrupt`] uses on the calling thread.
+    pub fn install(&self) {
+        CURRENT.set(Some(self.clone()));
+    }
+    /// Call after the token has been cancelled.
+    pub fn fire(&self) {
+        if let Some(hook) = self.0.lock().as_ref() {
+            hook();
+        }
+    }
+}
+
+/// Removes the wake-up call when dropped.
+pub struct HookGuard(Option<Interrupter>);
+
+impl Drop for HookGuard {
+    fn drop(&mut self) {
+        if let Some(i) = &self.0 {
+            *i.0.lock() = None;
+        }
+    }
+}
+
+/// Runs `hook` on every interrupt of this thread's worker while the guard lives. Look at the token
+/// after this call and before sleeping. Does nothing on a thread without an [`Interrupter`].
+pub fn on_interrupt(hook: impl Fn() + Send + 'static) -> HookGuard {
+    let current = CURRENT.with_borrow(Clone::clone);
+    if let Some(i) = &current {
+        *i.0.lock() = Some(Box::new(hook));
+    }
+    HookGuard(current)
 }
 
 /// Which folders are left out of an index. Applied by the engine's builder and to live changes.

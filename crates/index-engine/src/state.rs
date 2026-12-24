@@ -217,6 +217,15 @@ impl State {
         out
     }
 
+    /// Like `!children().is_empty()`. For a folder that is new here the counter answers, without
+    /// looking at every slot.
+    pub fn has_children(&self, v: &View, node: u32) -> bool {
+        match self.slot(node) {
+            Some(s) if s.base == NONE => self.slot_children.get(&node).is_some_and(|&c| c > 0),
+            _ => !self.children(v, self.original(node)).is_empty(),
+        }
+    }
+
     fn child_named(&self, v: &View, dir: u32, folded: &[u8]) -> Option<u32> {
         if dir < self.n() {
             let range = v.subtree(dir as usize);
@@ -383,6 +392,21 @@ impl State {
                 }
                 if let Some(parent) = self.lookup(&v, &comps) {
                     self.upsert(&v, entry, Some(parent), new_dirs);
+                }
+            }
+            Change::Listing { id, listable } => {
+                for node in self.nodes_of(&v, id) {
+                    let folder = self.meta(&v, node).flags & (flags::DIR | flags::REPARSE) == flags::DIR;
+                    if node == 0 || !folder || self.current(node) != Some(node) {
+                        continue;
+                    }
+                    if !listable {
+                        for child in self.children(&v, self.original(node)) {
+                            self.kill(child);
+                        }
+                    } else if !self.has_children(&v, node) {
+                        new_dirs.push(node);
+                    }
                 }
             }
             Change::DeletePath { path } => {

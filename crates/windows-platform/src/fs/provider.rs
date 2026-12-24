@@ -53,6 +53,7 @@ impl<S: ChangeStream> Provider for Composite<S> {
         progress: &dyn Fn(u64),
         cancel: &CancelToken,
     ) -> io::Result<ScanOutcome> {
+        crate::ntfs::refuse_raised()?;
         let cursor = self.stream.head()?;
         let options = WalkOptions { exclusions: &self.exclusions, ..Default::default() };
         let stream = &mut self.stream;
@@ -70,6 +71,7 @@ impl<S: ChangeStream> Provider for Composite<S> {
         timeout: Duration,
         cancel: &CancelToken,
     ) -> io::Result<PollOutcome> {
+        crate::ntfs::refuse_raised()?;
         self.stream.poll(cursor, out, timeout, cancel)
     }
 }

@@ -22,6 +22,7 @@ use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use super::filter::{extend_hash, folded, synthetic_id, Filter, FNV_SEED};
 use super::nt::{self, Class};
 use super::provider::ChangeStream;
+use super::wake::Wake;
 
 const BUFFER: usize = 64 * 1024; // the most SMB accepts
 /// Bytes kept while nobody polls (during a scan) before giving up. Counted in bytes because one
@@ -36,8 +37,6 @@ const RENAMED_OLD: u32 = 4;
 const RENAMED_NEW: u32 = 5;
 
 const ERROR_NOTIFY_ENUM_DIR: i32 = 1022;
-/// Longest single wait, which bounds the reaction to `cancel`.
-const SLICE: Duration = Duration::from_millis(100);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
 /// The pending read and everything the kernel writes into.
@@ -107,10 +106,10 @@ impl Listen {
         }
     }
 
-    /// `None`: nothing within `wait`. `Some(Ok(empty))`: the kernel buffer overflowed.
-    fn take(&mut self, wait: Duration) -> Option<io::Result<Vec<u64>>> {
+    /// `None`: nothing has arrived. `Some(Ok(empty))`: the kernel buffer overflowed.
+    fn take(&mut self) -> Option<io::Result<Vec<u64>>> {
         // SAFETY: a valid event handle.
-        let signal = unsafe { WaitForSingleObject(nt::handle(&self.event), wait.as_millis() as u32) };
+        let signal = unsafe { WaitForSingleObject(nt::handle(&self.event), 0) };
         if signal == WAIT_TIMEOUT {
             return None;
         }
@@ -242,6 +241,8 @@ pub struct Watcher {
     pub(super) extended: bool,
     backlog: VecDeque<Vec<u64>>,
     lost: bool,
+    /// Made by the first poll.
+    wake: Option<Wake>,
 }
 
 impl Watcher {
@@ -253,6 +254,7 @@ impl Watcher {
             extended: true,
             backlog: VecDeque::new(),
             lost: false,
+            wake: None,
         }
     }
 
@@ -267,17 +269,16 @@ impl Watcher {
         self.state = State::Offline { retry_at: Instant::now() + delay, delay };
     }
 
-    /// Moves completed reads into the backlog, waiting up to `wait` for the first one.
-    fn drain(&mut self, mut wait: Duration) {
+    /// Moves completed reads into the backlog.
+    fn drain(&mut self) {
         let State::Watching(listen) = &mut self.state else {
             return;
         };
         // Bounded, so that a folder under constant change can not keep the caller here.
         for _ in 0..256 {
-            let Some(result) = listen.take(wait) else {
+            let Some(result) = listen.take() else {
                 return;
             };
-            wait = Duration::ZERO;
             let ok = result.and_then(|buffer| {
                 let held: usize = self.backlog.iter().map(|b| b.len() * 8).sum();
                 if buffer.is_empty() || held + buffer.len() * 8 > BACKLOG {
@@ -452,7 +453,7 @@ impl Watcher {
 
 impl ChangeStream for Watcher {
     fn head(&mut self) -> io::Result<Option<Cursor>> {
-        self.drain(Duration::ZERO);
+        self.drain();
         if !matches!(self.state, State::Watching(_)) {
             self.start()?;
         }
@@ -463,7 +464,7 @@ impl ChangeStream for Watcher {
     }
 
     fn pump(&mut self) {
-        self.drain(Duration::ZERO);
+        self.drain();
     }
 
     fn poll(
@@ -475,7 +476,9 @@ impl ChangeStream for Watcher {
     ) -> io::Result<PollOutcome> {
         let deadline = Instant::now() + timeout;
         let before = out.len();
-        let mut wait = Duration::ZERO;
+        if self.wake.is_none() {
+            self.wake = Some(Wake::new()?);
+        }
         loop {
             match self.state {
                 State::Idle => {
@@ -500,10 +503,12 @@ impl ChangeStream for Watcher {
                     if now >= deadline || cancel.is_cancelled() {
                         return Ok(PollOutcome::Offline);
                     }
-                    std::thread::sleep((deadline - now).min(SLICE));
+                    if let Some(wake) = &self.wake {
+                        wake.wait(None, deadline.min(retry_at.max(now)), cancel)?;
+                    }
                 }
                 State::Watching(_) => {
-                    self.drain(wait);
+                    self.drain();
                     if std::mem::take(&mut self.lost) {
                         self.backlog.clear();
                         return Ok(PollOutcome::Lost);
@@ -519,7 +524,9 @@ impl ChangeStream for Watcher {
                     if out.len() > before || now >= deadline || cancel.is_cancelled() {
                         return Ok(PollOutcome::Ok);
                     }
-                    wait = (deadline - now).min(SLICE);
+                    if let (State::Watching(listen), Some(wake)) = (&self.state, &self.wake) {
+                        wake.wait(Some(nt::handle(&listen.event)), deadline, cancel)?;
+                    }
                 }
             }
         }
