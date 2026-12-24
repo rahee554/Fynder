@@ -23,8 +23,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const POLL: Duration = Duration::from_secs(30);
 /// Changes applied under one write lock, so that a search never waits long.
 const APPLY_BATCH: usize = 2_000;
-/// Compact when the delta exceeds this and a twentieth of the volume.
+/// Compact when the delta exceeds a twentieth of the volume, within these limits. An entry takes
+/// about 150 bytes, so the upper one keeps a drive below 15 MB while a build changes many files.
 const COMPACT_MIN: usize = 20_000;
+const COMPACT_MAX: usize = 100_000;
 /// Save the delta when the journal has moved this many bytes (it holds 32 MB by default).
 const SAVE_DISTANCE: i64 = 4 << 20;
 /// A share that keeps losing changes is rescanned after this wait, doubled each time up to the
@@ -888,7 +890,7 @@ impl Worker {
     fn housekeeping(&mut self) {
         let (delta, records) =
             self.volume.state.read().as_ref().map_or((0, 0), |s| (s.delta_size(), s.live()));
-        if delta > COMPACT_MIN.max(records / 20) {
+        if delta > (records / 20).clamp(COMPACT_MIN, COMPACT_MAX) {
             let mut entries = Collector::default();
             if let Some(st) = self.volume.state.read().as_ref() {
                 st.export(&mut entries);
