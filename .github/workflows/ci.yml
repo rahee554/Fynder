@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, "packaging/**"]
   pull_request:
   # release.yml runs these checks again before it publishes.
   workflow_call:

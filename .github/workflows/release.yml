@@ -1,11 +1,11 @@
 name: Release
 
-# A tag v<version> publishes a release with the installer. A push to main that touches the packaging builds
-# and tests the same files without publishing them; so does "Run workflow".
+# A tag v<version> publishes a release with the installer. A push to main or packaging/** that
+# touches the packaging builds and tests the same files without publishing them; so does "Run workflow".
 on:
   push:
     tags: ["v*"]
-    branches: [main]
+    branches: [main, "packaging/**"]
     paths:
       - "installer/**"
       - "scripts/package.ps1"
