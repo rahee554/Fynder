@@ -1,0 +1,384 @@
+//! Command lines for custom actions: argument quoting and placeholder substitution. Pure apart from
+//! locating the program.
+use std::ffi::OsString;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
+
+/// A user configured command.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CustomAction {
+    pub title: String,
+    pub program: String,
+    /// Arguments separated by white space; double quotes group. No escape characters, backslashes
+    /// are literal. Placeholders: `{path} {paths} {name} {parent} {query} {current_folder}`.
+    /// `{paths}` must stand alone and becomes one argument per target.
+    pub args_template: String,
+    pub working_dir: Option<String>,
+    pub run_as_admin: bool,
+    pub hidden: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CustomContext {
+    pub query: String,
+    pub current_folder: Option<PathBuf>,
+}
+
+/// Longest parameter string Windows accepts.
+const MAX_PARAMS: usize = 32_000;
+const BATCH_FORBIDDEN: &str = "\"%&|<>^\r\n";
+const PLACEHOLDERS: [&str; 6] = ["{path}", "{paths}", "{name}", "{parent}", "{query}", "{current_folder}"];
+
+/// Appends one argument using the CommandLineToArgvW / MSVC runtime rules.
+pub(crate) fn quote_arg(arg: &[u16], out: &mut Vec<u16>) {
+    const QUOTE: u16 = b'"' as u16;
+    const SLASH: u16 = b'\\' as u16;
+    let plain = !arg.is_empty() && !arg.iter().any(|&c| c == QUOTE || c <= b' ' as u16);
+    if plain {
+        out.extend_from_slice(arg);
+        return;
+    }
+    out.push(QUOTE);
+    let mut slashes = 0;
+    for &c in arg {
+        if c == SLASH {
+            slashes += 1;
+        } else {
+            if c == QUOTE {
+                // Double the run of backslashes and escape the quote itself.
+                out.extend(std::iter::repeat_n(SLASH, slashes + 1));
+            }
+            slashes = 0;
+        }
+        out.push(c);
+    }
+    out.extend(std::iter::repeat_n(SLASH, slashes));
+    out.push(QUOTE);
+}
+
+/// The parameter string for an argument vector (program name not included).
+pub(crate) fn join_args<S: AsRef<std::ffi::OsStr>>(args: &[S]) -> Vec<u16> {
+    let mut out = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+            out.push(b' ' as u16);
+        }
+        let w: Vec<u16> = arg.as_ref().encode_wide().collect();
+        quote_arg(&w, &mut out);
+    }
+    out
+}
+
+fn split_template(template: &str) -> Result<Vec<String>, String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let (mut quoted, mut started) = (false, false);
+    for c in template.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if started {
+                    tokens.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            c => {
+                current.push(c);
+                started = true;
+            }
+        }
+    }
+    if quoted {
+        return Err("unbalanced quote in the argument template".into());
+    }
+    if started {
+        tokens.push(current);
+    }
+    Ok(tokens)
+}
+
+fn name_of(p: &Path) -> OsString {
+    p.file_name().map_or_else(|| p.as_os_str().to_owned(), |n| n.to_owned())
+}
+
+/// Single pass: substituted values are never scanned again.
+fn expand(token: &str, targets: &[PathBuf], ctx: &CustomContext) -> Result<OsString, String> {
+    let mut out: Vec<u16> = Vec::new();
+    let mut rest = token;
+    while let Some(at) = rest.find('{') {
+        out.extend(rest[..at].encode_utf16());
+        rest = &rest[at..];
+        let Some(ph) = PLACEHOLDERS.iter().find(|p| rest.starts_with(**p)) else {
+            out.push(b'{' as u16);
+            rest = &rest[1..];
+            continue;
+        };
+        let first = || targets.first().ok_or_else(|| format!("{ph} needs a selected item"));
+        let value: OsString = match *ph {
+            "{path}" => first()?.as_os_str().to_owned(),
+            "{paths}" => return Err("{paths} must be an argument of its own".into()),
+            "{name}" => name_of(first()?),
+            "{parent}" => {
+                let t = first()?;
+                t.parent().unwrap_or(t).as_os_str().to_owned()
+            }
+            "{query}" => ctx.query.clone().into(),
+            _ => ctx.current_folder.as_ref().ok_or("there is no current folder")?.as_os_str().to_owned(),
+        };
+        out.extend(value.encode_wide());
+        rest = &rest[ph.len()..];
+    }
+    out.extend(rest.encode_utf16());
+    Ok(OsString::from_wide(&out))
+}
+
+/// Finds a program without ever looking in the current or working directory.
+fn resolve_program(program: &str) -> Result<PathBuf, String> {
+    let program = program.trim();
+    let p = Path::new(program);
+    if p.is_absolute() {
+        return Ok(p.to_path_buf());
+    }
+    if program.is_empty() || program.contains(['\\', '/', ':']) {
+        return Err(format!("program must be a full path or a bare file name: {program:?}"));
+    }
+    let system = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32"));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs = system.into_iter().chain(std::env::split_paths(&path));
+    for dir in dirs.filter(|d| d.is_absolute()) {
+        for ext in ["", ".exe", ".com", ".cmd", ".bat"] {
+            if ext.is_empty() && p.extension().is_none() {
+                continue;
+            }
+            let candidate = dir.join(format!("{program}{ext}"));
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+    Err(format!("program not found: {program}"))
+}
+
+/// Programs that interpret their arguments again, where quoting alone does not protect.
+fn check_interpreter(program: &Path, template: &[String], args: &[OsString]) -> Result<(), String> {
+    // Windows ignores trailing dots and spaces, so "x.bat." is still a batch file.
+    let name = program.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let name = name.trim_end_matches(['.', ' ']);
+    let stem = name.strip_suffix(".exe").unwrap_or(name);
+    let substituted = template.iter().any(|t| PLACEHOLDERS.iter().any(|p| t.contains(p)));
+    if name.ends_with(".bat") || name.ends_with(".cmd") || stem == "cmd" {
+        let bad = |s: &str| s.contains(|c| BATCH_FORBIDDEN.contains(c));
+        let program_bad = stem != "cmd" && bad(&program.to_string_lossy());
+        if program_bad || args.iter().any(|a| bad(&a.to_string_lossy())) {
+            return Err("batch files and cmd can not safely receive the characters \" % & | < > ^ \
+                        or line breaks"
+                .into());
+        }
+    } else if (stem == "powershell" || stem == "pwsh") && substituted {
+        let first = template.iter().position(|t| PLACEHOLDERS.iter().any(|p| t.contains(p)));
+        let file = template.iter().position(|t| t.eq_ignore_ascii_case("-file"));
+        if !matches!((file, first), (Some(f), Some(p)) if f + 1 < p) {
+            return Err("PowerShell placeholders are only allowed as script arguments after -File \
+                        <script>"
+                .into());
+        }
+    } else if stem == "wt" && args.iter().any(|a| a.to_string_lossy().contains(';')) {
+        return Err("Windows Terminal treats ';' as a command separator".into());
+    }
+    Ok(())
+}
+
+pub(crate) struct Prepared {
+    pub program: PathBuf,
+    pub params: Vec<u16>,
+    pub working_dir: Option<PathBuf>,
+}
+
+pub(crate) fn prepare(
+    action: &CustomAction,
+    targets: &[PathBuf],
+    ctx: &CustomContext,
+) -> Result<Prepared, String> {
+    if PLACEHOLDERS.iter().any(|p| action.program.contains(p)) {
+        return Err("placeholders are not allowed in the program".into());
+    }
+    let program = resolve_program(&action.program)?;
+    // A shortcut could lead to a batch file and slip past the checks below.
+    if program.extension().is_some_and(|e| ["lnk", "url", "pif"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
+        return Err("choose the program itself, not a shortcut".into());
+    }
+    let template = split_template(&action.args_template)?;
+    let mut args = Vec::new();
+    for token in &template {
+        if token == "{paths}" {
+            if targets.is_empty() {
+                return Err("{paths} needs a selected item".into());
+            }
+            args.extend(targets.iter().map(|t| t.as_os_str().to_owned()));
+        } else {
+            args.push(expand(token, targets, ctx)?);
+        }
+    }
+    if args.iter().any(|a| a.encode_wide().any(|c| c == 0)) {
+        return Err("argument contains a NUL character".into());
+    }
+    check_interpreter(&program, &template, &args)?;
+    let params = join_args(&args);
+    if params.len() > MAX_PARAMS {
+        return Err("the command line is too long".into());
+    }
+    let working_dir = match &action.working_dir {
+        Some(dir) if !dir.trim().is_empty() => Some(PathBuf::from(expand(dir, targets, ctx)?)),
+        _ => targets.first().and_then(|t| t.parent()).map(Path::to_path_buf),
+    };
+    Ok(Prepared { program, params, working_dir })
+}
+
+/// What would run, for the confirmation dialog.
+pub fn preview_command_line(
+    action: &CustomAction,
+    targets: &[PathBuf],
+    ctx: &CustomContext,
+) -> Result<String, String> {
+    let p = prepare(action, targets, ctx)?;
+    let mut line = join_args(&[p.program.as_os_str()]);
+    if !p.params.is_empty() {
+        line.push(b' ' as u16);
+        line.extend(p.params);
+    }
+    Ok(String::from_utf16_lossy(&line))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::UI::Shell::CommandLineToArgvW;
+
+    /// What a normal Windows program receives for the given parameter string.
+    fn parse(params: &[u16]) -> Vec<String> {
+        let mut line: Vec<u16> = "x.exe ".encode_utf16().collect();
+        line.extend_from_slice(params);
+        line.push(0);
+        let mut n = 0;
+        // SAFETY: line is NUL terminated; the returned block is read within n and freed once.
+        unsafe {
+            let argv = CommandLineToArgvW(PCWSTR(line.as_ptr()), &mut n);
+            assert!(!argv.is_null());
+            let out = (1..n as usize).map(|i| String::from_utf16_lossy((*argv.add(i)).as_wide())).collect();
+            LocalFree(Some(HLOCAL(argv as *mut _)));
+            out
+        }
+    }
+
+    const HOSTILE: [&str; 14] = [
+        "",
+        "plain",
+        "with space",
+        "a\"b",
+        "trailing\\",
+        "C:\\dir with space\\",
+        "\\\"",
+        "a\\\\\"b c\\\\",
+        "\t\n",
+        "& calc.exe",
+        "%PATH% ^ | > <",
+        "\" --evil \"",
+        "{query}",
+        "ünïcode \u{1F600}",
+    ];
+
+    #[test]
+    fn quoting_round_trips() {
+        assert_eq!(parse(&join_args(&HOSTILE)), HOSTILE);
+        // Exhaustive over the characters that interact.
+        let alphabet = ['\\', '"', ' ', 'a'];
+        let mut all = vec![String::new()];
+        for _ in 0..5 {
+            all = all.iter().flat_map(|s| alphabet.iter().map(move |c| format!("{s}{c}"))).collect();
+            for chunk in all.chunks(200) {
+                assert_eq!(parse(&join_args(chunk)), chunk);
+            }
+        }
+    }
+
+    fn action(program: &str, template: &str) -> CustomAction {
+        CustomAction { program: program.into(), args_template: template.into(), ..Default::default() }
+    }
+
+    fn args_of(a: &CustomAction, targets: &[PathBuf], ctx: &CustomContext) -> Vec<String> {
+        parse(&prepare(a, targets, ctx).map(|p| p.params).expect("prepare"))
+    }
+
+    #[test]
+    fn placeholders_keep_hostile_values_as_single_arguments() {
+        let targets = [PathBuf::from(r#"C:\t\a b & calc {query} %x%.txt"#), PathBuf::from(r"C:\t\-rf ; x")];
+        let ctx = CustomContext { query: "\" & del *".into(), current_folder: Some(r"C:\cur dir\".into()) };
+        let a = action(
+            r"C:\p\tool.exe",
+            r#"{path} --name={name} "{parent}" {query} {current_folder} {paths} {nope}"#,
+        );
+        assert_eq!(
+            args_of(&a, &targets, &ctx),
+            [
+                r"C:\t\a b & calc {query} %x%.txt",
+                "--name=a b & calc {query} %x%.txt",
+                r"C:\t",
+                "\" & del *",
+                r"C:\cur dir\",
+                r"C:\t\a b & calc {query} %x%.txt",
+                r"C:\t\-rf ; x",
+                "{nope}",
+            ]
+        );
+    }
+
+    #[test]
+    fn rejected_templates() {
+        let t = [PathBuf::from(r"C:\t\f.txt")];
+        let ctx = CustomContext::default();
+        let err = |p: &str, a: &str, t: &[PathBuf]| prepare(&action(p, a), t, &ctx).is_err();
+        assert!(err("{path}", "", &t));
+        assert!(err(r"C:\x\{name}.exe", "", &t));
+        assert!(err(r"C:\x\a.exe", "x{paths}", &t));
+        assert!(err(r"C:\x\a.exe", "\"unbalanced", &t));
+        assert!(err(r"C:\x\a.exe", "{path}", &[]));
+        assert!(err(r"C:\x\a.exe", "{current_folder}", &t));
+        assert!(err(r"sub\a.exe", "", &t));
+        assert!(err("no-such-program-sf11", "", &t));
+        assert!(err(r"C:\x\a.lnk", "", &t));
+    }
+
+    #[test]
+    fn batch_and_interpreter_rules() {
+        let ctx = CustomContext::default();
+        for bad in ["\"", "%", "&", "|", "<", ">", "^", "\n"] {
+            let t = [PathBuf::from(format!(r"C:\t\a{bad}b"))];
+            for program in
+                [r"C:\x\run.bat", r"C:\x\run.CMD", r"C:\x\run.cmd. ", r"C:\Windows\System32\cmd.exe"]
+            {
+                assert!(prepare(&action(program, "{path}"), &t, &ctx).is_err(), "{program} {bad:?}");
+            }
+            assert!(prepare(&action(r"C:\x\run.exe", "{path}"), &t, &ctx).is_ok());
+        }
+        let t = [PathBuf::from(r"C:\t\a b;c")];
+        assert!(prepare(&action(r"C:\x\run.bat", "{path}"), &t, &ctx).is_ok());
+        assert!(prepare(&action(r"C:\x\wt.exe", "-d {path}"), &t, &ctx).is_err());
+        assert!(prepare(&action(r"C:\x\pwsh.exe", "-Command {path}"), &t, &ctx).is_err());
+        assert!(prepare(&action(r"C:\x\powershell.exe", "{path}"), &t, &ctx).is_err());
+        assert!(prepare(&action(r"C:\x\powershell.exe", r"-File C:\s.ps1 {path}"), &t, &ctx).is_ok());
+    }
+
+    #[test]
+    fn preview_line_and_bare_program_lookup() {
+        let t = [PathBuf::from(r"C:\t\a b.txt")];
+        let line = preview_command_line(&action("notepad", "{path}"), &t, &CustomContext::default())
+            .expect("preview");
+        assert!(line.to_lowercase().contains("notepad.exe"), "{line}");
+        assert!(line.ends_with(r#" "C:\t\a b.txt""#), "{line}");
+    }
+}
