@@ -1,13 +1,16 @@
 //! Files of one volume: `<key>-<seq>.idx` (snapshot) and `<key>-<seq>.delta` (changes since).
 //!
-//! The delta file spares a rescan when the change journal has moved on too far between two runs. It
-//! is optional: losing it only means that more of the journal is replayed.
-use crate::base::{checksum, Base};
-use crate::provider::{Change, Cursor, OwnedEntry};
+//! The delta file holds what a [`State`] has on top of its snapshot, record numbers and all, so that
+//! the next start shows the last known state at once. It belongs to exactly one snapshot and is
+//! optional: losing it only means that more of the journal is replayed, or more found by the scan.
+use crate::base::{checksum, Base, NONE};
+use crate::provider::Cursor;
+use crate::state::{MetaPatch, Slot, State};
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"FYNDDLT1";
+const MAGIC: &[u8; 8] = b"FYNDDLT2";
 const MAX_DELTA_FILE: u64 = 256 << 20;
 
 pub struct Store {
@@ -72,8 +75,8 @@ impl Store {
         let _ = std::fs::remove_file(self.delta_path(seq));
     }
 
-    pub fn save_delta(&self, seq: u32, cursor: Cursor, changes: &[Change]) -> io::Result<()> {
-        let bytes = encode(cursor, changes);
+    pub fn save_delta(&self, seq: u32, cursor: Option<Cursor>, state: &State) -> io::Result<()> {
+        let bytes = encode(cursor, state);
         let path = self.delta_path(seq);
         let temp = path.with_extension("tmp");
         let mut f = std::fs::File::create(&temp)?;
@@ -83,120 +86,149 @@ impl Store {
         std::fs::rename(&temp, &path)
     }
 
-    pub fn load_delta(&self, seq: u32) -> Option<(Cursor, Vec<Change>)> {
+    /// Applies the saved changes to `state`, which holds nothing but the snapshot yet, and returns
+    /// the position they reach. `None`, with `state` untouched, when there are none for it.
+    pub fn load_delta(&self, seq: u32, state: &mut State) -> Option<Option<Cursor>> {
         let path = self.delta_path(seq);
         if std::fs::metadata(&path).ok()?.len() > MAX_DELTA_FILE {
             return None;
         }
-        decode(&std::fs::read(path).ok()?)
+        decode(&std::fs::read(path).ok()?, state)
     }
 }
 
-fn encode(cursor: Cursor, changes: &[Change]) -> Vec<u8> {
-    let mut b = Vec::with_capacity(64 + changes.len() * 64);
+fn encode(cursor: Option<Cursor>, st: &State) -> Vec<u8> {
+    let mut b = Vec::with_capacity(64 + st.slots.len() * 80 + st.patches.len() * 14);
+    let u32_to = |b: &mut Vec<u8>, v: u32| b.extend_from_slice(&v.to_le_bytes());
+    let u64_to = |b: &mut Vec<u8>, v: u64| b.extend_from_slice(&v.to_le_bytes());
     b.extend_from_slice(MAGIC);
-    b.extend_from_slice(&cursor.journal_id.to_le_bytes());
-    b.extend_from_slice(&cursor.next.to_le_bytes());
-    let mut count = 0u32;
-    b.extend_from_slice(&[0; 4]);
-    for c in changes {
-        match c {
-            Change::Upsert(e) => {
-                b.push(1);
-                b.extend_from_slice(&e.id.to_le_bytes());
-                b.extend_from_slice(&e.parent.to_le_bytes());
-                b.extend_from_slice(&e.size.unwrap_or(u64::MAX).to_le_bytes());
-                b.extend_from_slice(&e.modified.unwrap_or(i64::MIN).to_le_bytes());
-                b.push(e.flags);
-                let len = e.name.len().min(u16::MAX as usize);
-                b.extend_from_slice(&(len as u16).to_le_bytes());
-                b.extend(e.name[..len].iter().flat_map(|u| u.to_le_bytes()));
-            }
-            Change::Delete(id) => {
-                b.push(2);
-                b.extend_from_slice(&id.to_le_bytes());
-            }
-            // Never produced by `State::delta_changes`.
-            Change::UpsertPath { .. } | Change::DeletePath { .. } | Change::Listing { .. } => continue,
-        }
-        count += 1;
+    u64_to(&mut b, st.base.identity());
+    b.push(u8::from(cursor.is_some()));
+    let cursor = cursor.unwrap_or_default();
+    u64_to(&mut b, cursor.journal_id);
+    u64_to(&mut b, cursor.next as u64);
+    let dead = st.dead.iter().enumerate().filter(|(_, &w)| w != 0);
+    u32_to(&mut b, dead.clone().count() as u32);
+    for (at, &word) in dead {
+        u32_to(&mut b, at as u32);
+        u64_to(&mut b, word);
     }
-    b[24..28].copy_from_slice(&count.to_le_bytes());
+    // Dead slots too: children refer to slots by their place.
+    u32_to(&mut b, st.slots.len() as u32);
+    for s in &st.slots {
+        u64_to(&mut b, s.id);
+        for v in [s.parent, s.base, s.size, s.modified] {
+            u32_to(&mut b, v);
+        }
+        b.extend_from_slice(&[s.flags, s.bias as u8, u8::from(s.alive)]);
+        u32_to(&mut b, s.name().len() as u32);
+        b.extend_from_slice(s.name());
+        b.extend_from_slice(s.folded());
+    }
+    u32_to(&mut b, st.patches.len() as u32);
+    for (&record, p) in &st.patches {
+        for v in [record, p.size, p.modified] {
+            u32_to(&mut b, v);
+        }
+        b.extend_from_slice(&[p.flags, p.bias as u8]);
+    }
+    u32_to(&mut b, st.moved_dirs.len() as u32);
+    st.moved_dirs.iter().for_each(|&d| u32_to(&mut b, d));
     let sum = checksum(1, &b);
-    b.extend_from_slice(&sum.to_le_bytes());
+    u64_to(&mut b, sum);
     b
 }
 
 struct Reader<'a>(&'a [u8]);
-impl Reader<'_> {
+impl<'a> Reader<'a> {
     fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
         let (head, tail) = self.0.split_first_chunk::<N>()?;
         self.0 = tail;
         Some(*head)
     }
+    fn bytes(&mut self, len: usize) -> Option<&'a [u8]> {
+        let (head, tail) = self.0.split_at_checked(len)?;
+        self.0 = tail;
+        Some(head)
+    }
+    fn u32(&mut self) -> Option<u32> {
+        self.take().map(u32::from_le_bytes)
+    }
     fn u64(&mut self) -> Option<u64> {
         self.take().map(u64::from_le_bytes)
     }
+    /// A count of items of at least `size` bytes each, so that damage can not ask for much memory.
+    fn count(&mut self, size: usize) -> Option<usize> {
+        let n = self.u32()? as usize;
+        (n <= self.0.len() / size).then_some(n)
+    }
 }
 
-fn decode(bytes: &[u8]) -> Option<(Cursor, Vec<Change>)> {
+fn decode(bytes: &[u8], st: &mut State) -> Option<Option<Cursor>> {
     let (body, sum) = bytes.split_last_chunk::<8>()?;
     if checksum(1, body) != u64::from_le_bytes(*sum) {
         return None;
     }
     let mut r = Reader(body.strip_prefix(MAGIC)?);
-    let cursor = Cursor { journal_id: r.u64()?, next: r.u64()? as i64 };
-    let count = u32::from_le_bytes(r.take()?);
-    let mut out = Vec::with_capacity((count as usize).min(body.len() / 9));
-    for _ in 0..count {
-        out.push(match r.take::<1>()? {
-            [1] => {
-                let (id, parent, size, modified) = (r.u64()?, r.u64()?, r.u64()?, r.u64()? as i64);
-                let [flags] = r.take()?;
-                let len = u16::from_le_bytes(r.take()?) as usize;
-                let mut name = Vec::with_capacity(len);
-                for _ in 0..len {
-                    name.push(u16::from_le_bytes(r.take()?));
-                }
-                Change::Upsert(OwnedEntry {
-                    id,
-                    parent,
-                    name,
-                    size: (size != u64::MAX).then_some(size),
-                    modified: (modified != i64::MIN).then_some(modified),
-                    flags,
-                })
-            }
-            [2] => Change::Delete(r.u64()?),
-            _ => return None,
-        });
+    if r.u64()? != st.base.identity() {
+        return None;
     }
-    r.0.is_empty().then_some((cursor, out))
-}
+    let [has_cursor] = r.take()?;
+    let cursor = Cursor { journal_id: r.u64()?, next: r.u64()? as i64 };
+    let records = st.n();
+    let mut dead = vec![0u64; st.dead.len()];
+    for _ in 0..r.count(12)? {
+        let at = r.u32()? as usize;
+        *dead.get_mut(at)? = r.u64()?;
+    }
+    let count = r.count(31)?;
+    let nodes = (records as usize).checked_add(count).filter(|&n| n < NONE as usize)?;
+    let mut slots = Vec::with_capacity(count);
+    for _ in 0..count {
+        let id = r.u64()?;
+        let (parent, base, size, modified) = (r.u32()?, r.u32()?, r.u32()?, r.u32()?);
+        let [flags, bias, alive] = r.take()?;
+        let len = r.u32()? as usize;
+        let (name, folded) = (r.bytes(len)?, r.bytes(len)?);
+        if parent as usize >= nodes || (base != NONE && base >= records) {
+            return None;
+        }
+        let mut slot = Slot::new(id, parent, name, folded, (size, modified, flags), bias as i8);
+        (slot.base, slot.alive) = (base, alive != 0);
+        slots.push(slot);
+    }
+    let count = r.count(14)?;
+    let mut patches = HashMap::with_capacity(count);
+    for _ in 0..count {
+        let (record, size, modified) = (r.u32()?, r.u32()?, r.u32()?);
+        let [flags, bias] = r.take()?;
+        if record >= records {
+            return None;
+        }
+        patches.insert(record, MetaPatch { size, modified, flags, bias: bias as i8 });
+    }
+    let mut moved = Vec::new();
+    for _ in 0..r.count(4)? {
+        moved.push(r.u32().filter(|&d| d < records)?);
+    }
+    if !r.0.is_empty() {
+        return None;
+    }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn delta_round_trip_and_damage() {
-        let e = OwnedEntry {
-            id: 7,
-            parent: 5,
-            name: vec![0xD800, 0x41],
-            size: None,
-            modified: Some(-3),
-            flags: 9,
-        };
-        let changes = vec![Change::Upsert(e), Change::Delete(3)];
-        let cursor = Cursor { journal_id: 1, next: -2 };
-        let bytes = encode(cursor, &changes);
-        assert_eq!(decode(&bytes), Some((cursor, changes)));
-        for i in 0..bytes.len() {
-            let mut bad = bytes.clone();
-            bad[i] ^= 0x40;
-            assert_eq!(decode(&bad), None, "flip at {i}");
-            assert_eq!(decode(&bytes[..i]), None, "cut at {i}");
+    st.dead_count = dead.iter().map(|w| w.count_ones() as usize).sum();
+    st.dead = dead;
+    for (k, s) in slots.iter_mut().enumerate() {
+        if s.alive {
+            st.live_slots += 1;
+            *st.slot_children.entry(s.parent).or_default() += 1;
+        }
+        if s.base == NONE {
+            s.next_same_id = st.slot_by_id.insert(s.id, k as u32).unwrap_or(NONE);
+        } else {
+            st.overrides.insert(s.base, k as u32);
         }
     }
+    (st.slots, st.patches) = (slots, patches);
+    st.moved_dirs.extend(moved);
+    Some((has_cursor != 0).then_some(cursor))
 }

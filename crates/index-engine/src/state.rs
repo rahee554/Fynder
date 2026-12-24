@@ -5,6 +5,7 @@
 //! Parents are always stored as the *original* node number (the base record for overridden folders),
 //! so the children of a renamed or moved folder need no update.
 use crate::base::{pack_size, pack_time, Base, View, NONE};
+use crate::builder::Collector;
 use crate::provider::{Change, OwnedEntry, VolumeInfo};
 use crate::rules::{self, PathRule, Rules};
 use search_core::{flags, matcher, text};
@@ -19,8 +20,8 @@ pub struct Slot {
     pub id: u64,
     /// Original node number of the parent.
     pub parent: u32,
-    pub name: Box<[u8]>,
-    pub folded: Box<[u8]>,
+    /// The name, and after it the folded name, which has the same length.
+    text: Box<[u8]>,
     pub size: u32,
     pub modified: u32,
     pub mask: u32,
@@ -29,9 +30,40 @@ pub struct Slot {
     pub alive: bool,
     /// The base record this one overrides, or `NONE`.
     pub base: u32,
-    /// Number of live slots that have this one (or its base record) as parent is kept in
-    /// `State::slot_children`, not here.
-    next_same_id: u32,
+    /// The next slot with the same id, among those that override nothing.
+    pub(crate) next_same_id: u32,
+}
+
+impl Slot {
+    /// A live record that overrides nothing.
+    pub(crate) fn new(
+        id: u64,
+        parent: u32,
+        name: &[u8],
+        folded: &[u8],
+        (size, modified, flags): (u32, u32, u8),
+        bias: i8,
+    ) -> Slot {
+        Slot {
+            id,
+            parent,
+            mask: matcher::char_mask(folded),
+            text: [name, folded].concat().into(),
+            size,
+            modified,
+            flags,
+            bias,
+            alive: true,
+            base: NONE,
+            next_same_id: NONE,
+        }
+    }
+    pub fn name(&self) -> &[u8] {
+        &self.text[..self.text.len() / 2]
+    }
+    pub fn folded(&self) -> &[u8] {
+        &self.text[self.text.len() / 2..]
+    }
 }
 
 /// New metadata of a base record whose name and place did not change.
@@ -40,6 +72,7 @@ pub struct MetaPatch {
     pub size: u32,
     pub modified: u32,
     pub flags: u8,
+    pub bias: i8,
 }
 
 pub struct State {
@@ -48,19 +81,19 @@ pub struct State {
     pub rules: Rules,
     pub generation: u32,
     /// One bit per base record.
-    dead: Vec<u64>,
-    dead_count: usize,
+    pub(crate) dead: Vec<u64>,
+    pub(crate) dead_count: usize,
     pub slots: Vec<Slot>,
     /// Base record -> slot that replaces it.
-    overrides: HashMap<u32, u32>,
+    pub(crate) overrides: HashMap<u32, u32>,
     /// Base folders that have an override, in record order.
-    moved_dirs: BTreeSet<u32>,
+    pub(crate) moved_dirs: BTreeSet<u32>,
     /// First slot for an id that is not an override; more through `next_same_id`.
-    slot_by_id: HashMap<u64, u32>,
+    pub(crate) slot_by_id: HashMap<u64, u32>,
     /// Original node number of a folder -> how many live slots are directly in it.
-    slot_children: HashMap<u32, u32>,
+    pub(crate) slot_children: HashMap<u32, u32>,
     pub patches: HashMap<u32, MetaPatch>,
-    live_slots: usize,
+    pub(crate) live_slots: usize,
 }
 
 /// A folder that appeared under an id the index did not know. Its content may have been there before
@@ -119,7 +152,7 @@ impl State {
     }
 
     /// Original node number: the one children refer to.
-    fn original(&self, node: u32) -> u32 {
+    pub(crate) fn original(&self, node: u32) -> u32 {
         match self.slot(node) {
             Some(s) if s.base != NONE => s.base,
             _ => node,
@@ -139,20 +172,26 @@ impl State {
         }
     }
     pub fn folded<'a>(&'a self, v: &View<'a>, node: u32) -> &'a [u8] {
-        self.slot(node).map_or_else(|| v.folded(node as usize), |s| &s.folded)
+        self.slot(node).map_or_else(|| v.folded(node as usize), Slot::folded)
     }
     pub fn name<'a>(&'a self, v: &View<'a>, node: u32) -> &'a [u8] {
-        self.slot(node).map_or_else(|| v.name(node as usize), |s| &s.name)
+        self.slot(node).map_or_else(|| v.name(node as usize), Slot::name)
     }
     pub fn id(&self, v: &View, node: u32) -> u64 {
         self.slot(node).map_or_else(|| v.id.get(node as usize).copied().unwrap_or(0), |s| s.id)
     }
     pub fn bias(&self, v: &View, node: u32) -> i8 {
-        self.slot(node).map_or_else(|| v.bias.get(node as usize).copied().unwrap_or(0), |s| s.bias)
+        if let Some(s) = self.slot(node) {
+            return s.bias;
+        }
+        match self.patches.get(&node) {
+            Some(p) => p.bias,
+            None => v.bias.get(node as usize).copied().unwrap_or(0),
+        }
     }
     pub fn meta(&self, v: &View, node: u32) -> MetaPatch {
         if let Some(s) = self.slot(node) {
-            return MetaPatch { size: s.size, modified: s.modified, flags: s.flags };
+            return MetaPatch { size: s.size, modified: s.modified, flags: s.flags, bias: s.bias };
         }
         if let Some(p) = self.patches.get(&node) {
             return *p;
@@ -162,6 +201,7 @@ impl State {
             size: v.size.get(i).copied().unwrap_or(NONE),
             modified: v.modified.get(i).copied().unwrap_or(0),
             flags: v.flags.get(i).copied().unwrap_or(0),
+            bias: v.bias.get(i).copied().unwrap_or(0),
         }
     }
 
@@ -192,7 +232,7 @@ impl State {
         Some((out, last))
     }
 
-    fn is_dir(&self, v: &View, node: u32) -> bool {
+    pub(crate) fn is_dir(&self, v: &View, node: u32) -> bool {
         self.meta(v, node).flags & flags::DIR != 0
     }
 
@@ -240,7 +280,7 @@ impl State {
         if self.slot_children.get(&dir).is_none_or(|&c| c == 0) {
             return None;
         }
-        let at = self.slots.iter().position(|s| s.alive && s.parent == dir && *s.folded == *folded)?;
+        let at = self.slots.iter().position(|s| s.alive && s.parent == dir && s.folded() == folded)?;
         Some(self.n() + at as u32)
     }
 
@@ -250,16 +290,38 @@ impl State {
     }
 
     /// Current nodes with this file id.
+    pub(crate) fn nodes_with<'a>(&'a self, v: &View<'a>, id: u64) -> impl Iterator<Item = u32> + 'a {
+        let n = self.n();
+        let first = self.slot_by_id.get(&id).copied();
+        let next = |&s: &u32| Some(self.slots.get(s as usize)?.next_same_id).filter(|&s| s != NONE);
+        let slots = std::iter::successors(first, next)
+            .filter(|&s| self.slots.get(s as usize).is_some_and(|s| s.alive));
+        v.find_id(id).filter_map(|i| self.current(i)).chain(slots.map(move |s| n + s))
+    }
+
     fn nodes_of(&self, v: &View, id: u64) -> Vec<u32> {
-        let mut out: Vec<u32> = v.find_id(id).filter_map(|i| self.current(i)).collect();
-        let mut s = self.slot_by_id.get(&id).copied().unwrap_or(NONE);
-        while let Some(slot) = self.slots.get(s as usize) {
-            if slot.alive {
-                out.push(self.n() + s);
-            }
-            s = slot.next_same_id;
-        }
-        out
+        self.nodes_with(v, id).collect()
+    }
+
+    /// Original node number of the folder with this id.
+    pub(crate) fn folder_by_id(&self, v: &View, id: u64) -> Option<u32> {
+        self.nodes_with(v, id).find(|&n| self.is_dir(v, n)).map(|n| self.original(n))
+    }
+
+    /// Every current node but the root.
+    pub(crate) fn live_nodes(&self) -> impl Iterator<Item = u32> + '_ {
+        let n = self.n();
+        let base = (1..n).filter(|&i| !self.is_dead(i));
+        let slots = self.slots.iter().enumerate().filter(|(_, s)| s.alive);
+        base.chain(slots.map(move |(k, _)| n + k as u32))
+    }
+
+    /// Original numbers of the folders that are not where the snapshot has them.
+    pub(crate) fn moved_folders(&self) -> Vec<u32> {
+        let n = self.n();
+        let new = self.slots.iter().enumerate().filter(|(_, s)| s.alive && s.base == NONE);
+        let new = new.filter(|(_, s)| s.flags & flags::DIR != 0).map(|(k, _)| n + k as u32);
+        self.moved_dirs.iter().copied().chain(new).collect()
     }
 
     /// The node for a stable id, if it exists (the first name of a hard-linked file).
@@ -267,7 +329,7 @@ impl State {
         if id == v.id.first().copied().unwrap_or(0) {
             return Some(0);
         }
-        self.nodes_of(v, id).first().copied()
+        self.nodes_with(v, id).next()
     }
 
     // ---- scopes -------------------------------------------------------------------------------
@@ -337,8 +399,7 @@ impl State {
             return;
         }
         slot.alive = false;
-        slot.name = Box::default();
-        slot.folded = Box::default();
+        slot.text = Box::default();
         let parent = slot.parent;
         self.live_slots -= 1;
         if let Some(c) = self.slot_children.get_mut(&parent) {
@@ -435,11 +496,19 @@ impl State {
         text::fold_wtf8(&name, &mut folded);
 
         let mut existing = self.nodes_of(v, e.id);
+        // A file that is now a folder, or the other way round (a path hash keeps its id then), is
+        // not the same record: what the old one had, its content and its rank, goes with it.
+        let (mut existing, other): (Vec<u32>, Vec<u32>) =
+            existing.drain(..).partition(|&n| self.is_dir(v, n) == is_dir);
+        other.into_iter().for_each(|n| self.kill(n));
         let parent = parent.or_else(|| {
             let p = self.node_by_id(v, e.parent)?;
             self.is_dir(v, p).then(|| self.original(p))
         });
-        let place = parent.and_then(|p| Some((p, self.place_bias(v, p, &folded, is_dir)?)));
+        let place = parent.and_then(|p| {
+            let inherited = self.bias(v, self.current(p)?);
+            Some((p, self.place_bias(v, p, inherited, &folded, is_dir)?))
+        });
         let Some((parent, bias)) = place else {
             // Moved to a place that is not indexed.
             existing.into_iter().for_each(|n| self.kill(n));
@@ -464,40 +533,28 @@ impl State {
         if let Some(node) = same_place {
             if self.name(v, node) == name.as_slice() {
                 let old = self.meta(v, node);
-                let patch = MetaPatch {
-                    size: if e.size.is_some() { size } else { old.size },
-                    modified: if e.modified.is_some() { modified } else { old.modified },
-                    flags: e.flags,
-                };
-                match self.slot_index(node) {
-                    Some(s) => {
-                        let s = &mut self.slots[s];
-                        (s.size, s.modified, s.flags) = (patch.size, patch.modified, patch.flags);
-                    }
-                    None => {
-                        self.patches.insert(node, patch);
-                    }
-                }
+                let size = if e.size.is_some() { size } else { old.size };
+                let modified = if e.modified.is_some() { modified } else { old.modified };
+                self.set_meta(v, node, (size, modified, e.flags));
                 return;
             }
         }
         // A single name (or a pure case change) moves; a further name of a linked file is added.
         let replaces = same_place.or(if existing.len() == 1 { Some(existing[0]) } else { None });
         let old_meta = replaces.map(|n| self.meta(v, n));
-        let mut slot = Slot {
-            id: e.id,
-            parent,
-            mask: matcher::char_mask(&folded),
-            name: name.into(),
-            folded: folded.into(),
-            size: if e.size.is_none() { old_meta.map_or(NONE, |m| m.size) } else { size },
-            modified: if e.modified.is_none() { old_meta.map_or(0, |m| m.modified) } else { modified },
-            flags: e.flags,
-            bias,
-            alive: true,
-            base: NONE,
-            next_same_id: NONE,
-        };
+        let meta = (
+            if e.size.is_none() { old_meta.map_or(NONE, |m| m.size) } else { size },
+            if e.modified.is_none() { old_meta.map_or(0, |m| m.modified) } else { modified },
+            e.flags,
+        );
+        let slot = Slot::new(e.id, parent, &name, &folded, meta, bias);
+        self.insert(replaces, slot, new_dirs);
+    }
+
+    /// Adds a slot, in place of the node `replaces` when there is one. Returns its node number.
+    fn insert(&mut self, replaces: Option<u32>, mut slot: Slot, new_dirs: &mut NewDirs) -> u32 {
+        let (parent, id) = (slot.parent, slot.id);
+        let is_dir = slot.flags & flags::DIR != 0;
         *self.slot_children.entry(parent).or_default() += 1;
         match replaces {
             Some(node) if self.slot_index(node).is_some() => {
@@ -509,26 +566,80 @@ impl State {
                 if let Some(c) = self.slot_children.get_mut(&old_parent) {
                     *c = c.saturating_sub(1);
                 }
+                node
             }
             Some(node) => {
+                let s = self.slots.len() as u32;
                 self.kill_base(node);
                 slot.base = node;
-                self.overrides.insert(node, self.slots.len() as u32);
+                self.overrides.insert(node, s);
                 if is_dir {
                     self.moved_dirs.insert(node);
                 }
                 self.slots.push(slot);
                 self.live_slots += 1;
+                self.n() + s
             }
             None => {
                 let s = self.slots.len() as u32;
-                slot.next_same_id = self.slot_by_id.insert(e.id, s).unwrap_or(NONE);
+                slot.next_same_id = self.slot_by_id.insert(id, s).unwrap_or(NONE);
+                let list = is_dir && slot.flags & flags::REPARSE == 0;
                 self.slots.push(slot);
                 self.live_slots += 1;
-                if is_dir && e.flags & flags::REPARSE == 0 {
+                if list {
                     new_dirs.push(self.n() + s);
                 }
+                self.n() + s
             }
+        }
+    }
+
+    // ---- exact changes, for a comparing scan --------------------------------------------------
+
+    /// Puts a record where its `parent` says, in place of the node `old` of the same file. Its rank
+    /// is worked out here. `None` when the rules leave it out.
+    pub(crate) fn place(&mut self, v: &View, old: Option<u32>, mut slot: Slot) -> Option<u32> {
+        if let Some(node) = old {
+            if self.parent(v, node) == slot.parent && self.name(v, node) == slot.name() {
+                self.set_meta(v, node, (slot.size, slot.modified, slot.flags));
+                return Some(node);
+            }
+        }
+        let inherited = self.bias(v, self.current(slot.parent)?);
+        let is_dir = slot.flags & flags::DIR != 0;
+        slot.bias = self.place_bias(v, slot.parent, inherited, slot.folded(), is_dir)?;
+        Some(self.insert(old, slot, &mut Vec::new()))
+    }
+
+    fn set_meta(&mut self, v: &View, node: u32, (size, modified, flags): (u32, u32, u8)) {
+        match self.slot_index(node) {
+            Some(s) => {
+                let s = &mut self.slots[s];
+                (s.size, s.modified, s.flags) = (size, modified, flags);
+            }
+            None => {
+                let bias = self.bias(v, node);
+                self.patches.insert(node, MetaPatch { size, modified, flags, bias });
+            }
+        }
+    }
+
+    pub(crate) fn set_bias(&mut self, node: u32, bias: i8) {
+        match self.slot_index(node) {
+            Some(s) => self.slots[s].bias = bias,
+            None => {
+                let base = self.base.clone();
+                let meta = self.meta(&base.view(), node);
+                self.patches.insert(node, MetaPatch { bias, ..meta });
+            }
+        }
+    }
+
+    /// Removes this one record; what is below it has to be removed as well.
+    pub(crate) fn remove(&mut self, node: u32) {
+        match node.checked_sub(self.n()) {
+            Some(s) => self.kill_slot(s),
+            None => self.kill_base(node),
         }
     }
 
@@ -536,10 +647,16 @@ impl State {
         node.checked_sub(self.n()).map(|s| s as usize)
     }
 
-    /// Bias for a new entry in `parent`, or `None` when the rules exclude it.
-    fn place_bias(&self, v: &View, parent: u32, folded: &[u8], is_dir: bool) -> Option<i8> {
+    /// Bias for an entry in `parent`, whose bias is `inherited`; `None` when the rules exclude it.
+    pub(crate) fn place_bias(
+        &self,
+        v: &View,
+        parent: u32,
+        inherited: i8,
+        folded: &[u8],
+        is_dir: bool,
+    ) -> Option<i8> {
         let parent_node = self.current(parent)?;
-        let inherited = self.bias(v, parent_node);
         if !is_dir {
             return Some(rules::file_bias(inherited, rules::ext_of(folded)));
         }
@@ -561,68 +678,14 @@ impl State {
 
     // ---- export -------------------------------------------------------------------------------
 
-    /// Everything that is needed to rebuild this state: used for compaction and for the delta file.
-    /// Parents come before children.
-    pub fn delta_changes(&self) -> Vec<Change> {
-        let base = self.base.clone();
-        let v = base.view();
-        let n = self.n();
-        let owned = |node: u32| {
-            let parent = self.current(self.parent(&v, node))?;
-            Some(self.entry(&v, node, self.id(&v, parent)))
-        };
-        // Slots in an order in which every parent slot precedes its children.
-        let mut order: Vec<(usize, u32)> = (0..self.slots.len() as u32)
-            .filter(|&s| self.slots[s as usize].alive)
-            .filter_map(|s| Some((self.chain(&v, n + s)?.len(), n + s)))
-            .collect();
-        order.sort_unstable();
-        let mut out: Vec<Change> =
-            order.iter().filter_map(|&(_, node)| owned(node)).map(Change::Upsert).collect();
-        // Deletions after all moves, so that nothing that moved out is taken along.
-        for i in (0..n).filter(|&i| self.is_dead(i)) {
-            let id = v.id.get(i as usize).copied().unwrap_or(0);
-            if self.nodes_of(&v, id).is_empty() {
-                out.push(Change::Delete(id));
-            }
-        }
-        out.extend(self.patches.keys().filter_map(|&i| owned(i)).map(Change::Upsert));
-        out
-    }
-
-    fn entry(&self, v: &View, node: u32, parent: u64) -> OwnedEntry {
-        let mut name = Vec::new();
-        text::wtf8_to_wide(self.name(v, node), &mut name);
-        let m = self.meta(v, node);
-        OwnedEntry {
-            id: self.id(v, node),
-            parent,
-            name,
-            size: crate::base::unpack_size(m.size),
-            modified: crate::base::unpack_time(m.modified),
-            flags: m.flags,
-        }
-    }
-
-    /// Feeds every live record to a sink, for compaction.
-    pub fn export(&self, sink: &mut dyn crate::provider::EntrySink) {
+    /// Feeds every live record to a collector, for compaction.
+    pub fn export(&self, sink: &mut Collector) {
         let v = self.base.view();
-        let mut name = Vec::new();
-        let nodes = (1..self.n()).filter(|&i| !self.is_dead(i));
-        let slots = (0..self.slots.len() as u32).filter(|&s| self.slots[s as usize].alive);
-        for node in nodes.chain(slots.map(|s| self.n() + s)) {
+        for node in self.live_nodes() {
             let Some(parent) = self.current(self.parent(&v, node)) else { continue };
-            name.clear();
-            text::wtf8_to_wide(self.name(&v, node), &mut name);
             let m = self.meta(&v, node);
-            sink.push(crate::provider::RawEntry {
-                id: self.id(&v, node),
-                parent: self.id(&v, parent),
-                name: &name,
-                size: crate::base::unpack_size(m.size),
-                modified: crate::base::unpack_time(m.modified),
-                flags: m.flags,
-            });
+            let (id, parent) = (self.id(&v, node), self.id(&v, parent));
+            sink.push_packed(id, parent, self.name(&v, node), m.size, m.modified, m.flags);
         }
     }
 }

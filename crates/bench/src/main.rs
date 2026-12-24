@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const USAGE: &str = "usage:
   bench synth --records 100000,1000000 [--out file.json] [--seed N] [--runs 200] [--warmup 20]
               [--bursts 200] [--key-ms 20] [--batches 100] [--idle-secs 20] [--allow-debug]
+  bench scan --records 1000000,4000000 [--out file.json] [--seed N]
   bench real";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,6 +115,26 @@ fn child(phase: &str, records: u64, dir: &Path, args: &[String]) -> Result<Value
     serde_json::from_slice(&text).map_err(|e| e.to_string())
 }
 
+/// A full build, then a restart that reads the drive again with nothing and with 1 % changed. Each
+/// step is a process of its own.
+fn scan(args: &[String]) -> Result<(), String> {
+    let o = parse(args)?;
+    if cfg!(debug_assertions) && !o.allow_debug {
+        return Err("this is a debug build; use --release, or --allow-debug".into());
+    }
+    let mut out = Vec::new();
+    for &records in &o.records {
+        let dir = TempDir::new().map_err(|e| format!("temp folder: {e}"))?;
+        for phase in ["build", "same", "changed"] {
+            out.push(json!({ "phase": phase, "result": child(phase, records, &dir.0, args)? }));
+        }
+    }
+    let Some(path) = o.out else { return Ok(()) };
+    let report = json!({ "data": "synthetic", "environment": sys::environment(), "scans": out });
+    let text = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
 fn synth(args: &[String]) -> Result<(), String> {
     let o = parse(args)?;
     let debug = cfg!(debug_assertions);
@@ -177,6 +198,8 @@ fn run_child(args: &[String]) -> Result<(), String> {
     let result = match phase.as_str() {
         "index" => measure::index(records, Path::new(dir), &o)?,
         "serve" => measure::serve(records, Path::new(dir), &o)?,
+        "build" | "same" => measure::scan(records, 0, Path::new(dir), &o)?,
+        "changed" => measure::scan(records, 10, Path::new(dir), &o)?,
         _ => return Err("child: phase".into()),
     };
     std::fs::write(out, result.to_string()).map_err(|e| e.to_string())
@@ -186,6 +209,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("synth") => synth(&args[1..]),
+        Some("scan") => scan(&args[1..]),
         Some("child") => run_child(&args[1..]),
         Some("real") => {
             eprintln!("bench real: not implemented. It needs the drive provider from SF-06.");
