@@ -310,9 +310,6 @@ impl App {
     fn handle(&self, event: PlatformEvent) {
         let settings = self.core.settings();
         let busy = || settings.hotkeys.disable_in_fullscreen && window::is_fullscreen_foreground();
-        if cfg!(feature = "live-input") {
-            eprintln!("event {event:?}, busy {}, launcher {}", busy(), self.launcher.is_visible());
-        }
         match event {
             PlatformEvent::DoubleCtrl if !busy() => {
                 if !self.launcher.is_visible() {

@@ -138,11 +138,7 @@ impl HookState {
         };
 
         if self.config.double_ctrl {
-            let before = format!("{:?}", self.double);
             let fired = self.double.key(&event);
-            if cfg!(feature = "live-input") && matches!(event.vk, 0x11 | 0xA2 | 0xA3) {
-                eprintln!("{} ctrl {is_down} fired {fired} mods {:?} before {before}", k.time, event.mods);
-            }
             let window = HWND(self.window as *mut _);
             if fired {
                 // Full-screen and exclusion checks are too slow for the hook.
