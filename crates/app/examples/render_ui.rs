@@ -409,6 +409,20 @@ fn filter_states(dir: &Path) {
             s.key(Key::Return);
             s.save(dir, &format!("settings-filter-editor-{name}@{scale}"));
         }
+        // No filters yet, then a new one saved without extensions.
+        let mut s = Stage::new(SettingsWindow::new(), 1.0);
+        theme(&s.ui, dark);
+        fill_settings(&s.ui);
+        s.ui.set_filters(model(vec![]));
+        s.ui.on_filter_saved(|_, _, _| "Enter at least one extension, such as rs;toml".into());
+        s.ui.set_page(1);
+        slint::platform::update_timers_and_animations();
+        s.resize(820.0, 600.0);
+        s.save(dir, &format!("settings-filters-empty-{name}"));
+        s.click(281.0, 455.0);
+        s.key("src");
+        s.key(Key::Return);
+        s.save(dir, &format!("settings-filters-empty-editor-{name}"));
     }
 }
 
