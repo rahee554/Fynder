@@ -2,11 +2,15 @@
 # closes windows, so it is for a throwaway machine only: GitHub's runner, or a virtual machine with -Force.
 # The program must be built with the feature live-input, or it ignores the keys sent here:
 #   cargo build --release -p fynder --features live-input
-#   .\scripts\test-live.ps1 -Exe target\release\fynder.exe [-Out live] [-Force]
+#   .\scripts\test-live.ps1 -Exe target\release\fynder.exe [-Group launcher] [-Scenario names] [-Out live] [-Force]
+# Every scenario runs in a process of its own with a fresh Fynder, and is ended when it takes too long.
 # Writes log.txt and a picture for every step to the folder -Out. Ends with 1 if a check failed.
 param(
     [string]$Exe = 'target\release\fynder.exe',
     [string]$Out = 'live',
+    [ValidateSet('', 'launcher', 'bar', 'dialogs', 'windows')][string]$Group = '',
+    [string]$Scenario = '',
+    [switch]$Child,
     [switch]$Force
 )
 
@@ -14,6 +18,13 @@ $ErrorActionPreference = 'Stop'
 if (-not ($env:GITHUB_ACTIONS -or $Force)) {
     throw 'This takes over keyboard, mouse and windows of this computer. Use a virtual machine and add -Force.'
 }
+$groups = [ordered]@{
+    launcher = 'open', 'reveal', 'keys', 'actions'
+    bar = 'folder', 'elsewhere', 'thispc', 'desktop'
+    dialogs = 'dialog-open', 'dialog-old', 'dialog-save', 'dialog-template'
+    windows = 'deep', 'settings', 'tray'
+}
+$secondsEach = 90
 $Exe = (Resolve-Path $Exe).Path
 $Out = (New-Item -ItemType Directory -Force $Out).FullName
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
@@ -162,10 +173,9 @@ public static class Desk {
 
 # ---- log and pictures ---------------------------------------------------------------------------------
 $log = Join-Path $Out 'log.txt'
-Set-Content $log '' -Encoding utf8
 $script:number = 0
 $script:failed = 0
-$script:scenario = ''
+$script:dialogs = @()
 
 function Say([string]$Text) {
     $Text | Out-Host
@@ -176,7 +186,8 @@ function Shot([string]$Name) {
     $area = [Windows.Forms.SystemInformation]::VirtualScreen
     $image = New-Object Drawing.Bitmap $area.Width, $area.Height
     $g = [Drawing.Graphics]::FromImage($image)
-    $file = '{0:d2}-{1}.png' -f $script:number, ($Name -replace '[^A-Za-z0-9]+', '-')
+    $name = $Name -replace '[^A-Za-z0-9]+', '-'
+    $file = '{0}-{1:d2}-{2}.png' -f $Scenario, $script:number, $name.Substring(0, [Math]::Min(50, $name.Length))
     try {
         $g.CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
         $image.Save((Join-Path $Out $file), [Drawing.Imaging.ImageFormat]::Png)
@@ -188,11 +199,11 @@ function Check([string]$What, $Ok, [string]$Seen = '') {
     if ($Ok) { Say "PASS    $What" } else {
         $script:failed++
         Say "FAIL    $What"
-        if ($env:GITHUB_ACTIONS) { "::error::$($script:scenario) FAIL $What | $Seen" | Out-Host }
+        if ($env:GITHUB_ACTIONS) { "::error::$Scenario FAIL $What | $Seen" | Out-Host }
         Say "        front: $([Desk]::Front()), focus: $([Desk]::Focus())"
     }
     if ($Seen) { Say "        $Seen" }
-    Shot "$(($script:scenario -split ' ')[0]) $What".Substring(0, [Math]::Min(60, "$(($script:scenario -split ' ')[0]) $What".Length))
+    Shot $What
 }
 function Wait-Until([double]$Seconds, [scriptblock]$Test) {
     $end = (Get-Date).AddSeconds($Seconds)
@@ -204,13 +215,27 @@ function Wait-Until([double]$Seconds, [scriptblock]$Test) {
     return $null
 }
 function Pause-For([int]$Milliseconds) { Start-Sleep -Milliseconds $Milliseconds }
-function Scenario([string]$Name, [scriptblock]$Run) {
-    $script:scenario = $Name
-    Say ''
-    Say "=== $Name"
-    try { Clear-Desk; & $Run } catch {
-        Check "runs to the end: $_ (line $($_.InvocationInfo.ScriptLineNumber))" $false
+
+# The part that runs every scenario in its own process.
+if (-not $Child) {
+    $names = if ($Scenario) { $Scenario -split ',' } elseif ($Group) { $groups[$Group] } else { $groups.Values | ForEach-Object { $_ } }
+    $bad = @()
+    foreach ($Scenario in $names) {
+        Say ''
+        Say "=== $Scenario"
+        $arguments = '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"", '-Child', '-Force',
+            '-Scenario', $Scenario, '-Exe', "`"$Exe`"", '-Out', "`"$Out`""
+        $p = Start-Process (Get-Process -Id $PID).Path -ArgumentList $arguments -PassThru -NoNewWindow
+        $null = $p.Handle
+        if (-not $p.WaitForExit($secondsEach * 1000)) {
+            Check "$Scenario ends within $secondsEach s" $false 'was ended, the log shows how far it came'
+            taskkill.exe /PID $p.Id /T /F | Out-Null
+            $bad += $Scenario
+        } elseif ($p.ExitCode -ne 0) { $bad += $Scenario }
     }
+    Say ''
+    Say "$(@(Select-String -Path $log -Pattern '^PASS').Count) checks passed, $(@(Select-String -Path $log -Pattern '^FAIL').Count) failed. Scenarios that failed: $(if ($bad) { $bad -join ', ' } else { 'none' })"
+    exit [int]($bad.Count -gt 0)
 }
 
 # ---- keys ---------------------------------------------------------------------------------------------
@@ -356,7 +381,6 @@ if ($Kind -eq 'old') { $name = [Old]::Open($Folder) } else {
 }
 Set-Content $Answer $name -Encoding utf8
 '@ | Set-Content $dialogScript -Encoding utf8
-$script:dialogs = @()
 function Open-Dialog([string]$Kind, [string]$Folder) {
     $answer = Join-Path $Out "answer-$Kind.txt"
     Remove-Item $answer -ErrorAction SilentlyContinue
@@ -391,23 +415,37 @@ foreach ($f in $files) {
 }
 $apples = "$tree\Apples"
 $berries = "$tree\Berries"
-$env:FYNDER_DATA = Join-Path $env:TEMP 'fynder-live-data'
-if (Test-Path $env:FYNDER_DATA) { Remove-Item $env:FYNDER_DATA -Recurse -Force }
+$data = Join-Path $env:TEMP "fynder-live-$Scenario"
+if (Test-Path $data) { Remove-Item $data -Recurse -Force }
+New-Item -ItemType Directory $data | Out-Null
+$env:FYNDER_DATA = $data
+# Only the test folder: a first index of the whole runner takes too long.
+$others = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady } | ForEach-Object {
+        Get-ChildItem $_.RootDirectory.FullName -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object FullName
+    } | Where-Object { $_ -ne $tree })
+@{ version = 1; index = @{ exclusions = @{ paths = $others; names = @() } } } | ConvertTo-Json -Depth 5 |
+    ForEach-Object { [IO.File]::WriteAllText("$data\settings.json", $_) }
 
-try { Set-DisplayResolution -Width 1600 -Height 900 -Force | Out-Null } catch { Say "resolution stays: $_" }
-Get-Process ServerManager -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process fynder, ServerManager, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+if (-not (Test-Path (Join-Path $Out 'machine.txt'))) {
+    try { Set-DisplayResolution -Width 1600 -Height 900 -Force | Out-Null } catch { Say "resolution stays: $_" }
+    $os = Get-CimInstance Win32_OperatingSystem
+    $line = "$($os.Caption) $($os.Version), screen $([Windows.Forms.SystemInformation]::VirtualScreen.Size), PowerShell $($PSVersionTable.PSVersion)"
+    Set-Content (Join-Path $Out 'machine.txt') $line
+    Say $line
+    [Desk]::Seen(0) | ForEach-Object { Say "        window $_" }
+}
+$fynder = $null
+Clear-Desk
 $shell.MinimizeAll()
-Pause-For 1500
-$os = Get-CimInstance Win32_OperatingSystem
-Say "$($os.Caption) $($os.Version), screen $([Windows.Forms.SystemInformation]::VirtualScreen.Size), PowerShell $($PSVersionTable.PSVersion)"
-[Desk]::Seen(0) | ForEach-Object { Say "        window $_" }
+Pause-For 1000
 Shot 'before'
-$fynder = Start-Process $Exe -ArgumentList '--background' -PassThru -RedirectStandardError (Join-Path $Out 'stderr.txt')
+$fynder = Start-Process $Exe -ArgumentList '--background' -PassThru -RedirectStandardError (Join-Path $Out "$Scenario-stderr.txt")
 $null = $fynder.Handle
+Pause-For 6000
 
 # ---- scenarios ----------------------------------------------------------------------------------------
-Scenario '1 launcher' {
-    Pause-For 6000
+function Test-Open {
     Check 'starts in the background without a window' (-not $fynder.HasExited -and @([Desk]::Seen($fynder.Id)).Count -eq 0) "$([Desk]::Seen($fynder.Id))"
 
     [Desk]::Key(0xA2, $false); Pause-For 40; [Desk]::Key(0xA2, $true); Pause-For 40
@@ -427,18 +465,10 @@ Scenario '1 launcher' {
     Press 'Esc'
     Check 'Esc hides it' (Wait-NoPanel 'launcher')
 
-    # The drives are read for the first time meanwhile.
-    $start = Get-Date
-    $r = Wait-Until 900 {
-        Open-Launcher
-        Write-Keys 'quokkanote'
-        $r = Wait-Selected 'launcher' 'quokkanote.txt*' 3
-        if ($r.Selected -like 'quokkanote.txt*') { return $r }
-        Say "        after $([int]((Get-Date) - $start).TotalSeconds) s: $(Show-Read $r) $($r.Texts -join ' | ')"
-        Press 'Esc'; Press 'Esc'
-        Pause-For 10000
-    }
-    Check 'typing a name finds the file' $r (Show-Read $r)
+    Open-Launcher
+    Write-Keys 'quokkanote'
+    $r = Wait-Selected 'launcher' 'quokkanote.txt*'
+    Check 'typing a name finds the file' ($r.Query -eq 'quokkanote' -and $r.Selected -like 'quokkanote.txt*') (Show-Read $r)
     Press 'Enter'
     $editor = Wait-Window 'quokkanote*'
     Check 'Enter opens the file' $editor "$editor"
@@ -453,17 +483,10 @@ Scenario '1 launcher' {
     Double-Ctrl
     [Desk]::Type('quokka', 4)
     $r = Wait-Selected 'launcher' 'quokkanote.txt*' 4
-    Say "        typed at once after double Ctrl: $(Show-Read $r)"
-    # Reading everything first makes the rest repeatable.
-    [void](Wait-Until 900 {
-        $texts = (Read-Panel (Get-Panel 'launcher')).Texts
-        if ($texts -match 'index|Reading|Scan') { Say "        $($texts -join ' | ')" ; Pause-For 5000 }
-        -not ($texts -match 'Indexing|Reading|Scanning|Checking')
-    })
-    Shot '1 index ready'
+    Say "        typed at once after double Ctrl, for information: $(Show-Read $r)"
 }
 
-Scenario '2 show in folder' {
+function Test-Reveal {
     Open-Launcher
     Write-Keys 'inside lychee'
     $r = Wait-Selected 'launcher' 'inside lychee.txt*'
@@ -476,7 +499,7 @@ Scenario '2 show in folder' {
     Check 'Explorer is in front, launcher is gone' ([Desk]::Front().Class -eq 'CabinetWClass' -and -not (Get-Panel 'launcher'))
 }
 
-Scenario '3 typing in Explorer' {
+function Test-Folder {
     $w = Open-Explorer $apples
     $top = [IntPtr]$w.HWND
     $first = $w.Document.Folder.Items() | Where-Object { $_.Path -like '*aardvark*' }
@@ -524,7 +547,7 @@ Scenario '3 typing in Explorer' {
     Check 'Enter on a folder goes there in the same window' (Wait-Until 5 { $w.Document.Folder.Self.Path -eq "$berries\Lycheebox" }) "$(Show-Read $r), now $($w.Document.Folder.Self.Path)"
 }
 
-Scenario '3b typing elsewhere in Explorer' {
+function Test-Elsewhere {
     $w = Open-Explorer $apples
     Press 'Ctrl+L'
     Pause-For 500
@@ -557,7 +580,7 @@ Scenario '3b typing elsewhere in Explorer' {
     if (Test-Path "$apples\kumrenamed.txt") { Rename-Item "$apples\kumrenamed.txt" 'zebra.txt' }
 }
 
-Scenario '4 This PC' {
+function Test-ThisPc {
     $pc = '::{20D04FE0-3AEA-1069-A2D8-08002B30309D}'
     Start-Process explorer.exe 'shell:MyComputerFolder'
     $w = Wait-Until 20 { Get-Explorer $pc }
@@ -572,7 +595,7 @@ Scenario '4 This PC' {
     Check 'Enter opens the file' $editor "$editor"
 }
 
-Scenario '5 desktop' {
+function Test-Desktop {
     $shell.MinimizeAll()
     Pause-For 1200
     $screen = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
@@ -586,42 +609,40 @@ Scenario '5 desktop' {
     Check 'Esc closes it, the desktop has the keyboard' ((Wait-NoPanel 'bar') -and (Wait-Until 2 { [Desk]::Front().Class -in 'Progman', 'WorkerW' }))
 }
 
-foreach ($kind in 'open', 'old', 'save') {
-    Scenario "6 $kind dialog" {
-        [void](Open-Explorer $apples)
-        $d = Open-Dialog $kind $berries
-        Say "        starts on $(Get-DialogFolder $d), name '$(Get-DialogName $d)', focus $([Desk]::Focus())"
-        $before = Get-DialogFolder $d
-        if ($kind -eq 'save') { Write-Keys 'typed name' }
-        Press 'Ctrl+G'
-        $moved = Wait-Until 6 { (Get-DialogFolder $d) -eq $apples }
-        Check 'Ctrl+G goes to the folder in Explorer' ($moved -and $before -ne $apples) "from $before to $(Get-DialogFolder $d)"
-        if ($kind -eq 'save') { Pause-For 500; Check 'the typed name stays' ((Get-DialogName $d) -like 'typed name*') "name '$(Get-DialogName $d)'" }
-        Focus-List $d.Handle
-        Write-Keys 'lycheebox'
-        $r = Wait-Selected 'bar' 'Lycheebox*'
-        Check 'typing in the file list shows the bar' ($r.Query -eq 'lycheebox' -and $r.Selected -like 'Lycheebox*') (Show-Read $r)
-        Press 'Enter'
-        Check 'Enter on a folder goes there' (Wait-Until 6 { (Get-DialogFolder $d) -eq "$berries\Lycheebox" }) "now $(Get-DialogFolder $d)"
-        Pause-For 800
-        Focus-List $d.Handle
-        Write-Keys 'kumquat'
-        $r = Wait-Selected 'bar' 'kumquat.txt*'
-        $wanted = if ($r.Selected -like '*Apples*') { $apples } else { $berries }
-        Press 'Enter'
-        $picked = Wait-Until 6 { (Get-DialogFolder $d) -eq $wanted -and (Get-DialogName $d) -eq 'kumquat.txt' }
-        Check 'Enter on a file picks it and leaves the dialog open' ($picked -and -not (Test-Path $d.Answer)) "now $(Get-DialogFolder $d), name '$(Get-DialogName $d)', $(Show-Read $r)"
-        Check 'the dialog has the keyboard' (Wait-Until 2 { [Desk]::Front().Handle -eq $d.Handle }) "$([Desk]::Front())"
-        if ($kind -ne 'save') {
-            $button = [Desk]::Child($d.Handle, 'Button', '', 1)
-            [Desk]::Click([int](($button.Left + $button.Right) / 2), [int](($button.Top + $button.Bottom) / 2), $false)
-            $answer = Wait-Until 10 { if (Test-Path $d.Answer) { (Get-Content $d.Answer -Raw).Trim() } }
-            Check 'the Open button returns that file' ($answer -eq "$wanted\kumquat.txt") "returned '$answer'"
-        }
+function Test-Dialog([string]$kind) {
+    [void](Open-Explorer $apples)
+    $d = Open-Dialog $kind $berries
+    Say "        starts on $(Get-DialogFolder $d), name '$(Get-DialogName $d)', focus $([Desk]::Focus())"
+    $before = Get-DialogFolder $d
+    if ($kind -eq 'save') { Write-Keys 'typed name' }
+    Press 'Ctrl+G'
+    $moved = Wait-Until 6 { (Get-DialogFolder $d) -eq $apples }
+    Check 'Ctrl+G goes to the folder in Explorer' ($moved -and $before -ne $apples) "from $before to $(Get-DialogFolder $d)"
+    if ($kind -eq 'save') { Pause-For 500; Check 'the typed name stays' ((Get-DialogName $d) -like 'typed name*') "name '$(Get-DialogName $d)'" }
+    Focus-List $d.Handle
+    Write-Keys 'lycheebox'
+    $r = Wait-Selected 'bar' 'Lycheebox*'
+    Check 'typing in the file list shows the bar' ($r.Query -eq 'lycheebox' -and $r.Selected -like 'Lycheebox*') (Show-Read $r)
+    Press 'Enter'
+    Check 'Enter on a folder goes there' (Wait-Until 6 { (Get-DialogFolder $d) -eq "$berries\Lycheebox" }) "now $(Get-DialogFolder $d)"
+    Pause-For 800
+    Focus-List $d.Handle
+    Write-Keys 'kumquat'
+    $r = Wait-Selected 'bar' 'kumquat.txt*'
+    $wanted = if ($r.Selected -like '*Apples*') { $apples } else { $berries }
+    Press 'Enter'
+    $picked = Wait-Until 6 { (Get-DialogFolder $d) -eq $wanted -and (Get-DialogName $d) -eq 'kumquat.txt' }
+    Check 'Enter on a file picks it and leaves the dialog open' ($picked -and -not (Test-Path $d.Answer)) "now $(Get-DialogFolder $d), name '$(Get-DialogName $d)', $(Show-Read $r)"
+    Check 'the dialog has the keyboard' (Wait-Until 2 { [Desk]::Front().Handle -eq $d.Handle }) "$([Desk]::Front())"
+    if ($kind -ne 'save') {
+        $button = [Desk]::Child($d.Handle, 'Button', '', 1)
+        [Desk]::Click([int](($button.Left + $button.Right) / 2), [int](($button.Top + $button.Bottom) / 2), $false)
+        $answer = Wait-Until 10 { if (Test-Path $d.Answer) { (Get-Content $d.Answer -Raw).Trim() } }
+        Check 'the Open button returns that file' ($answer -eq "$wanted\kumquat.txt") "returned '$answer'"
     }
 }
 
-Scenario '6b dialog with an old template' {
+function Test-Template {
     [void](Open-Explorer $apples)
     $d = Open-Dialog 'template' $berries
     Press 'Ctrl+G'
@@ -630,7 +651,7 @@ Scenario '6b dialog with an old template' {
     Check 'the dialog is still open' (-not $script:dialogs[-1].HasExited -and -not (Test-Path $d.Answer))
 }
 
-Scenario '7 deep search and settings' {
+function Test-Deep {
     Open-Launcher
     Write-Keys 'kumquat'
     [void](Wait-Selected 'launcher' 'kumquat*')
@@ -652,6 +673,9 @@ Scenario '7 deep search and settings' {
     [Desk]::Close($w.Handle)
     Check 'closing it by its button' (Wait-NoPanel 'deep')
 
+}
+
+function Test-Settings {
     Open-Launcher
     Press 'Ctrl+Comma'
     $w = Wait-Panel 'settings' 8
@@ -660,7 +684,7 @@ Scenario '7 deep search and settings' {
     Check 'Esc closes the settings' (Wait-NoPanel 'settings')
 }
 
-Scenario '7b tray' {
+function Test-Tray {
     function Find-Tray {
         foreach ($type in 'Button', 'ListItem') {
             foreach ($e in Find-Elements $ui::RootElement $type) { try { if ($e.Current.Name -like 'Fynder*') { return $e } } catch { } }
@@ -689,7 +713,7 @@ Scenario '7b tray' {
     Check 'closing it by its button' (Wait-NoPanel 'settings')
 }
 
-Scenario '8 keys in the launcher' {
+function Test-Keys {
     Open-Launcher
     Write-Keys 'durianfruit'
     $r = Wait-Selected 'launcher' 'durianfruit*, 1 of*'
@@ -715,6 +739,12 @@ Scenario '8 keys in the launcher' {
     $r = Wait-Until 3 { $r = Read-Panel (Get-Panel 'launcher'); if ($r.Query -eq 'quokkanote.txt') { $r } }
     Check 'Tab completes the name of a file' $r (Show-Read $r)
 
+}
+
+function Test-Actions {
+    Open-Launcher
+    Write-Keys 'quokkanote'
+    [void](Wait-Selected 'launcher' 'quokkanote*')
     Press 'Alt+P'
     $seen = Wait-Until 4 {
         $all = $ui::FromHandle((Get-Panel 'launcher').Handle).FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition)
@@ -741,15 +771,31 @@ Scenario '8 keys in the launcher' {
     Check 'the second action shows the file in its folder' ($names -contains "$tree\quokkanote.txt") "selected: $names"
 }
 
+try {
+    switch -Wildcard ($Scenario) {
+        'open' { Test-Open }
+        'reveal' { Test-Reveal }
+        'keys' { Test-Keys }
+        'actions' { Test-Actions }
+        'folder' { Test-Folder }
+        'elsewhere' { Test-Elsewhere }
+        'thispc' { Test-ThisPc }
+        'desktop' { Test-Desktop }
+        'dialog-template' { Test-Template }
+        'dialog-*' { if ($Scenario -ne 'dialog-template') { Test-Dialog ($Scenario -replace '^dialog-') } }
+        'deep' { Test-Deep }
+        'settings' { Test-Settings }
+        'tray' { Test-Tray }
+        default { throw "no scenario $Scenario" }
+    }
+} catch {
+    Check "runs to the end: $_ (line $($_.InvocationInfo.ScriptLineNumber))" $false
+}
 Clear-Desk
-$script:scenario = '9 end'
-Say ''
-Say '=== 9 end'
-Check 'Fynder still runs' (-not $fynder.HasExited)
 $fynder.Refresh()
-if (-not $fynder.HasExited) { Say ('memory: {0:N1} MB private, processor: {1:N1} s' -f ($fynder.PrivateMemorySize64 / 1MB), $fynder.TotalProcessorTime.TotalSeconds) }
-Start-Process $Exe -ArgumentList '--quit' -Wait
-Check 'ends when asked to' ($fynder.WaitForExit(10000))
-Remove-Item $tree -Recurse -Force -ErrorAction SilentlyContinue
-Say "$(@(Select-String -Path $log -Pattern '^PASS').Count) checks passed, $($script:failed) failed"
+if ($fynder.HasExited) { Check 'Fynder still runs' $false "ended with $($fynder.ExitCode)" } else {
+    Say ('        memory {0:N1} MB private, processor {1:N1} s' -f ($fynder.PrivateMemorySize64 / 1MB), $fynder.TotalProcessorTime.TotalSeconds)
+    Start-Process $Exe -ArgumentList '--quit'
+    if (-not $fynder.WaitForExit(10000)) { Check 'ends when asked to' $false; $fynder.Kill() }
+}
 if ($script:failed) { exit 1 }
