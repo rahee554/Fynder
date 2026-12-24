@@ -141,4 +141,14 @@ Mock data, rendered offscreen by `render_ui`; `@2` is scale factor 2. Shadow and
 | Settings, widget | [general](screenshots/settings-general-light.png), [indexing](screenshots/settings-indexing-light.png), [appearance](screenshots/settings-appearance-dark.png), [about](screenshots/settings-about-dark.png), [widget](screenshots/widget-light@2.png) |
 
 ## Frame times
-@@TIMES@@
+Release build, software renderer into memory (no window, no copy to the screen), medians of 60. Lowest and highest of three runs on a machine that was compiling at the same time.
+
+| | Scale 1.0 | Scale 2.0 |
+|---|---|---|
+| Launcher, full frame | 0.7 to 1.2 ms | 2.0 to 2.9 ms |
+| Launcher, one row down | 1.0 to 1.8 ms | 2.3 to 3.2 ms |
+| Launcher, 12 new rows | 1.7 to 3.0 ms | 2.8 to 3.5 ms |
+| Deep search (1,000,000 rows), full frame | 1.8 to 3.5 ms | 4.8 to 7.3 ms |
+| Deep search, page down | 3.8 to 8.3 ms | 6.3 to 9.9 ms |
+
+`highlight()` takes 2 to 3 us per name.
