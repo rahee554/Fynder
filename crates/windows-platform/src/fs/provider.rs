@@ -56,7 +56,8 @@ impl<S: ChangeStream> Provider for Composite<S> {
         self.checking = checking_only;
     }
 
-    /// One walk at a time per physical disk; the wait for the disk ends with `cancel`.
+    /// One full walk and one check at a time per physical disk, and a full walk does not wait for a
+    /// check (see `disk`). The wait for the disk ends with `cancel`.
     fn scan(
         &mut self,
         sink: &mut dyn EntrySink,
