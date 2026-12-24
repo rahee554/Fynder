@@ -89,11 +89,6 @@ impl<W: ComponentHandle> Stage<W> {
         self.window.dispatch_event(WindowEvent::KeyReleased { text });
         slint::platform::update_timers_and_animations();
     }
-    fn scroll(&self, x: f32, y: f32, delta_y: f32) {
-        let position = slint::LogicalPosition::new(x, y);
-        self.window.dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y });
-        slint::platform::update_timers_and_animations();
-    }
     /// Long enough for the key hints to appear.
     fn hold_ctrl(&self) {
         self.window.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
@@ -408,9 +403,8 @@ fn filter_states(dir: &Path) {
             s.save(dir, &format!("settings-filters-{name}@{scale}"));
             s.resize(820.0, 600.0);
             s.draw_all();
-            // Scrolled to the end, "Add filter" is the last thing on the page.
-            s.scroll(500.0, 300.0, -2000.0);
-            s.click(268.0, 556.0);
+            // "Add filter", under the two filters.
+            s.click(281.0, 523.0);
             s.key("doc");
             s.key(Key::Return);
             s.save(dir, &format!("settings-filter-editor-{name}@{scale}"));
