@@ -12,6 +12,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Added
+
+- Chinese names are found by their Pinyin: `beijing`, `bj` and `beij` find 北京.
+- An editor for your own search filters, such as `src:` for `rs;toml`, in Settings > Search.
+
 ## [0.1.0] - 2026-12-25
 
 The first public version. It is a preview: the main features work, and reports from real machines are welcome.

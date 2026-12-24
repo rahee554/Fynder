@@ -20,7 +20,7 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Filters `ext:`, `doc:`, `pic:`, `video:`, `audio:`, `folder:`, `file:` | Implemented | `search-core/src/parser.rs`, `kinds.rs` | |
 | `size:`, `date:` / `modified:` / `dm:` | Implemented | `search-core/src/parser.rs` | Parser tests |
 | `recent:`, `fav:`, `app:` | Implemented | `search-core/src/parser.rs`, `app/src/search.rs` | |
-| Custom filters | Partly | `search-core/src/parser.rs` (`CustomFilter`) | No editor found |
+| Custom filters | Implemented | `search-core/src/parser.rs` (`CustomFilter`), `app/src/settings_ui.rs` | Editor in Settings > Search; folder and kind limits only in the settings file |
 | Aliases | Implemented | `launcher-core/src/commands.rs` (`resolve_user`), settings page Commands & web | A custom command is a short name for a program, folder or file |
 | Web keyword searches | Implemented | `launcher-core/src/web.rs` | |
 | Calculator | Implemented | `launcher-core/src/calc.rs` | Live at a5ae8e7 |
@@ -37,7 +37,7 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Ranking | Implemented | `search-core/src/matcher.rs`, `usage.rs`, `index-engine/src/search.rs`, `app/src/search.rs` (`bar`) | In Explorer: this folder, this drive, other drives |
 | Recommendations | Partly | blank launcher sections, `app/src/search.rs` | Favorites, recent files and folders, apps |
 | Visited folders | Implemented | `app/src/core.rs` (`note_folder`, `record_visit`) | Not run live |
-| Pinyin | Not | none | Not built |
+| Pinyin | Implemented | `search-core/src/pinyin.rs` | Full syllables, first letters and mixed; tests and benchmark, no live run |
 | Unicode matching | Implemented | `search-core/src/text.rs` | |
 | Indexed NTFS drives | Implemented | `windows-platform/src/ntfs/*`, `index-engine/src/engine.rs` | Walker timed; turbo scan not run elevated |
 | Non-NTFS fallback walk | Implemented | `windows-platform/src/fs/walk.rs`, `fs/watch.rs` | |
@@ -69,7 +69,5 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Full-text content search, AI, clipboard history | Not | none | Out of scope |
 
 ## Known gaps
-1. Pinyin matching.
-2. A list of folder bookmarks and quick drive selection. Favorites and `E:` cover part of it.
-3. An editor for custom filters.
-4. Explorer type-to-search, double Ctrl and Quick Switch need a person at the keyboard: tests with real input are not automated.
+1. A list of folder bookmarks and quick drive selection. Favorites and `E:` cover part of it.
+2. Explorer type-to-search, double Ctrl and Quick Switch need a person at the keyboard: tests with real input are not automated.

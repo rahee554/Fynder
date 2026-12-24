@@ -6,7 +6,7 @@ use launcher_core::settings::{Settings, VolumeSetting};
 use launcher_core::LoadNote;
 use parking_lot::{Mutex, RwLock};
 use search_core::matcher::{self, Needle};
-use search_core::{text, StableId};
+use search_core::{pinyin, text, StableId};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -792,7 +792,9 @@ fn score_name(folded: &[u8], original: &[u8], needles: &[Needle]) -> Option<i32>
         })
     };
     let fits = |n: &Needle| {
-        memchr::memmem::find(folded, &n.text).is_some() || n.text.first().is_some_and(|c| starts_a_word(*c))
+        memchr::memmem::find(folded, &n.text).is_some()
+            || n.text.first().is_some_and(|c| starts_a_word(*c))
+            || pinyin::find(folded, original, &n.text).is_some()
     };
     needles.iter().all(fits).then(|| matcher::score_terms(folded, original, needles)).flatten()
 }
@@ -811,6 +813,7 @@ mod tests {
         assert!(matches("PowerPoint", "ppt"));
         assert!(matches("LibreOffice Writer", "office"));
         assert!(!matches("Brave Portable", "report"));
+        assert!(matches("微信", "weixin") && matches("微信", "wx"));
     }
 
     fn folder(tag: &str) -> PathBuf {

@@ -25,6 +25,8 @@ members = {i for i, p in packages.items() if p["source"] is None}
 # are not in the program. Procedural macros are listed, because their output can contain code of theirs.
 tree = cargo("tree", "-p", "fynder", "-e", "normal", "--target", TARGET, "--prefix", "none", "--format", "{p}")
 seen = {(name, version[1:]) for name, version, *_ in (line.split() for line in tree.splitlines() if line)}
+# A build script turns the readings in this one into a table that is part of the program.
+seen |= {i for i in packages if i[0] == "pinyin"}
 
 texts, without = {}, []
 for i in sorted(seen - members):
