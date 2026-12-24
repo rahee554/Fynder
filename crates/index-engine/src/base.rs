@@ -320,19 +320,24 @@ impl Base {
     /// Which blocks of [`HAN_BLOCK`] records may hold a name with a Chinese character. Looked for
     /// once, at the first search that needs it.
     pub fn han_blocks(&self) -> &[bool] {
-        self.han.get_or_init(|| {
-            let v = self.view();
-            let n = v.name_off.len().saturating_sub(1);
-            let block = HAN_BLOCK as usize;
-            (0..n.div_ceil(block))
-                .into_par_iter()
-                .map(|b| {
-                    let at = |record: usize| v.name_off.get(record.min(n)).map(|&o| o as usize);
-                    let names = at(b * block).zip(at((b + 1) * block));
-                    names.and_then(|(from, to)| v.folded.get(from..to)).is_none_or(pinyin::has_han)
-                })
-                .collect()
-        })
+        if let Some(known) = self.han.get() {
+            return known;
+        }
+        let v = self.view();
+        let n = v.name_off.len().saturating_sub(1);
+        let block = HAN_BLOCK as usize;
+        // Not inside `get_or_init`: while this thread waits for the other parts of the loop, rayon may
+        // give it a second search, which would then wait for the first one on the same thread. Two
+        // searches that meet here only look twice.
+        let blocks: Vec<bool> = (0..n.div_ceil(block))
+            .into_par_iter()
+            .map(|b| {
+                let at = |record: usize| v.name_off.get(record.min(n)).map(|&o| o as usize);
+                let names = at(b * block).zip(at((b + 1) * block));
+                names.and_then(|(from, to)| v.folded.get(from..to)).is_none_or(pinyin::has_han)
+            })
+            .collect();
+        self.han.get_or_init(|| blocks)
     }
 
     /// Maps and validates the header and section layout. Content is verified by [`Base::verify`];

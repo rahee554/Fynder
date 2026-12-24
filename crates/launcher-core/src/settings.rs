@@ -653,16 +653,26 @@ const BUILTIN_FILTERS: [&str; 15] = [
     "modified", "date", "dm",
 ];
 
-/// Why `keyword` (without the colon) can not be a custom filter: it could never be typed, or it would
-/// hide a built-in filter or a drive.
+/// The most custom filters that are kept.
+pub const MAX_FILTERS: usize = MAX_ITEMS;
+
+/// Why `keyword` (without the colon) can not be a new custom filter: it could never be typed, or it
+/// would hide a built-in filter or a drive.
 pub fn check_filter_keyword(keyword: &str) -> Result<(), &'static str> {
     let word = folded(keyword);
-    if !valid_keyword(&word) || word.starts_with('-') || word.contains(['"', '\u{ff1a}']) {
+    filter_keyword_works(&word)?;
+    if word.len() == 1 && word.as_bytes()[0].is_ascii_alphabetic() {
+        return Err("One letter and a colon is a drive");
+    }
+    Ok(())
+}
+
+/// One letter is a drive only as the first word: `main c:` uses a filter `c`. So a file may have one.
+fn filter_keyword_works(word: &str) -> Result<(), &'static str> {
+    if !valid_keyword(word) || word.starts_with('-') || word.contains(['"', '\u{ff1a}']) {
         Err("A keyword has up to 32 characters, without spaces, colons or quotes")
-    } else if BUILTIN_FILTERS.contains(&word.as_str()) {
+    } else if BUILTIN_FILTERS.contains(&word) {
         Err("This keyword is a built-in filter")
-    } else if word.len() == 1 && word.as_bytes()[0].is_ascii_alphabetic() {
-        Err("One letter and a colon is a drive")
     } else {
         Ok(())
     }
@@ -684,11 +694,11 @@ fn sanitize_filters(filters: &mut Vec<CustomFilter>) {
         sanitize_paths(&mut f.folders);
     }
     filters.retain(|f| {
-        check_filter_keyword(&f.keyword).is_ok()
+        filter_keyword_works(&f.keyword).is_ok()
             && (!f.exts.is_empty() || f.dirs.is_some() || !f.folders.is_empty())
     });
     dedupe_by(filters, |f| f.keyword.clone());
-    filters.truncate(MAX_ITEMS);
+    filters.truncate(MAX_FILTERS);
 }
 
 #[cfg(test)]
@@ -957,6 +967,20 @@ mod tests {
         assert_eq!(clean_extension(" *.C++ ").as_deref(), Some("c++"));
         assert_eq!(clean_extension("tar.gz").as_deref(), Some("tar.gz"));
         assert_eq!(clean_extension("a/b"), None);
+    }
+
+    #[test]
+    fn a_filter_of_one_letter_from_a_file_is_kept_and_works() {
+        let mut s = Settings::default();
+        s.search.custom_filters = vec![filter("c", "h"), filter("doc", "zzz")];
+        s.validate();
+        assert_eq!(s.search.custom_filters, [filter("c", "h")]);
+        let context = search_core::parser::ParseContext {
+            custom_filters: s.search.custom_filters,
+            ..Default::default()
+        };
+        let query = search_core::parser::parse("main c:", &context).unwrap();
+        assert_eq!(query.filters.exts, ["h"]);
     }
 
     #[test]

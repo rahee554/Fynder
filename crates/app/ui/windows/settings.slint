@@ -355,6 +355,7 @@ export component SettingsWindow inherits Window {
                                         alignment: center;
                                         Button {
                                             text: "Edit";
+                                            accessible-label: "Edit " + f.keyword;
                                             quiet: true;
                                             clicked => {
                                                 e-filter-keyword.text = f.keyword;
@@ -527,6 +528,7 @@ export component SettingsWindow inherits Window {
                                     alignment: center;
                                     Button {
                                         text: "Edit";
+                                        accessible-label: "Edit " + k.keyword;
                                         quiet: true;
                                         clicked => {
                                             root.editing = i;

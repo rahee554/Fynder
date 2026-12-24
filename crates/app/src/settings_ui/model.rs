@@ -2,6 +2,7 @@
 use launcher_core::commands::BUILTINS;
 use launcher_core::settings::{
     check_filter_keyword, clean_extension, valid_chord, EnterOnFile, Rgb, Settings, Theme, UserCommand,
+    MAX_FILTERS,
 };
 use launcher_core::web::{host, WebKeyword, QUERY_PLACEHOLDER};
 use search_core::parser::CustomFilter;
@@ -541,11 +542,17 @@ pub fn save_filter(s: &mut Settings, index: i32, keyword: &str, exts: &str) -> R
     let old = usize::try_from(index).ok().filter(|&i| i < filters.len());
     // `src:` is how it is typed in the search field, so the colon may be typed here too.
     let keyword = keyword.trim();
-    let keyword = fold(keyword.strip_suffix(':').unwrap_or(keyword));
+    let keyword = fold(keyword.strip_suffix(':').unwrap_or(keyword).trim_end());
     if keyword.is_empty() {
         return Err("Enter a keyword");
     }
-    check_filter_keyword(&keyword)?;
+    if old.is_none() && filters.len() >= MAX_FILTERS {
+        return Err("There is no room for more filters");
+    }
+    // A settings file may have a keyword that the editor refuses. It can stay as it is.
+    if old.is_none_or(|i| fold(&filters[i].keyword) != keyword) {
+        check_filter_keyword(&keyword)?;
+    }
     if filters.iter().enumerate().any(|(i, f)| Some(i) != old && fold(&f.keyword) == keyword) {
         return Err("This keyword is taken");
     }
@@ -810,6 +817,7 @@ mod tests {
             (-1, " ", "rs", "Enter a keyword"),
             (-1, "Src", "c", "This keyword is taken"),
             (1, "src", "toml", "This keyword is taken"),
+            (1, "src :", "toml", "This keyword is taken"),
             (-1, "doc", "c", "This keyword is a built-in filter"),
             (-1, "SIZE:", "c", "This keyword is a built-in filter"),
             (-1, "d", "c", "One letter and a colon is a drive"),
@@ -821,6 +829,33 @@ mod tests {
             assert_eq!(save_filter(&mut s, index, keyword, exts), Err(why), "{keyword} {exts}");
         }
         assert_eq!(s, before);
+    }
+
+    #[test]
+    fn a_filter_too_many_is_refused() {
+        let mut s = Settings::default();
+        for i in 0..MAX_FILTERS {
+            save_filter(&mut s, -1, &format!("f{i}"), "rs").unwrap();
+        }
+        let full = s.clone();
+        s.validate();
+        assert_eq!(s, full);
+        assert_eq!(save_filter(&mut s, -1, "more", "rs"), Err("There is no room for more filters"));
+        assert_eq!(save_filter(&mut s, 0, "f0", "toml"), Ok(()));
+    }
+
+    #[test]
+    fn a_filter_of_one_letter_from_a_file_can_be_changed() {
+        let mut s = Settings::default();
+        s.search.custom_filters.push(CustomFilter {
+            keyword: "c".into(),
+            exts: vec!["c".into()],
+            dirs: None,
+            folders: vec![],
+        });
+        assert_eq!(save_filter(&mut s, 0, "c", "c;h"), Ok(()));
+        assert_eq!(s.search.custom_filters[0].exts, ["c", "h"]);
+        assert_eq!(save_filter(&mut s, 0, "d", "c"), Err("One letter and a colon is a drive"));
     }
 
     #[test]

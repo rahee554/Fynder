@@ -1845,3 +1845,34 @@ fn pinyin_looks_only_at_blocks_with_chinese_names() {
     assert_eq!(find(&st, "bj", vec![0], &all()).0, ["\\北京"]);
     assert_eq!(find(&st, "bj a1", vec![0], &all()).1, 0);
 }
+
+/// Two searches that meet at a new snapshot: a thread of the pool that waits for the parts of its own
+/// parallel loop may start the other search in the meantime, so nothing may be locked during the loop.
+#[test]
+fn searches_that_meet_at_a_new_snapshot_do_not_hang() {
+    let dir = TempDir::new();
+    let count = u64::from(base::HAN_BLOCK) * 40;
+    let list = (0..count).map(|i| entry(10 + i, ROOT, &format!("a{i} é"), false));
+    drop(build(&dir, 1, collect(list), &Rules::default()));
+    let path = dir.0.join("1.idx");
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+        let mut r = Rng(7);
+        for _ in 0..200 {
+            let base = base::Base::open(&path).unwrap();
+            std::thread::scope(|s| {
+                for late in 0..4 {
+                    let wait = Duration::from_micros(late * r.below(1500) as u64);
+                    let (pool, base) = (&pool, &base);
+                    s.spawn(move || {
+                        std::thread::sleep(wait);
+                        assert_eq!(pool.install(|| base.han_blocks().len()), 41);
+                    });
+                }
+            });
+        }
+        let _ = done.send(());
+    });
+    finished.recv_timeout(Duration::from_secs(120)).expect("the searches wait for each other");
+}

@@ -61,6 +61,7 @@ Grammar checked against `crates/search-core/src/parser.rs` at 96756b7. Items mar
 - A plain word with a Latin letter also finds Chinese names by Pinyin (`crates/search-core/src/pinyin.rs`): full syllables (`beijing` finds 北京), first letters (`bj`), both mixed (`beij`, `bjing`), the last syllable possibly half typed. `ü` is typed `v` (`lue` also works for `lüe`). `zh`, `ch` and `sh` are not one first letter inside a word: use `z`, `c`, `s`.
 - The match is one contiguous run of the name; other characters match as written (`bjrep` finds `北京report`). Up to 4 readings per character. Only U+4E00..U+9FFF.
 - A Pinyin match scores 1000 below the direct match of the same kind (exact, prefix, word, substring), so the direct one wins.
+- One query does not mix a Pinyin word with an abbreviation of a file name: `bj qrep` does not find `北京 quarterly report`, but `bj quarterly` does. Places (Ctrl+B) does not look for Pinyin.
 - Quoted phrases, globs, path terms and excluded words stay literal. Parent folders match by Pinyin like names. Words over 63 bytes are literal.
 - Cost: names without Chinese characters are never decoded. For plain words with a letter the engine first notes, once per snapshot and in memory only, which blocks of 4096 records hold such a character, and looks by Pinyin only there; the index format is unchanged.
 - The table is built by `crates/search-core/build.rs` from the `pinyin` crate and its pinyin-data (MIT); only the table is linked.

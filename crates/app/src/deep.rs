@@ -355,10 +355,11 @@ impl Deep {
     fn show_chips(&self) {
         let settings = self.core.settings();
         let mut s = self.state.borrow_mut();
-        s.chips = query::chips(&settings.search.custom_filters, &s.saved);
-        if s.active >= s.chips.len() {
-            s.active = 0;
-        }
+        let chips = query::chips(&settings.search.custom_filters, &s.saved);
+        // The same filter as before, which may have moved. Without it: all.
+        let before = s.chips.get(s.active).map(|(_, chip, _)| chip);
+        s.active = chips.iter().position(|(_, chip, _)| Some(chip) == before).unwrap_or(0);
+        s.chips = chips;
         let filters: Vec<Filter> = s
             .chips
             .iter()
