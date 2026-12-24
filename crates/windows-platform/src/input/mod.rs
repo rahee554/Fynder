@@ -15,6 +15,9 @@ pub use hotkey::{Hotkey, HotkeySpec};
 pub use service::{on_end_session, start, Controller};
 pub use tray::TrayStatus;
 
+/// Marks the keys that Fynder sends itself (`dwExtraInfo`), so that they are never taken for typing.
+pub(crate) const OWN_INPUT: usize = 0x4659_4E44;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputConfig {
     pub double_ctrl: bool,

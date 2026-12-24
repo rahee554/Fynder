@@ -32,5 +32,5 @@ mod window;
 #[cfg(test)]
 mod live_tests;
 
-pub use service::{ExplorerError, ExplorerService, Result};
+pub use service::{ExplorerError, ExplorerService, Result, Start};
 pub use shell_windows::{ExplorerWindow, NavigateMethod};
