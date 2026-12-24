@@ -19,7 +19,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-2463ff" alt="Licence: MIT"></a>
   <br>
   <a href="https://github.com/rahee554"><img src="https://img.shields.io/badge/author-Raheel%20Ahmad-12182b" alt="Author: Raheel Ahmad"></a>
-  <a href="https://www.facebook.com/artflow.pk"><img src="https://img.shields.io/badge/powered%20by-Artflow%20Studio-12182b" alt="Powered by Artflow Studio"></a>
+  <a href="https://artflow.pk"><img src="https://img.shields.io/badge/powered%20by-Artflow%20Studio-12182b" alt="Powered by Artflow Studio"></a>
 </p>
 
 <p align="center">
@@ -167,6 +167,6 @@ Reports from real machines help most: odd drives, unusual dialogs, keyboard layo
 
 ## Author and licence
 
-Made by [Raheel Ahmad](https://github.com/rahee554), powered by [Artflow Studio](https://www.facebook.com/artflow.pk). Released under the [MIT licence](LICENSE).
+Made by [Raheel Ahmad](https://github.com/rahee554), powered by [Artflow Studio](https://artflow.pk). Released under the [MIT licence](LICENSE).
 
 The interface is made with [Slint](https://slint.dev), which has its own licences. The wordmark is set in Outfit (SIL Open Font License 1.1). Fynder is an independent project and is not affiliated with Listary or voidtools. Windows is a trademark of Microsoft.
