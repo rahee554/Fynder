@@ -100,7 +100,7 @@ An empty `folder` (This PC, home page) means all drives: the placeholder is "Sea
 `enter-selects` of the bar has no visible effect any more, because the bar shows no key hints.
 
 ### Places and favorites
-Ctrl+B in the launcher or the Explorer bar replaces the results by **Places**: "Favorites" (folders), "Drives" and "Recent folders". It is a mode of the same window (`app/src/places.rs`), not a window of its own. The launcher shows it as the scope "Places", the bar as "Search in Places". Ctrl+B again, or Backspace in the empty launcher field, brings back the search with its text. In the launcher the star button in the footer does the same.
+Ctrl+B in the launcher or the Explorer bar replaces the results by **Places**: "Favorites" (folders), "Drives" and "Recent folders". It is a mode of the same window (`app/src/places.rs`), not a window of its own. The launcher shows it as the scope "Places", the bar as "Search in Places". Ctrl+B again, or Backspace in the empty launcher field, brings back the search with its text. In the launcher the folder button in the footer does the same.
 
 - **Typing** filters by name, then by path. The order does not change with use. One letter that is a drive (`d` or `d:`) puts that drive on top, so `Ctrl+B`, `d`, `Enter` goes to D:.
 - **Enter** goes there: the Explorer window or the file dialog below follows. From the launcher too, because in a dialog the keyboard is often in the name field, where the bar does not start. Without such a window the folder opens in Explorer.

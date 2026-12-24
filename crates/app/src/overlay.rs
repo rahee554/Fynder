@@ -424,7 +424,17 @@ impl App {
             (s.confirm, s.subject) = (None, item.clone());
         }
         let Some(item) = item else { return };
-        o.window.offer("", exec::choices(&self.core, &item, &o.context()));
+        let mut choices = exec::choices(&self.core, &item, &o.context());
+        {
+            // The first favorite can not go up, the last one not down.
+            let s = o.state.borrow();
+            choices.retain(|c| match c.id.as_str() {
+                "move-up" => item::neighbor(&s.items, &item, -1).is_some(),
+                "move-down" => item::neighbor(&s.items, &item, 1).is_some(),
+                _ => true,
+            });
+        }
+        o.window.offer("", choices);
     }
 
     /// An entry of the action panel.

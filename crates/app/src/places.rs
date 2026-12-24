@@ -311,7 +311,7 @@ mod tests {
         assert_eq!(names("d")[0], "Data (D:)");
         assert_eq!(names("C")[0], "Local disk (C:)", "also when another drive has the letter in its name");
         assert_eq!(names("e:")[0], "Media (E:)");
-        assert_eq!(names(r"E:\"), ["Media (E:)"]);
+        assert_eq!(names(r"E:\"), ["Media (E:)", "Northern lights"], "and what is on it");
         // No such drive: an ordinary search.
         assert_eq!(names("n")[0], "Northwind");
     }

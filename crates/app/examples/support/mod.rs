@@ -308,7 +308,6 @@ pub fn favorite_actions() -> Vec<ActionItem> {
         a("copy", "Copy folder", IconName::Copy, ""),
         a("cut", "Cut folder", IconName::Cut, ""),
         ActionItem { divider: true, ..a("favorite", "Remove from favorites", IconName::Star, "Ctrl+D") },
-        a("move-up", "Move up", IconName::ChevronUp, "Alt+↑"),
         a("move-down", "Move down", IconName::ChevronDown, "Alt+↓"),
         a("properties", "Properties", IconName::Info, ""),
         a("menu", "Windows menu", IconName::Plus, ""),

@@ -558,6 +558,7 @@ fn places_checks() {
     macro_rules! check {
         ($stage:expr) => {{
             let mut s = $stage;
+            s.resize(640.0, 480.0);
             let events: Log = Default::default();
             let log = || {
                 let events = events.clone();

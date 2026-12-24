@@ -127,7 +127,8 @@ component RowView inherits Rectangle {
             x: 0;
             y: 0;
             width: parent.width;
-            height: 20px * Theme.font-scale;
+            // Alone it sits in the middle, for example a drive that does not say what is free.
+            height: item.path-head == "" && item.path-tail == "" ? parent.height : 20px * Theme.font-scale;
             text: item.title;
             size: item.kind == RowKind.calculator ? 16px * Theme.font-scale : Theme.t-title;
             ink: root.fg;
