@@ -20,7 +20,7 @@ Two Medium remainders, N1c and N4b, are small fixes and should go in first.
 | L1 trailing dot on bare names | closed | - |
 | L8 image type by content | closed | - |
 | L9 elevated `wt.exe` | closed | - |
-| R1-R4 below | new | Low |
+| R1-R3 below | new | Low |
 
 ## Open
 
@@ -52,15 +52,14 @@ Two Medium remainders, N1c and N4b, are small fixes and should go in first.
 - **R1. PATH for elevated actions** (`cmdline.rs:162-174`, and `:321` for the command after `/c`). A bare name with
   "run as administrator" is taken from any PATH folder: the user's own ones, or one made directly under `C:\`,
   where other local users can often write by default. System32 comes first, so Windows' own names are safe. On
-  this PC none of the 18 machine entries is missing or writable by all users. *Fix:* for `run_as_admin` demand a
+  this PC none of the 18 machine entries is missing or writable by all users. The question before an elevated
+  action does show the full command line (`app/src/overlay.rs:453-459`, which also closes L3). *Fix:* for `run_as_admin` demand a
   full path, for the command after `/c` as well.
-- **R2. The question for elevated actions** (`app/src/overlay.rs:454`) has only the title, so a program found by
-  R1 is not visible before the Windows prompt (round 1, L3). *Fix:* show `exec::command_line`.
-- **R3. Picture previews refuse `%` without need** (`preview.rs` `shell_may_open`). `My%20Photo.png` and
+- **R2. Picture previews refuse `%` without need** (`preview.rs` `shell_may_open`). `My%20Photo.png` and
   `50% off.jpg` are common names and get no picture. **Proved:** `SHParseDisplayName` does not expand `%OS%`, so
   parsing names are taken as they are. *Fix:* drop that check there; `reach(path, false)` already ran. Keep it for
   icons, where an own icon is a small loss.
-- **R4. Volumes mounted in a folder** (`mod.rs:203-209`). The link leads to `\\?\Volume{...}`, which counts as
+- **R3. Volumes mounted in a folder** (`mod.rs:203-209`). The link leads to `\\?\Volume{...}`, which counts as
   `Away`: previews say "Not on this PC. Opening it may download it." for local files. *Fix:* accept
   `\\?\Volume{guid}\` when `GetDriveTypeW` on that root is fixed or removable, or at least change the text.
 
