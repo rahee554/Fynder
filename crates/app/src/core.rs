@@ -883,7 +883,7 @@ mod tests {
         let path = dir.join("settings.json");
         // As if the thread that saves had not run yet, while another save holds the lock.
         let mut next = (*core.settings()).clone();
-        next.general.max_rows = 7;
+        next.general.max_rows = 11;
         *core.settings.write() = Arc::new(next);
         core.settings_dirty.store(true, Relaxed);
         let running = core.save_lock.lock();
@@ -895,7 +895,7 @@ mod tests {
         assert!(!quitting.is_finished(), "waits for the running save");
         drop(running);
         quitting.join().expect("shut down");
-        assert_eq!(Settings::load(&path).0.general.max_rows, 7);
+        assert_eq!(Settings::load(&path).0.general.max_rows, 11);
         let _ = std::fs::remove_dir_all(dir);
     }
 
