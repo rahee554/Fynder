@@ -2,7 +2,6 @@
 //! Fynder: finds files, folders and apps as you type.
 slint::include_modules!();
 
-mod access;
 mod app;
 mod core;
 mod deep;

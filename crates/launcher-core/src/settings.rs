@@ -170,9 +170,6 @@ pub struct VolumeSetting {
     pub key: u64,
     pub enabled: bool,
     pub paused: bool,
-    /// The index came from an elevated scan of the file table, so every shown result has to be
-    /// checked against the user's own access rights.
-    pub elevated_scan: bool,
 }
 
 /// Mirrors `index_engine::provider::Exclusions`: absolute paths and folder names.
@@ -316,7 +313,7 @@ impl Default for Explorer {
 
 impl Default for VolumeSetting {
     fn default() -> Self {
-        VolumeSetting { key: 0, enabled: true, paused: false, elevated_scan: false }
+        VolumeSetting { key: 0, enabled: true, paused: false }
     }
 }
 
@@ -866,8 +863,8 @@ mod tests {
     fn lists_are_cleaned_deduped_and_filtered() {
         let mut s = Settings::default();
         s.index.volumes = vec![
-            VolumeSetting { key: 7, enabled: false, paused: false, elevated_scan: false },
-            VolumeSetting { key: 7, enabled: true, paused: true, elevated_scan: false },
+            VolumeSetting { key: 7, enabled: false, paused: false },
+            VolumeSetting { key: 7, enabled: true, paused: true },
         ];
         s.index.extra_folders = vec![
             r"E:\Shared".into(),

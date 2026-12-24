@@ -670,10 +670,11 @@ impl App {
         sys::place_window(self.bar.hwnd(), right - w, bottom - h, w, h);
     }
 
-    /// The bar says which folder it searches first.
+    /// The bar says which folder it searches first. Empty: all drives.
     pub fn bar_folder_changed(&self) {
         let s = self.bar.state.borrow();
-        let folder = s.scope.as_deref().or(s.folder.as_deref()).unwrap_or_default();
+        let desktop = s.host.is_some_and(|h| h.host == TypeHost::Desktop);
+        let folder = s.scope.as_deref().or(s.folder.as_deref().filter(|_| !desktop)).unwrap_or_default();
         self.bar.window.set_folder(format::folder_name(folder).into());
     }
 

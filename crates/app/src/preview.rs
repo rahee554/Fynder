@@ -29,10 +29,12 @@ struct Loaded {
 
 fn load_now(path: &PathBuf) -> Loaded {
     let content = preview(path, MAX_TEXT, false, &CancelToken::never());
-    let meta = std::fs::symlink_metadata(path).ok();
+    // A remote or cloud file gives no content, and is then not asked for anything else either.
+    let read = !matches!(content, Content::None | Content::Info(Info { offline: true, .. }));
+    let meta = read.then(|| std::fs::symlink_metadata(path).ok()).flatten();
     let name =
         path.file_name().map_or_else(|| path.to_string_lossy().into(), |n| n.to_string_lossy().into_owned());
-    let is_dir = meta.as_ref().is_some_and(|m| m.is_dir());
+    let is_dir = matches!(content, Content::Folder { .. });
     let kind = match (is_dir, path.extension()) {
         (true, _) => "Folder".to_string(),
         (false, Some(e)) => format!("{} file", e.to_string_lossy().to_uppercase()),

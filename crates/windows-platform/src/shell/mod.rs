@@ -9,6 +9,7 @@ pub mod commands;
 pub mod context_menu;
 pub mod icons;
 pub mod preview;
+pub mod recent;
 mod recycle_sink;
 
 use std::ffi::{OsStr, OsString};
