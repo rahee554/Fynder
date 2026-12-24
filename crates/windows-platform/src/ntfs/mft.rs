@@ -1,7 +1,7 @@
 //! Full scan straight from the Master File Table. Needs an elevated process.
 use super::journal::Journal;
 use super::{entry_flags, handle, u16_at, u32_at, u64_at, unix_time, win, EXTEND_RECORD, RECORD_MASK};
-use index_engine::provider::{Cursor, EntrySink, RawEntry, ScanOutcome};
+use index_engine::provider::{Cursor, RawEntry, ScanOutcome};
 use search_core::{flags, CancelToken};
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -34,6 +34,12 @@ struct Geometry {
     record: usize,
     mft_lcn: u64,
     mft_bytes: u64,
+}
+
+/// Receives entries, and for folders the volume's id of their security descriptor (0: unknown). The
+/// names are not access checked, which is why this is not an `EntrySink`.
+pub(super) trait RecordSink {
+    fn push(&mut self, e: RawEntry<'_>, security: u32);
 }
 
 /// Random access to a volume. Offsets, lengths and buffers are cluster and page aligned.
@@ -146,6 +152,8 @@ struct Node {
     seq: u16,
     dir: bool,
     attributes: u32,
+    /// From $STANDARD_INFORMATION; 0 when it has none (volumes older than NTFS 3.0).
+    security: u32,
     modified: Option<i64>,
     size: Option<u64>,
     reparse_tag: u32,
@@ -159,7 +167,7 @@ impl Node {
         self.names.clear();
         self.units.clear();
         (self.seq, self.dir, self.attributes, self.reparse_tag) = (0, false, 0, 0);
-        (self.modified, self.size) = (None, None);
+        (self.modified, self.size, self.security) = (None, None, 0);
     }
 
     /// Adds the attributes of one record. Returns whether it has an attribute list.
@@ -172,6 +180,7 @@ impl Node {
                         if let (Some(time), Some(attrs)) = (u64_at(v, 8), u32_at(v, 32)) {
                             self.modified = Some(unix_time(time));
                             self.attributes = attrs;
+                            self.security = u32_at(v, 0x34).unwrap_or(0);
                         }
                     }
                 }
@@ -211,7 +220,7 @@ impl Node {
     }
 
     /// Pushes one entry per name and returns how many.
-    fn emit(&self, record: u64, sink: &mut dyn EntrySink) -> u64 {
+    fn emit(&self, record: u64, sink: &mut dyn RecordSink) -> u64 {
         if record < FIRST_USER_RECORD {
             return 0;
         }
@@ -228,14 +237,9 @@ impl Node {
             if parent & RECORD_MASK == EXTEND_RECORD {
                 continue;
             }
-            sink.push(RawEntry {
-                id: record | u64::from(self.seq) << 48,
-                parent,
-                name,
-                size,
-                modified: self.modified,
-                flags,
-            });
+            let id = record | u64::from(self.seq) << 48;
+            let e = RawEntry { id, parent, name, size, modified: self.modified, flags };
+            sink.push(e, if self.dir { self.security } else { 0 });
             pushed += 1;
         }
         pushed
@@ -254,7 +258,7 @@ struct Parser {
 }
 
 impl Parser {
-    fn record(&mut self, bytes: &mut [u8], sink: &mut dyn EntrySink) {
+    fn record(&mut self, bytes: &mut [u8], sink: &mut dyn RecordSink) {
         let number = self.record;
         self.record += 1;
         if bytes.get(..4) != Some(b"FILE") {
@@ -292,7 +296,7 @@ impl Parser {
         }
     }
 
-    fn finish(&mut self, sink: &mut dyn EntrySink) {
+    fn finish(&mut self, sink: &mut dyn RecordSink) {
         for (number, (node, expected)) in std::mem::take(&mut self.split) {
             // no base record, or extensions left over from an earlier file in that slot
             if node.seq != 0 && expected.is_none_or(|e| e == node.seq) {
@@ -438,7 +442,7 @@ fn mft_extents(volume: &dyn ReadAt, g: Geometry) -> io::Result<Vec<(u64, u64)>> 
 fn scan_volume(
     volume: &dyn ReadAt,
     g: Geometry,
-    sink: &mut dyn EntrySink,
+    sink: &mut dyn RecordSink,
     progress: &dyn Fn(u64),
     cancel: &CancelToken,
     cursor: Option<Cursor>,
@@ -532,10 +536,10 @@ fn geometry(volume_data: &[u8]) -> Option<Geometry> {
 }
 
 /// Enumerates every name on the volume of `root` (`C:`). Needs an elevated process: without one it
-/// fails with `PermissionDenied`. Names are not access checked; check them before showing.
-pub fn scan_mft(
+/// fails with `PermissionDenied`. Names are not access checked.
+pub(super) fn scan_mft(
     root: &str,
-    sink: &mut dyn EntrySink,
+    sink: &mut dyn RecordSink,
     progress: &dyn Fn(u64),
     cancel: &CancelToken,
 ) -> io::Result<ScanOutcome> {
@@ -577,9 +581,10 @@ mod tests {
     use index_engine::provider::OwnedEntry;
 
     #[derive(Default)]
-    struct Collect(Vec<OwnedEntry>);
-    impl EntrySink for Collect {
-        fn push(&mut self, e: RawEntry<'_>) {
+    struct Collect(Vec<OwnedEntry>, Vec<u32>);
+    impl RecordSink for Collect {
+        fn push(&mut self, e: RawEntry<'_>, security: u32) {
+            self.1.push(security);
             self.0.push(OwnedEntry {
                 id: e.id,
                 parent: e.parent,
@@ -758,6 +763,43 @@ mod tests {
         assert_eq!((parser.entries, parser.skipped), (5, 0));
     }
 
+    /// The longer layout of NTFS 3.x with a security id.
+    fn standard_3x(security: u32) -> Vec<u8> {
+        let mut v = vec![0; 72];
+        put(&mut v, 8, &MTIME.to_le_bytes());
+        put(&mut v, 0x34, &security.to_le_bytes());
+        resident(ATTR_STANDARD_INFORMATION, &v)
+    }
+
+    #[test]
+    fn folders_carry_their_security_id() {
+        let folder = |parent, n: &str, standard| record(1, 3, 0, &[standard, file_name(parent, 3, n)]);
+        let records = [
+            // 16 lies in 17: a child before its parent
+            folder(reference(17, 1), "child", standard_3x(0x101)),
+            folder(ROOT, "parent", standard_3x(0x102)),
+            folder(ROOT, "old layout", standard(0)),
+            record(1, 1, 0, &[standard_3x(0x103), file_name(ROOT, 3, "file")]),
+            // 20: spread over several records
+            record(
+                1,
+                3,
+                0,
+                &[standard_3x(0x104), resident(ATTR_ATTRIBUTE_LIST, &[0; 8]), file_name(ROOT, 3, "split")],
+            ),
+            record(1, 1, reference(20, 1), &[resident(ATTR_REPARSE_POINT, &[0; 4])]),
+        ];
+        let mut parser = Parser { record: 16, ..Default::default() };
+        let mut got = Collect::default();
+        for mut r in records {
+            parser.record(&mut r, &mut got);
+        }
+        parser.finish(&mut got);
+        let names: Vec<_> = got.0.iter().map(|e| String::from_utf16_lossy(&e.name)).collect();
+        assert_eq!(names, ["child", "parent", "old layout", "file", "split"]);
+        assert_eq!(got.1, [0x101, 0x102, 0, 0, 0x104]);
+    }
+
     struct Image(Vec<u8>);
     impl ReadAt for Image {
         fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<()> {
@@ -862,6 +904,7 @@ mod tests {
                 a.runs().and_then(decode_runs);
             });
             got.0.clear();
+            got.1.clear();
         }
         parser.finish(&mut got);
 
@@ -891,8 +934,8 @@ mod tests {
     fn real_mft_scan() {
         assert!(super::super::is_elevated(), "run from an elevated prompt");
         struct Count(u64);
-        impl EntrySink for Count {
-            fn push(&mut self, _: RawEntry<'_>) {
+        impl RecordSink for Count {
+            fn push(&mut self, _: RawEntry<'_>, _: u32) {
                 self.0 += 1;
             }
         }

@@ -84,12 +84,31 @@ fn open_root(root: &str) -> io::Result<OwnedHandle> {
     nt::open_path(&nt::verbatim(root, &[]), nt::READ_ATTRIBUTES, nt::BACKUP_SEMANTICS)
 }
 
+/// A mapped share from its letter alone. A dead server answers after many seconds, so it is first
+/// asked when the volume is scanned. Mapped drives have no volume GUID and thus had this key before;
+/// the root id is made up, and is what the scan reports as the parent of the top entries.
+fn remote_drive(root: String) -> VolumeInfo {
+    let key = key_of(&root);
+    VolumeInfo {
+        key,
+        root_id: key | SYNTHETIC_ID,
+        root,
+        label: String::new(),
+        file_system: String::new(),
+        removable: false,
+        network: true,
+    }
+}
+
 fn drive(letter: char) -> Option<VolumeInfo> {
     let root = format!("{letter}:");
     let slash = format!("{letter}:\\");
     let kind = drive_type(&slash);
     if !matches!(kind, DRIVE_REMOVABLE | DRIVE_FIXED | DRIVE_REMOTE | DRIVE_RAMDISK) {
         return None;
+    }
+    if kind == DRIVE_REMOTE {
+        return Some(remote_drive(root));
     }
     let w = wide(&slash);
     let (mut label, mut fs) = ([0u16; 261], [0u16; 261]);
@@ -111,11 +130,12 @@ fn drive(letter: char) -> Option<VolumeInfo> {
         label: from_wide(&label),
         file_system: from_wide(&fs),
         removable: kind == DRIVE_REMOVABLE,
-        network: kind == DRIVE_REMOTE,
+        network: false,
     })
 }
 
-/// Every drive letter with a readable file system. CD-ROMs and empty readers are left out.
+/// Every drive letter with a readable file system. CD-ROMs and empty readers are left out. Network
+/// drives are listed without asking the server: no label or file system, and it may be away.
 pub fn list_volumes() -> Vec<VolumeInfo> {
     let _quiet = QuietErrors::new();
     // SAFETY: no arguments.
@@ -172,4 +192,56 @@ pub fn folder_root(path: &str) -> io::Result<VolumeInfo> {
 #[cfg(test)]
 pub(super) fn normalized(path: &str) -> Option<String> {
     normalize(path).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::provider::WalkProvider;
+    use super::*;
+    use index_engine::provider::{EntrySink, Exclusions, Provider, RawEntry};
+    use search_core::CancelToken;
+
+    #[test]
+    fn network_drives_have_stable_distinct_keys() {
+        let all: Vec<VolumeInfo> =
+            (b'A'..=b'Z').map(|l| remote_drive(format!("{}:", char::from(l)))).collect();
+        for v in &all {
+            assert!(v.network && v.is_drive() && v.root_id == v.key | SYNTHETIC_ID);
+            // the key such a drive had when it was still queried
+            assert_eq!(v.key, key_of(&v.root.to_lowercase()));
+        }
+        let mut keys: Vec<_> = all.iter().map(|v| v.key).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), 26);
+        for v in list_volumes().iter().filter(|v| v.network) {
+            assert_eq!(*v, remote_drive(v.root.clone()));
+        }
+    }
+
+    /// A local folder that is described the way a network drive is.
+    #[test]
+    fn a_scan_works_with_a_made_up_root_id() {
+        #[derive(Default)]
+        struct Seen(Vec<(u64, u64, String)>);
+        impl EntrySink for Seen {
+            fn push(&mut self, e: RawEntry<'_>) {
+                self.0.push((e.id, e.parent, String::from_utf16_lossy(e.name)));
+            }
+        }
+        let top = std::env::temp_dir().join(format!("fynder-volumes-{}", std::process::id()));
+        std::fs::create_dir_all(top.join("sub")).unwrap();
+        std::fs::write(top.join(r"sub\file"), b"x").unwrap();
+        let root = folder_root(&top.to_string_lossy()).unwrap().root;
+        let mut provider = WalkProvider::new(remote_drive(root), Exclusions::default());
+        let root_id = provider.info().root_id;
+        let mut seen = Seen::default();
+        let outcome = provider.scan(&mut seen, &|_| {}, &CancelToken::never());
+        drop(provider);
+        std::fs::remove_dir_all(&top).unwrap();
+        assert!(outcome.unwrap().complete);
+        let find = |name: &str| seen.0.iter().find(|e| e.2 == name).unwrap();
+        assert_eq!(find("sub").1, root_id);
+        assert_eq!(find("file").1, find("sub").0);
+    }
 }

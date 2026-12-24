@@ -10,6 +10,9 @@ pub mod flags {
     pub const REPARSE: u8 = 8;
     /// Cloud placeholder whose content is not local. Opening it may download; indexing never does.
     pub const OFFLINE: u8 = 16;
+    /// Only on entries that a scan hands to the engine: a folder that the user can not list. The
+    /// engine keeps its name, drops everything below it and never stores or reports this bit.
+    pub const UNLISTED: u8 = 32;
 }
 
 /// Points at one record of one index generation. Cheap, `Copy`, and **not** stable: compaction or a
