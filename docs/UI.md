@@ -58,6 +58,7 @@ Worst case over ten accents (six presets, plus #ffd400, #00ff66, #111111, #fffff
 | selection-text-dim on selection | 5.94 | 5.99 | 14.40 | 4.5 |
 | match on selection | 5.14 | 5.72 | bold and underlined, no colour | 4.5 |
 | on-fill on fill | 4.85 | 7.01 | 14.40 | 4.5 |
+| text, text-dim, danger on `control` tones | 13.47, 5.12, 5.26 | 8.87, 4.76, 5.04 | 21.00, 21.00, 17.53 | 4.5 |
 | fill (caret bar, progress) | 4.36 | 5.54 | 14.40 | 3 |
 | outline | 3.08 | 3.55 | 21.00 | 3 |
 | success (dot) | 4.83 | 9.53 | 21.00 | 3 |
@@ -134,7 +135,7 @@ Mock data, rendered offscreen by `render_ui`; `@2` is scale factor 2. Shadow and
 
 | | |
 |---|---|
-| Launcher | [light](screenshots/launcher-light@2.png), [dark](screenshots/launcher-dark@2.png), [suggestions](screenshots/launcher-suggestions-dark.png), [actions](screenshots/launcher-actions-dark.png), [preview](screenshots/launcher-preview-light.png), [calculator](screenshots/launcher-calculator.png), [indexing](screenshots/launcher-indexing.png), [long and international names](screenshots/launcher-international.png), [contrast theme](screenshots/launcher-contrast-theme.png) |
+| Launcher | [light](screenshots/launcher-light@2.png), [dark](screenshots/launcher-dark@2.png), [suggestions](screenshots/launcher-suggestions-dark.png), [actions](screenshots/launcher-actions-dark.png), [Ctrl held](screenshots/launcher-ctrl-light.png), [preview](screenshots/launcher-preview-light.png), [calculator](screenshots/launcher-calculator.png), [indexing](screenshots/launcher-indexing.png), [long and international names](screenshots/launcher-international.png), [contrast theme](screenshots/launcher-contrast-theme.png) |
 | Explorer bar | [light](screenshots/explorer-bar-light@2.png), [dark](screenshots/explorer-bar-dark@2.png) |
 | Deep search | [light](screenshots/deep-search-preview-light@2.png), [dark](screenshots/deep-search-preview-dark@2.png), [rename](screenshots/deep-search-rename.png) |
 | Settings, widget | [general](screenshots/settings-general-light.png), [indexing](screenshots/settings-indexing-light.png), [appearance](screenshots/settings-appearance-dark.png), [about](screenshots/settings-about-dark.png), [widget](screenshots/widget-light@2.png) |
