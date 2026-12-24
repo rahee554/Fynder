@@ -9,6 +9,7 @@ use crate::state::{MetaPatch, Slot, State};
 use std::collections::HashMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const MAGIC: &[u8; 8] = b"FYNDDLT2";
 const MAX_DELTA_FILE: u64 = 256 << 20;
@@ -45,25 +46,34 @@ impl Store {
         out
     }
 
-    /// The newest usable snapshot; everything else of this volume is removed. The second value is
-    /// the sequence number for the next snapshot.
+    /// The newest usable snapshot; everything else of this volume is removed, except a file that
+    /// can not be read just now. The second value is the sequence number for the next snapshot.
     pub fn load(&self) -> (Option<(Base, u32)>, u32) {
         let all = self.sequences();
         let next = all.first().map_or(1, |s| s.wrapping_add(1).max(1));
         let mut found = None;
         for seq in all {
             if found.is_none() {
-                match Base::open(&self.snapshot_path(seq)) {
+                match open(&self.snapshot_path(seq)) {
                     Ok(b) if b.meta.key == self.key => {
                         found = Some((b, seq));
                         continue;
                     }
-                    _ => {}
+                    Ok(_) => {}
+                    // The content is wrong.
+                    Err(e) if e.kind() == io::ErrorKind::InvalidData => {}
+                    // Says nothing about the content: a later start may well read it.
+                    Err(_) => continue,
                 }
             }
             self.remove(seq);
         }
         (found, next)
+    }
+
+    /// Removes every file of this volume.
+    pub fn remove_all(&self) {
+        self.sequences().into_iter().for_each(|seq| self.remove(seq));
     }
 
     pub fn remove(&self, seq: u32) {
@@ -94,6 +104,20 @@ impl Store {
             return None;
         }
         decode(&std::fs::read(path).ok()?, state)
+    }
+}
+
+/// Opens a snapshot; another program may be holding it for a moment.
+fn open(path: &Path) -> io::Result<Base> {
+    let mut tries = 1;
+    loop {
+        match Base::open(path) {
+            Err(e) if e.kind() != io::ErrorKind::InvalidData && tries < 4 => {
+                std::thread::sleep(Duration::from_millis(100 * tries));
+                tries += 1;
+            }
+            result => return result,
+        }
     }
 }
 
@@ -180,6 +204,12 @@ fn decode(bytes: &[u8], st: &mut State) -> Option<Option<Cursor>> {
     for _ in 0..r.count(12)? {
         let at = r.u32()? as usize;
         *dead.get_mut(at)? = r.u64()?;
+    }
+    // The root never dies, and there is nothing past the last record.
+    let root = dead.first().is_some_and(|w| w & 1 != 0);
+    let past = !records.is_multiple_of(64) && dead.last().is_some_and(|w| w >> (records % 64) != 0);
+    if root || past {
+        return None;
     }
     let count = r.count(31)?;
     let nodes = (records as usize).checked_add(count).filter(|&n| n < NONE as usize)?;

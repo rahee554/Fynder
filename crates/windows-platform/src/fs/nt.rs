@@ -40,19 +40,35 @@ pub const STATUS_ACCESS_DENIED: i32 = 0xC000_0022_u32 as i32;
 const STATUS_NO_MORE_FILES: i32 = 0x8000_0006_u32 as i32;
 const STATUS_NO_SUCH_FILE: i32 = 0xC000_000F_u32 as i32;
 
-/// The volume or share itself is failing, so a walk that sees this is not complete.
+/// The volume or share itself is failing, so a walk that sees this is not complete. What one damaged
+/// or closed folder gives (data and CRC errors, access denied) is not here: it must not keep every
+/// walk of its volume from completing.
 pub fn is_device_gone(status: i32) -> bool {
     matches!(
         status as u32,
-        0xC000_0013 // NO_MEDIA_IN_DEVICE
+        0x8000_0010 // DEVICE_OFF_LINE
+            | 0xC000_000E // NO_SUCH_DEVICE
+            | 0xC000_0013 // NO_MEDIA_IN_DEVICE
             | 0xC000_009D // DEVICE_NOT_CONNECTED
+            | 0xC000_00A3 // DEVICE_NOT_READY
             | 0xC000_00B5 // IO_TIMEOUT
+            | 0xC000_00BC // REMOTE_NOT_LISTENING
+            | 0xC000_00BE // BAD_NETWORK_PATH
+            | 0xC000_00BF // NETWORK_BUSY
+            | 0xC000_00C0 // DEVICE_DOES_NOT_EXIST
+            | 0xC000_00C4 // UNEXPECTED_NETWORK_ERROR
             | 0xC000_00C9 // NETWORK_NAME_DELETED
             | 0xC000_00CC // BAD_NETWORK_NAME
+            | 0xC000_0185 // IO_DEVICE_ERROR
+            | 0xC000_0203 // USER_SESSION_DELETED
             | 0xC000_020C // CONNECTION_DISCONNECTED
+            | 0xC000_020D // CONNECTION_RESET
             | 0xC000_023C // NETWORK_UNREACHABLE
+            | 0xC000_023D // HOST_UNREACHABLE
+            | 0xC000_0241 // CONNECTION_ABORTED
             | 0xC000_026E // VOLUME_DISMOUNTED
             | 0xC000_02B6 // DEVICE_REMOVED
+            | 0xC000_035C // NETWORK_SESSION_EXPIRED
     )
 }
 
@@ -347,4 +363,20 @@ pub fn record_flags(attributes: u32, reparse_tag: u32) -> u8 {
 
 pub fn unix_time(filetime: i64) -> Option<i64> {
     (filetime > 0).then(|| (filetime - 116_444_736_000_000_000).div_euclid(10_000_000))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_drive_is_told_from_one_bad_folder() {
+        for gone in [0xC000_00C4, 0xC000_0185, 0xC000_0203, 0xC000_020D, 0xC000_035C_u32] {
+            assert!(is_device_gone(gone as i32), "{gone:#x}");
+        }
+        // Access denied, not found, a damaged folder, a bad block.
+        for folder in [0xC000_0022, 0xC000_0034, 0xC000_0102, 0xC000_003F_u32] {
+            assert!(!is_device_gone(folder as i32), "{folder:#x}");
+        }
+    }
 }
