@@ -1,9 +1,10 @@
 import { Theme } from "../theme.slint";
-import { DeepRow, Column, Filter, Modifiers, Status, Notice, Preview, IconName } from "../types.slint";
+import { DeepRow, Column, Filter, Modifiers, Status, Notice, Preview, Prompt, IconName } from "../types.slint";
 import { Icon } from "../components/icon.slint";
 import { Label, HitText, PathText, Hairline, StatusText, ProgressLine, NoticeView, ScrollBar } from "../components/basics.slint";
 import { QueryField, ScopeChip, Nav } from "../components/query.slint";
 import { RowIcon, PreviewPane } from "../components/results.slint";
+import { PromptOverlay } from "../components/prompt.slint";
 import { IconButton } from "../components/controls.slint";
 
 component FilterChip inherits Rectangle {
@@ -93,6 +94,10 @@ export component DeepSearchWindow inherits Window {
     in property <Status> status;
     in property <Notice> notice;
     in property <Preview> preview;
+    /// Set before `open-prompt`.
+    in property <Prompt> prompt;
+    in property <string> prompt-error;
+    out property <bool> prompt-open <=> ask.open;
 
     // View state, worth saving between runs -------------------------------------------------------
     in-out property <string> query <=> field.text;
@@ -126,11 +131,18 @@ export component DeepSearchWindow inherits Window {
     callback save-search();
     callback open-settings();
     callback dismissed();
+    /// `text` is the entry, empty without one. Answer with `close-prompt` or set `prompt-error`.
+    callback prompt-accepted(text: string);
+    /// The prompt has closed itself.
+    callback prompt-cancelled();
 
     // Called by Rust --------------------------------------------------------------------------------
     /// After a new result set. Not needed when only `selected` flags change.
     public function results-updated(select: int) { root.top = 0; go(select); }
     public function set-query(text: string, select-all: bool) { field.set-text(text, select-all); }
+    /// Modal. Bytes 0..select-end of `text` are selected (what `str::rfind('.')` returns).
+    public function open-prompt(text: string, select-end: int) { ask.show(text, select-end); }
+    public function close-prompt() { ask.hide(); field.focus(); }
     public function prepare() { field.focus(); field.select-all(); }
 
     property <int> top;
@@ -139,7 +151,10 @@ export component DeepSearchWindow inherits Window {
     property <int> slots: min(rows.length, page + 1);
     property <int> first: clamp(top, 0, max(0, rows.length - page));
     // Name takes what the others leave, but never less than 160 px.
-    property <length> others: folder-width + size-width + modified-width + type-width;
+    // In a narrow table the type goes first, then the folder shrinks.
+    property <length> type-w: grid.width - 28px - folder-width - size-width - modified-width - type-width >= 200px ? type-width : 0px;
+    property <length> folder-w: min(folder-width, max(80px, grid.width - 28px - size-width - modified-width - type-w - 200px));
+    property <length> others: folder-w + size-width + modified-width + type-w;
     property <length> name-width: max(160px, grid.width - 16px - others - 12px);
 
     function go(i: int) {
@@ -293,14 +308,14 @@ export component DeepSearchWindow inherits Window {
             sort => { root.sort-by(Column.name); }
         }
         HeaderCell {
-            x: 16px + root.name-width; width: root.folder-width; text: "Folder";
+            x: 16px + root.name-width; width: root.folder-w; text: "Folder";
             sorted: root.sort-column == Column.folder; descending: root.sort-descending;
             sort => { root.sort-by(Column.folder); }
-            resize(d) => { root.folder-width = clamp(root.folder-width - d, 80px, max(80px, root.folder-width + root.name-width - 160px)); }
+            resize(d) => { root.folder-width = clamp(root.folder-w - d, 80px, max(80px, root.folder-w + root.name-width - 200px)); }
         }
         HeaderCell {
             property <length> shift;
-            x: 16px + root.name-width + root.folder-width; width: root.size-width; text: "Size"; right: true;
+            x: 16px + root.name-width + root.folder-w; width: root.size-width; text: "Size"; right: true;
             sorted: root.sort-column == Column.size; descending: root.sort-descending;
             sort => { root.sort-by(Column.size); }
             resize(d) => {
@@ -311,7 +326,7 @@ export component DeepSearchWindow inherits Window {
         }
         HeaderCell {
             property <length> shift;
-            x: 16px + root.name-width + root.folder-width + root.size-width; width: root.modified-width; text: "Modified";
+            x: 16px + root.name-width + root.folder-w + root.size-width; width: root.modified-width; text: "Modified";
             sorted: root.sort-column == Column.modified; descending: root.sort-descending;
             sort => { root.sort-by(Column.modified); }
             resize(d) => {
@@ -322,7 +337,8 @@ export component DeepSearchWindow inherits Window {
         }
         HeaderCell {
             property <length> shift;
-            x: 16px + root.name-width + root.others - root.type-width; width: root.type-width; text: "Type";
+            visible: root.type-w > 0;
+            x: 16px + root.name-width + root.others - root.type-w; width: root.type-width; text: "Type";
             sorted: root.sort-column == Column.type; descending: root.sort-descending;
             sort => { root.sort-by(Column.type); }
             resize(d) => {
@@ -400,10 +416,10 @@ export component DeepSearchWindow inherits Window {
                     ink: fg;
                     behind: back;
                 }
-                PathText { x: 16px + root.name-width; width: root.folder-width - 14px; head: item.folder-head; tail: item.folder-tail; ink: dim; }
-                Label { x: 16px + root.name-width + root.folder-width; width: root.size-width - 12px; text: item.size; color: dim; font-size: Theme.t-caption; horizontal-alignment: right; overflow: elide; }
-                Label { x: 16px + root.name-width + root.folder-width + root.size-width; width: root.modified-width - 10px; text: item.modified; color: dim; font-size: Theme.t-caption; overflow: elide; }
-                Label { x: 16px + root.name-width + root.others - root.type-width; width: root.type-width - 10px; text: item.type; color: dim; font-size: Theme.t-caption; overflow: elide; }
+                PathText { x: 16px + root.name-width; width: root.folder-w - 14px; head: item.folder-head; tail: item.folder-tail; ink: dim; }
+                Label { x: 16px + root.name-width + root.folder-w; width: root.size-width - 12px; text: item.size; color: dim; font-size: Theme.t-caption; horizontal-alignment: right; overflow: elide; }
+                Label { x: 16px + root.name-width + root.folder-w + root.size-width; width: root.modified-width - 10px; text: item.modified; color: dim; font-size: Theme.t-caption; overflow: elide; }
+                if root.type-w > 0: Label { x: 16px + root.name-width + root.others - root.type-width; width: root.type-width - 10px; text: item.type; color: dim; font-size: Theme.t-caption; overflow: elide; }
             }
         }
         ScrollBar {
@@ -442,7 +458,7 @@ export component DeepSearchWindow inherits Window {
                 horizontal-stretch: 1;
                 overflow: elide;
             }
-            StatusText { status: root.status; }
+            StatusText { width: self.preferred-width; status: root.status; }
         }
     }
     Rectangle {
@@ -451,5 +467,11 @@ export component DeepSearchWindow inherits Window {
         accessible-role: text;
         accessible-live-region: polite;
         accessible-label: rows.length == 0 || !root.list-active ? "" : rows[root.current].name + ", " + rows[root.current].folder-head + rows[root.current].folder-tail;
+    }
+    ask := PromptOverlay {
+        prompt: root.prompt;
+        error: root.prompt-error;
+        accepted(t) => { root.prompt-accepted(t); }
+        cancelled => { root.close-prompt(); root.prompt-cancelled(); }
     }
 }

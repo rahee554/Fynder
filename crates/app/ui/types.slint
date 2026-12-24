@@ -66,6 +66,17 @@ export struct Preview {
     facts: [Fact],
 }
 
+/// A modal question of the deep search window.
+export struct Prompt {
+    title: string,
+    detail: string,
+    /// Text of the accepting button, `Rename`.
+    confirm: string,
+    danger: bool,
+    /// Shows a text field, and Enter accepts.
+    input: bool,
+}
+
 // Deep search ---------------------------------------------------------------------------------------
 
 export enum Column { name, folder, size, modified, type }
@@ -102,7 +113,7 @@ export struct SettingsData {
     show-widget: bool,
     // Search
     fuzzy: bool,
-    pinyin: bool,
+    show-hidden: bool,
     search-apps: bool,
     calculator: bool,
     show-suggestions: bool,
@@ -112,7 +123,8 @@ export struct SettingsData {
     type-to-search: bool,
     type-on-desktop: bool,
     type-in-dialogs: bool,
-    quick-switch: bool,
+    auto-quick-switch: bool,
+    enter-selects: bool,
     /// 0: 6 rows, 1: 8, 2: 10
     bar-rows: int,
     // Indexing

@@ -44,7 +44,7 @@ impl Demo {
         self.fill_deep(&self.deep.get_query());
     }
 
-    fn matches(query: &str, hit: slint::Color) -> Vec<ResultRow> {
+    fn matches(query: &str, hit: Hit) -> Vec<ResultRow> {
         FILES
             .iter()
             .filter(|f| query.split_whitespace().all(|w| f.1.to_lowercase().contains(&w.to_lowercase())))
@@ -53,7 +53,7 @@ impl Demo {
     }
 
     fn fill_launcher(&self, query: &str) {
-        let hit = self.launcher.global::<Theme>().get_text_accent();
+        let hit = Some(self.launcher.global::<Theme>().get_text_accent());
         let rows = if query.trim().is_empty() {
             let mut rows: Vec<_> = TOUR.iter().map(|t| row(RowKind::Command, t.0, t.1, "", hit)).collect();
             rows.extend(files("", hit, 4));
@@ -66,7 +66,7 @@ impl Demo {
     }
 
     fn fill_bar(&self, query: &str) {
-        let hit = self.bar.global::<Theme>().get_text_accent();
+        let hit = Some(self.bar.global::<Theme>().get_text_accent());
         let mut rows = if query.is_empty() { Vec::new() } else { Self::matches(query, hit) };
         let local = rows.len().min(3);
         for r in rows.iter_mut().take(local) {
@@ -79,7 +79,7 @@ impl Demo {
     }
 
     fn fill_deep(&self, query: &str) {
-        let hit = self.deep.global::<Theme>().get_text_accent();
+        let hit = Some(self.deep.global::<Theme>().get_text_accent());
         self.deep.set_rows(LazyRows::new(12_408, query, hit, &[]).into());
         self.deep.set_selection_summary(Default::default());
         self.deep.invoke_results_updated(0);
@@ -272,7 +272,29 @@ fn main() -> Result<(), slint::PlatformError> {
     });
     w.on_activate(|i, _| say(&format!("would open row {}", i + 1)));
     w.on_context_menu(|i, _, _| say(&format!("would show the Windows menu for row {}", i + 1)));
-    w.on_command(|c| say(&format!("would run {c}")));
+    let d = weak();
+    w.on_command(move |c| {
+        let Some(d) = d.upgrade() else { return };
+        match c.as_str() {
+            "rename" => {
+                let name = d.deep.get_rows().row_data(d.deep.get_current() as usize).unwrap_or_default().name;
+                d.deep.set_prompt(rename_prompt());
+                d.deep.invoke_open_prompt(name.clone(), name.rfind('.').unwrap_or(name.len()) as i32);
+            }
+            "delete" => {
+                d.deep.set_prompt(delete_prompt());
+                d.deep.invoke_open_prompt("".into(), 0);
+            }
+            c => say(&format!("would run {c}")),
+        }
+    });
+    let d = weak();
+    w.on_prompt_accepted(move |t| {
+        say(&format!("accepted {t}"));
+        if let Some(d) = d.upgrade() {
+            d.deep.invoke_close_prompt()
+        }
+    });
     w.on_open_settings(on(|d| d.tour(2)));
     w.on_dismissed(on(|d| hide(&d.deep)));
 

@@ -1,0 +1,85 @@
+import { Theme } from "../theme.slint";
+import { Prompt } from "../types.slint";
+import { Label } from "basics.slint";
+import { Button, TextField } from "controls.slint";
+
+/// Modal question on top of a window: takes all mouse and keyboard input while it is open.
+export component PromptOverlay inherits Rectangle {
+    in property <Prompt> prompt;
+    in property <string> error;
+    out property <bool> open;
+    callback accepted(text: string);
+    callback cancelled();
+
+    public function show(text: string, select-end: int) {
+        entry.text = text;
+        root.open = true;
+        if (prompt.input) {
+            entry.focus();
+            entry.select(0, select-end);
+        } else if (prompt.danger) {
+            cancel.focus();
+        } else {
+            confirm.focus();
+        }
+    }
+    public function hide() { root.open = false; }
+
+    function move-focus(back: bool) {
+        if (entry.has-focus) { if (back) { cancel.focus(); } else { confirm.focus(); } }
+        else if (confirm.has-focus) { if (back && prompt.input) { entry.focus(); } else { cancel.focus(); } }
+        else if (prompt.input && !back) { entry.focus(); }
+        else { confirm.focus(); }
+    }
+
+    visible: root.open;
+    background: Theme.dark ? #000000a0 : #1a1e2466;
+    accessible-role: groupbox;
+    accessible-label: prompt.title;
+    accessible-description: prompt.detail;
+    TouchArea { scroll-event(e) => { accept } }
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(e) => {
+            if (e.text == Key.Escape) { root.cancelled(); return accept; }
+            if (e.text == Key.Tab || e.text == Key.Backtab) { root.move-focus(e.text == Key.Backtab); return accept; }
+            reject
+        }
+        // Whatever the focused control did not use must not reach the window below.
+        key-pressed(e) => { accept }
+        Rectangle {
+            width: min(420px * Theme.font-scale, parent.width - 32px);
+            height: lay.preferred-height;
+            background: Theme.raised;
+            border-radius: Theme.r-panel;
+            border-width: 1px;
+            border-color: Theme.outline;
+            lay := VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Label { text: prompt.title; font-size: 16px * Theme.font-scale; font-weight: 600; wrap: word-wrap; }
+                if prompt.detail != "": Label { text: prompt.detail; color: Theme.text-dim; wrap: word-wrap; }
+                entry := TextField {
+                    visible: prompt.input;
+                    height: prompt.input ? 32px * Theme.font-scale : 0px;
+                    label: prompt.title;
+                    accepted(t) => { root.accepted(t); }
+                }
+                if root.error != "": Label { text: root.error; color: Theme.danger; wrap: word-wrap; accessible-live-region: assertive; }
+                HorizontalLayout {
+                    padding-top: 4px;
+                    spacing: 8px;
+                    alignment: end;
+                    confirm := Button {
+                        text: prompt.confirm;
+                        primary: !prompt.danger;
+                        danger: prompt.danger;
+                        clicked => { root.accepted(entry.text); }
+                    }
+                    cancel := Button { text: "Cancel"; clicked => { root.cancelled(); } }
+                }
+            }
+        }
+    }
+}

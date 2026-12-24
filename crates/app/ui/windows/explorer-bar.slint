@@ -16,6 +16,10 @@ export component ExplorerBar inherits Window {
     in property <Status> status;
     in property <Notice> notice;
     in property <[ActionItem]> actions;
+    /// Heading of the action panel. Empty: the name of the selected row.
+    in property <string> actions-title;
+    /// Swaps the two footer hints; Rust swaps the behaviour (`SettingsData.enter-selects`).
+    in property <bool> enter-selects;
     in property <bool> square-border;
 
     in-out property <string> query <=> field.text;
@@ -39,6 +43,11 @@ export component ExplorerBar inherits Window {
     /// After every change of `rows`.
     public function results-updated(select: int) { list.reset(select); }
     /// Text captured from the file list (`TypeStart`, `TypeMore`).
+    /// Opens the panel with the current `actions`, first one selected, without `actions-requested`.
+    public function show-actions() {
+        panel.current = 0;
+        root.actions-open = true;
+    }
     public function set-query(text: string, select-all: bool) { field.set-text(text, select-all); }
     public function prepare() { root.actions-open = false; field.focus(); }
 
@@ -116,7 +125,7 @@ export component ExplorerBar inherits Window {
         x: root.width - self.width;
         y: list.y;
         height: list.height;
-        title: rows.length > 0 ? rows[list.selected].name : "";
+        title: root.actions-title != "" ? root.actions-title : rows.length > 0 ? rows[list.selected].name : "";
         items: root.actions;
         chosen(id) => { root.actions-open = false; root.action-chosen(list.selected, id); }
     }
@@ -140,8 +149,8 @@ export component ExplorerBar inherits Window {
                 overflow: elide;
                 accessible-live-region: polite;
             }
-            if rows.length > 0: KeyHint { keys: "Enter"; label: root.actions-open ? "Run" : "Open"; }
-            if rows.length > 0 && !root.actions-open: KeyHint { keys: "Ctrl+Enter"; label: "Show in folder"; }
+            if rows.length > 0: KeyHint { keys: "Enter"; label: root.actions-open ? "Run" : root.enter-selects ? "Show in folder" : "Open"; }
+            if rows.length > 0 && !root.actions-open: KeyHint { keys: "Ctrl+Enter"; label: root.enter-selects ? "Open" : "Show in folder"; }
             if rows.length > 0 && root.actions-open: KeyHint { keys: "←"; label: "Back"; }
             KeyHint { keys: "Esc"; label: "Close"; }
         }

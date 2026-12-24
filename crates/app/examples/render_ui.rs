@@ -56,18 +56,28 @@ impl<W: ComponentHandle> Stage<W> {
         self.pixels = vec![Rgb8Pixel::default(); (self.size.width * self.size.height) as usize];
         self.window.request_redraw();
     }
+    /// Every pixel, as after a resize.
+    fn draw_all(&mut self) -> f64 {
+        self.window.request_redraw();
+        self.paint(RepaintBufferType::NewBuffer)
+    }
+    /// What changed, as during use.
     fn draw(&mut self) -> f64 {
+        self.paint(RepaintBufferType::ReusedBuffer)
+    }
+    fn paint(&mut self, kind: RepaintBufferType) -> f64 {
         slint::platform::update_timers_and_animations();
         let stride = self.size.width as usize;
         let pixels = &mut self.pixels;
         let start = Instant::now();
         self.window.draw_if_needed(|r: &SoftwareRenderer| {
+            r.set_repaint_buffer_type(kind);
             r.render(pixels, stride);
         });
         start.elapsed().as_secs_f64() * 1000.0
     }
     fn save(&mut self, dir: &Path, name: &str) {
-        self.draw();
+        self.draw_all();
         let path = dir.join(format!("{name}.png"));
         std::fs::write(&path, png(self.size.width, self.size.height, &self.pixels)).expect("write PNG");
         println!("{} {}x{} @{}", path.display(), self.size.width, self.size.height, self.scale);
@@ -104,11 +114,12 @@ fn fit_bar(stage: &mut Stage<ExplorerBar>) {
     stage.resize(440.0, stage.ui.get_wanted_height());
 }
 
-fn hit_color<'a, W: ComponentHandle>(ui: &'a W) -> Color
+fn hit_color<'a, W: ComponentHandle>(ui: &'a W) -> Hit
 where
     Theme<'a>: Global<'a, W>,
 {
-    ui.global::<Theme>().get_text_accent()
+    let t = ui.global::<Theme>();
+    (!t.get_high_contrast()).then(|| t.get_text_accent())
 }
 
 fn launcher(dark: bool, scale: f32, query: &str) -> Stage<LauncherWindow> {
@@ -177,7 +188,11 @@ fn launcher_states(dir: &Path) {
 
     let mut s = launcher(false, 1.0, "wire");
     s.ui.set_scope("Projects".into());
-    s.ui.set_status(Status { kind: StatusKind::Warning, text: r"\\nas\shared is offline".into(), progress: -1.0 });
+    s.ui.set_status(Status {
+        kind: StatusKind::Warning,
+        text: r"\\nas\shared is offline".into(),
+        progress: -1.0,
+    });
     let hit = hit_color(&s.ui);
     let mut rows = vec![
         row(RowKind::File, "wireframes.fig", r"D:\Projects\tracker\design", "wire", hit),
@@ -229,7 +244,7 @@ fn launcher_states(dir: &Path) {
     s.save(dir, "launcher-text-130-magenta");
 }
 
-fn bar(dark: bool, scale: f32, query: &str, rows: impl Fn(Color) -> Vec<ResultRow>) -> Stage<ExplorerBar> {
+fn bar(dark: bool, scale: f32, query: &str, rows: impl Fn(Hit) -> Vec<ResultRow>) -> Stage<ExplorerBar> {
     let mut s = Stage::new(ExplorerBar::new(), scale);
     theme(&s.ui, dark);
     s.ui.set_folder("Northwind".into());
@@ -241,7 +256,7 @@ fn bar(dark: bool, scale: f32, query: &str, rows: impl Fn(Color) -> Vec<ResultRo
     fit_bar(&mut s);
     s
 }
-fn bar_rows(hit: Color) -> Vec<ResultRow> {
+fn bar_rows(hit: Hit) -> Vec<ResultRow> {
     let mut rows = files("rep", hit, 8);
     for r in rows.iter_mut().take(3) {
         r.path_head = Default::default();
@@ -256,7 +271,10 @@ fn bar_states(dir: &Path) {
             bar(dark, scale, "rep", bar_rows).save(dir, &format!("bar-8-{name}@{scale}"));
         }
         bar(dark, 1.0, "quart", |h| {
-            sectioned(vec![row(RowKind::File, "Quarterly report Q3.docx", "", "quart", h)], &[("This folder", 1)])
+            sectioned(
+                vec![row(RowKind::File, "Quarterly report Q3.docx", "", "quart", h)],
+                &[("This folder", 1)],
+            )
         })
         .save(dir, &format!("bar-1-{name}"));
     }
@@ -308,6 +326,15 @@ fn deep_states(dir: &Path) {
         s.resize(700.0, 400.0);
         s.save(dir, &format!("deep-small-multi-{name}"));
     }
+    let (mut s, _) = deep(false, 1.0, 12_408, &[1]);
+    s.ui.set_prompt(rename_prompt());
+    s.ui.invoke_open_prompt("Quarterly report Q3.docx".into(), 19);
+    s.save(dir, "deep-prompt-rename");
+    let (mut s, _) = deep(true, 1.0, 12_408, &[1, 2, 3]);
+    s.ui.set_prompt(delete_prompt());
+    s.ui.invoke_open_prompt("".into(), 0);
+    s.save(dir, "deep-prompt-delete");
+
     let (mut s, _) = deep(false, 1.0, 0, &[]);
     s.ui.set_summary("No results".into());
     s.ui.set_notice(Notice {
@@ -349,7 +376,7 @@ fn keyboard_checks() {
     let take = || std::mem::take(&mut *events.borrow_mut()).join(" ");
 
     let mut s = launcher(false, 1.0, "");
-    set_rows(&mut s, files("", Color::default(), 12));
+    set_rows(&mut s, files("", None, 12));
     let e = log();
     s.ui.on_query_changed(move |t| e(format!("query:{t}")));
     let e = log();
@@ -403,6 +430,10 @@ fn keyboard_checks() {
         s.key(Key::Escape);
     }
     assert_eq!(take(), "query: dismissed", "Esc: menu, query, close");
+    s.ui.set_actions_title("Clear?".into());
+    s.ui.invoke_show_actions();
+    s.key(Key::Return);
+    assert_eq!(take(), "action:0:open", "show-actions starts at the first item");
     s.ui.set_scope("E:".into());
     s.key(Key::Backspace);
     assert_eq!(take(), "scope-removed");
@@ -437,6 +468,47 @@ fn keyboard_checks() {
     println!("keyboard: all checks passed; Home from row 12,407 made {} row reads", rows.reads.get());
 }
 
+fn prompt_checks() {
+    let events: Log = Default::default();
+    let take = || std::mem::take(&mut *events.borrow_mut()).join(" ");
+    let (s, _) = deep(false, 1.0, 100, &[1]);
+    let e = events.clone();
+    s.ui.on_prompt_accepted(move |t| e.borrow_mut().push(format!("accepted:{t}")));
+    let e = events.clone();
+    s.ui.on_prompt_cancelled(move || e.borrow_mut().push("cancelled".into()));
+    let e = events.clone();
+    s.ui.on_query_changed(move |t| e.borrow_mut().push(format!("query:{t}")));
+    let e = events.clone();
+    s.ui.on_select(move |i, _, _| e.borrow_mut().push(format!("select:{i}")));
+
+    s.ui.set_prompt(rename_prompt());
+    s.ui.invoke_open_prompt("Quarterly report Q3.docx".into(), 19);
+    s.key("n");
+    s.key(Key::DownArrow);
+    s.key(Key::Return);
+    assert_eq!(take(), "accepted:n.docx", "typing replaces the name and keeps the extension");
+    s.click(100.0, 200.0);
+    assert_eq!(take(), "", "the table below does not react");
+    s.key(Key::Tab);
+    s.key(Key::Tab);
+    s.key(Key::Return);
+    assert_eq!(take(), "cancelled", "Tab goes through the buttons");
+    s.key("x");
+    assert_eq!(take(), "query:reportx", "the focus is back in the query");
+
+    s.ui.set_prompt(delete_prompt());
+    s.ui.invoke_open_prompt("".into(), 0);
+    s.key(Key::Return);
+    assert_eq!(take(), "cancelled", "Enter must not delete");
+    s.ui.invoke_open_prompt("".into(), 0);
+    s.key(Key::Backtab);
+    s.key(Key::Return);
+    assert_eq!(take(), "accepted:");
+    s.key(Key::Escape);
+    assert_eq!(take(), "cancelled");
+    println!("prompt: all checks passed");
+}
+
 fn luminance(c: Color) -> f64 {
     let f = |v: u8| {
         let v = v as f64 / 255.0;
@@ -465,8 +537,18 @@ fn hex(c: Color) -> String {
 fn contrast_checks() {
     let ui = LauncherWindow::new().expect("window");
     let t = ui.global::<Theme>();
-    let accents =
-        [0x3478d4u32, 0x0f7b8a, 0x2e8540, 0xb3541e, 0xb8336a, 0x6b5bd2, 0xffd400, 0x00ff66, 0x111111, 0xffffff];
+    let accents = [
+        0x3b6ef5u32,
+        0x0f7b8a,
+        0x2e8540,
+        0xb3541e,
+        0xb8336a,
+        0x6b5bd2,
+        0xffd400,
+        0x00ff66,
+        0x111111,
+        0xffffff,
+    ];
     let mut failed = 0;
     for mode in ["light", "dark", "contrast"] {
         t.set_dark(mode == "dark");
@@ -497,6 +579,10 @@ fn contrast_checks() {
                 ("success (dot)", t.get_success(), &plain[..1], 3.0),
             ];
             for (name, fg, backs, min) in table {
+                // Matches have no colour of their own in contrast themes.
+                if mode == "contrast" && name == "text-accent (match)" {
+                    continue;
+                }
                 for (back_name, back) in backs {
                     let r = ratio(fg, *back);
                     let label = format!("{name} on {back_name}");
@@ -530,10 +616,7 @@ fn timings() {
         let hit = hit_color(&s.ui);
         set_rows(&mut s, files("report", hit, 12));
         s.draw();
-        let full = median(60, |_| {
-            fit(&mut s);
-            s.draw()
-        });
+        let full = median(60, |_| s.draw_all());
         let step = median(60, |_| {
             let start = Instant::now();
             s.key(Key::DownArrow);
@@ -553,10 +636,7 @@ fn timings() {
 
         let (mut s, rows) = deep(false, scale, 1_000_000, &[0]);
         s.draw();
-        let full = median(60, |_| {
-            s.resize(960.0, 620.0);
-            s.draw()
-        });
+        let full = median(60, |_| s.draw_all());
         let page = median(60, |_| {
             let start = Instant::now();
             s.key(Key::PageDown);
@@ -570,7 +650,11 @@ fn timings() {
     }
     let start = Instant::now();
     for _ in 0..10_000 {
-        std::hint::black_box(highlight("Quarterly report Q3.docx", &[(10, 16)], Color::from_rgb_u8(1, 2, 3)));
+        std::hint::black_box(highlight(
+            "Quarterly report Q3.docx",
+            &[(10, 16)],
+            Some(Color::from_rgb_u8(1, 2, 3)),
+        ));
     }
     println!("highlight(): {:.2} us per name", start.elapsed().as_secs_f64() * 100.0);
 }
@@ -634,6 +718,7 @@ fn main() {
         settings_states(&dir);
         contrast_checks();
         keyboard_checks();
+        prompt_checks();
     }
     timings();
 }

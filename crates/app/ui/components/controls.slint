@@ -38,7 +38,9 @@ export component Button inherits Rectangle {
     in property <bool> primary;
     in property <bool> danger;
     in property <bool> enabled: true;
+    out property <bool> has-focus <=> p.has-focus;
     callback clicked <=> p.clicked;
+    forward-focus: p;
     property <color> fg: primary ? Theme.on-fill : danger ? Theme.danger : enabled ? Theme.text : Theme.text-dim;
     height: 32px * Theme.font-scale;
     min-width: 80px;
@@ -152,8 +154,10 @@ export component TextField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder;
     in property <string> label;
+    out property <bool> has-focus <=> input.has-focus;
     callback edited(text: string);
     callback accepted(text: string);
+    public function select(from: int, to: int) { input.set-selection-offsets(from, to); }
     forward-focus: input;
     height: 32px * Theme.font-scale;
     min-width: 80px;
@@ -247,14 +251,18 @@ export component TabRail inherits Rectangle {
     in property <[RailItem]> items;
     in-out property <int> current;
     forward-focus: f;
+    // Only draw the focus after a key was used: opening the window with the mouse needs no ring.
+    property <bool> by-key;
     accessible-role: tab-list;
     accessible-label: "Settings pages";
     f := FocusScope {
         key-pressed(e) => {
+            root.by-key = true;
             if (e.text == Key.UpArrow) { root.current = max(0, root.current - 1); return accept; }
             if (e.text == Key.DownArrow) { root.current = min(items.length - 1, root.current + 1); return accept; }
             reject
         }
+        focus-gained(r) => { if (r == FocusReason.tab-navigation) { root.by-key = true; } }
     }
     for t[i] in root.items: Rectangle {
         property <bool> on: i == root.current;
@@ -270,7 +278,7 @@ export component TabRail inherits Rectangle {
         accessible-item-selected: self.on;
         accessible-item-index: i;
         accessible-action-default => { root.current = i; }
-        ta := TouchArea { clicked => { f.focus(); root.current = i; } }
+        ta := TouchArea { clicked => { root.by-key = false; f.focus(); root.current = i; } }
         if on: Rectangle {
             x: 0;
             width: 3px;
@@ -288,6 +296,6 @@ export component TabRail inherits Rectangle {
             overflow: elide;
             accessible-role: none;
         }
-        if on && f.has-focus: Rectangle { border-width: 2px; border-color: Theme.text; border-radius: Theme.r-row; }
+        if on && f.has-focus && root.by-key: Rectangle { border-width: 2px; border-color: Theme.text; border-radius: Theme.r-row; }
     }
 }
