@@ -5,56 +5,82 @@ Run: python assets/brand/build.py
 import re, shutil, struct, subprocess, tempfile
 from base64 import b64encode
 from io import BytesIO
-from math import sqrt
 from pathlib import Path
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-BLUE, AMBER, FIELD, AMBER_ON_BLUE = "#3B6EF5", "#F5A300", "#2453D6", "#FFC24A"
+SKY, AZURE, FIELD, MIST = "#45A3FF", "#2463FF", "#1F5AE0", "#A9CBFF"
 INK, PAPER, DARK = "#12182B", "#F4F6FB", "#1b1e23"
 
-# box, stem, top arm, middle arm from-to, lens centre and radius, gap, ring, handle cut
-MASTER = (32, 8, 7, 11, 18, 20, 8, 2, 3, 3)
+# canvas; folder left, right; tab top, back top, front top, bottom; corner; tab width;
+# lens centre x, y, radius of the ring's middle, stroke; end of the handle x, y
+MASTER = (64, 2, 62, 7, 13.5, 20, 57, 7, 20, 29.5, 36, 9.5, 5.5, 43.4, 49.9)
 HINTED = {
-    16: (16, 4, 3, 5, 8, 10, 4, 1.5, 2, 2),
-    20: (20, 5, 4, 7, 11, 13, 5, 1, 2, 2),
-    24: (24, 6, 5, 8, 13, 15, 6, 1.5, 2, 2.5),
-    40: (40, 10, 9, 14, 23, 25, 10, 2.5, 4, 4),
-    48: (48, 12, 11, 17, 28, 30, 12, 3, 5, 5),
+    16: (16, 0, 16, 1, 3, 5, 15, 2, 5, 7.5, 9.5, 2.5, 2, 11.2, 13.2),
+    20: (20, 0, 20, 2, 4, 6, 18, 2.5, 6, 9, 11, 3, 2, 13.4, 15.4),
+    24: (24, 0, 24, 2, 5, 7, 22, 3, 7, 11, 13, 3.75, 2.5, 16.4, 18.4),
+    32: (32, 1, 31, 3, 6, 9, 28, 3.5, 10, 15, 17, 4.5, 3, 21.4, 23.4),
+    40: (40, 1, 39, 4, 8, 12, 36, 4.5, 12, 18.5, 22.5, 5.75, 3.5, 26.9, 30.9),
+    48: (48, 1, 47, 5, 10, 15, 43, 5, 15, 22, 27, 7, 4, 32.4, 37.4),
 }
+BLUE = (SKY, AZURE, AZURE, "#fff")            # front from, front to, back, lens
+ON_BLUE = ("#fff", "#fff", MIST, AZURE)
 
 
 def num(v):
     return f"{v:.2f}".rstrip("0").rstrip(".")
 
 
+def path(*parts):
+    return "".join(p if isinstance(p, str) else num(p) + " " for p in parts).replace(" -", "-").strip()
+
+
 def shapes(spec=MASTER):
-    """Path data of the F with the lens, and of the hit inside the lens."""
-    n, stem, top, a, b, c, r, gap, ring, k = spec
-    cut, hole = r + gap, r - ring
-    x = lambda y: num(c - sqrt(cut * cut - (y - c) ** 2))
-    p = c + (r - ring / 2) * sqrt(0.5)          # where the handle leaves the ring
-    p = round(p * 2) / 2
-    disc = lambda q, sweep: f"M{num(c - q)} {c}A{num(q)} {num(q)} 0 1 {sweep} {num(c + q)} {c}A{num(q)} {num(q)} 0 1 {sweep} {num(c - q)} {c}Z"
-    f = f"M0 0H{n}L{n - top} {top}H{stem}V{a}H{x(a)}A{num(cut)} {num(cut)} 0 0 0 {x(b)} {b}H{stem}V{n}H0Z"
-    handle = f"M{num(p + k / 2)} {num(p - k / 2)}L{n} {num(n - k)}V{n}H{num(n - k)}L{num(p - k / 2)} {num(p + k / 2)}Z"
-    return f + disc(r, 1) + disc(hole, 0) + handle, disc(hole + ring / 4, 1)
+    """Path data: the back of the folder with its tab, the front, the ring and the handle of the lens."""
+    n, x0, x1, tab, back, front, bottom, r, wide, cx, cy, ring, stroke, hx, hy = spec
+    h, k = back - tab, (back - tab) * .45       # the tab ends in a 45 degree slope with soft corners
+    t, d = x0 + wide, .7 * k
+    b = path("M", x0, tab + r, "A", r, r, "0 0 1 ", x0 + r, tab, "H", t - k, "Q", t, tab, t + d, tab + d,
+             "L", t + h - d, back - d, "Q", t + h, back, t + h + k, back, "H", x1 - r, "A", r, r, "0 0 1 ", x1, back + r,
+             "V", front + 2 * r, "H", x0, "Z")
+    f = path("M", x0, front + r, "A", r, r, "0 0 1 ", x0 + r, front, "H", x1 - r, "A", r, r, "0 0 1 ", x1, front + r,
+             "V", bottom - r, "A", r, r, "0 0 1 ", x1 - r, bottom, "H", x0 + r, "A", r, r, "0 0 1 ", x0, bottom - r, "Z")
+    s = ring * .5 ** .5
+    return b, f, f'<circle cx="{num(cx)}" cy="{num(cy)}" r="{num(ring)}"/><path d="M{num(cx + s)} {num(cy + s)}L{num(hx)} {num(hy)}"/>', stroke
 
 
-def mark(main, hit, spec=MASTER):
-    body, dot = shapes(spec)
-    return (f'<path fill="{hit}" d="{dot}"/>' if hit else "") + f'<path fill="{main}" d="{body}"/>'
+def mark(colours=BLUE, spec=MASTER):
+    top, low, behind, lens = colours
+    b, f, glass, stroke = shapes(spec)
+    grad = "" if top == low else (f'<linearGradient id="f" x1="0" y1="0" x2=".45" y2="1"><stop stop-color="{top}"/><stop offset="1" stop-color="{low}"/></linearGradient>')
+    fill = top if top == low else "url(#f)"
+    return (f'{grad}<path fill="{behind}" d="{b}"/><path fill="{fill}" d="{f}"/>'
+            f'<g fill="none" stroke="{lens}" stroke-width="{num(stroke)}" stroke-linecap="round">{glass}</g>')
 
 
-def svg(inner, w=32, h=32, attrs=""):
+def mono(colour="#000"):
+    """One colour: the lens and the edge between front and back are open."""
+    b, f, glass, stroke = shapes()
+    n = MASTER[0]
+    return (f'<mask id="b"><path fill="#fff" d="M0 0H{n}V{n}H0z"/><path stroke="#000" stroke-width="6" d="{f}"/></mask>'
+            f'<mask id="l"><path fill="#fff" d="M0 0H{n}V{n}H0z"/><g fill="none" stroke="#000" stroke-width="{num(stroke)}" stroke-linecap="round">{glass}</g></mask>'
+            f'<g fill="{colour}"><path mask="url(#b)" d="{b}"/><path mask="url(#l)" d="{f}"/></g>')
+
+
+def svg(inner, w=64, h=64, attrs=""):
     return f'<svg xmlns="http://www.w3.org/2000/svg"{attrs} viewBox="0 0 {w} {h}">{inner}</svg>'
 
 
-def at(size, main=BLUE, hit=AMBER):
+def img(text, h, style=""):
+    # A picture of its own, because the ids of gradients and masks would clash in one page.
+    return f'<img src="data:image/svg+xml;base64,{b64encode(text.encode()).decode()}" height="{h}" style="{style}">'
+
+
+def at(size, colours=BLUE):
     spec = HINTED.get(size, MASTER)
-    return svg(mark(main, hit, spec), spec[0], spec[0], f' width="{size}" height="{size}"')
+    return img(svg(mark(colours, spec), spec[0], spec[0]), size)
 
 
 def shot(html, w, h):
@@ -85,12 +111,12 @@ def ico(frames):
 
 def main():
     word = re.findall(r'd="([^"]+)"', (HERE / "logo.svg").read_text())[-1]   # outlined wordmark, unchanged
-    write = lambda name, text: (HERE / name).write_text(text, encoding="utf-8", newline="\n")
-    write("mark.svg", svg(mark(BLUE, AMBER)))
-    write("mark-on-blue.svg", svg(mark("#fff", AMBER_ON_BLUE)))
-    write("mark-mono.svg", svg(mark("#000", None)))
-    for name, m, hit, ink in (("logo", BLUE, AMBER, INK), ("logo-dark", BLUE, AMBER, PAPER), ("logo-on-blue", "#fff", AMBER_ON_BLUE, "#fff")):
-        write(name + ".svg", svg(mark(m, hit) + f'<path fill="{ink}" d="{word}"/>', 163, 34))
+    files = {"mark.svg": svg(mark()), "mark-on-blue.svg": svg(mark(ON_BLUE)), "mark-mono.svg": svg(mono())}
+    # The folder is 37.5 of 40 units wide and starts at the left edge.
+    for name, colours, ink in (("logo", BLUE, INK), ("logo-dark", BLUE, PAPER), ("logo-on-blue", ON_BLUE, "#fff")):
+        files[name + ".svg"] = svg(f'<g transform="translate(-1.25) scale(.625)">{mark(colours)}</g><path fill="{ink}" d="{word}"/>', 153, 40)
+    for name, text in files.items():
+        (HERE / name).write_text(text, encoding="utf-8", newline="\n")
 
     sizes = [16, 20, 24, 32, 40, 48, 64, 256]
     strip = shot("".join(f'<div style="position:absolute;left:0;top:{sum(sizes[:i])}px">{at(s)}</div>' for i, s in enumerate(sizes)), 600, sum(sizes) + 100)
@@ -98,30 +124,34 @@ def main():
     (HERE / "fynder.ico").write_bytes(ico(frames))
     (HERE / "icon-256.png").write_bytes(png(frames[-1]))
 
-    font = (ROOT / "site/fonts/archivo-expanded-bold.woff2").as_uri()
-    logo = lambda name, h, extra="": f'<img src="{(HERE / name).as_uri()}" height="{h}" style="{extra}">'
-    lens = shapes()[0].split("Z", 1)[1]
-    social = f'''<style>@font-face{{font-family:A;src:url("{font}")}}</style>
+    font = (ROOT / "site/fonts/outfit-semibold.woff2").as_uri()
+    social = f'''<style>@font-face{{font-family:O;src:url("{font}")}}</style>
 <div style="position:relative;width:1280px;height:640px;overflow:hidden;background:{FIELD};color:#fff">
-<svg style="position:absolute;right:0;bottom:0" width="500" height="500" viewBox="12 12 20 20"><path fill="{AMBER_ON_BLUE}" d="{shapes()[1]}"/><path fill="#fff" d="{lens}"/></svg>
-<div style="position:absolute;left:80px;top:76px">{logo("logo-on-blue.svg", 92)}</div>
-<div style="position:absolute;left:80px;top:234px;font:64px/72px A;letter-spacing:-.01em">Type a few letters.<br>Open the file.</div>
-<div style="position:absolute;left:80px;top:488px;font:26px/39px Segoe UI">File search and launcher for Windows.<br>Open source, native Rust.</div></div>'''
+<div style="position:absolute;right:-70px;top:92px">{img(files["mark-on-blue.svg"], 560)}</div>
+<div style="position:absolute;left:80px;top:76px">{img(files["logo-on-blue.svg"], 100)}</div>
+<div style="position:absolute;left:80px;top:246px;font:76px/84px O;letter-spacing:-.02em">Type a few letters.<br>Open the file.</div>
+<div style="position:absolute;left:80px;top:482px;font:28px/42px Segoe UI">File search and launcher for Windows.<br>Open source, native Rust.</div></div>'''
     shot(social, 1280, 740).crop((0, 0, 1280, 640)).convert("RGB").save(HERE / "social-preview.png", optimize=True)
 
     show = [16, 20, 24, 32, 40, 48, 64, 128]
     rows = ""
-    for bg, m, hit, name in (("#ffffff", BLUE, AMBER, "logo.svg"), (DARK, BLUE, AMBER, "logo-dark.svg"), (FIELD, "#fff", AMBER_ON_BLUE, "logo-on-blue.svg"),
-                             ("#ffffff", "#000", None, ""), ("#000000", "#fff", None, "")):
-        marks = "".join(at(s, m, hit) for s in show)
-        rows += f'<div style="background:{bg};height:192px;display:flex;align-items:center;gap:28px;padding-left:40px">{marks}{logo(name, 72, "margin-left:52px") if name else ""}</div>'
+    for bg, colours, name in (("#ffffff", BLUE, "logo.svg"), (DARK, BLUE, "logo-dark.svg"), (FIELD, ON_BLUE, "logo-on-blue.svg")):
+        marks = "".join(at(s, colours) for s in show)
+        rows += f'<div style="background:{bg};height:192px;display:flex;align-items:center;gap:28px;padding-left:40px">{marks}{img(files[name], 80, "margin-left:52px")}</div>'
+    rows += '<div style="display:flex">' + "".join(
+        f'<div style="background:{bg};flex:1;height:192px;display:flex;align-items:center;gap:28px;padding-left:40px">' + "".join(img(svg(mono(c)), s) for s in (24, 32, 48, 128)) + "</div>"
+        for bg, c in (("#ffffff", "#000"), ("#000000", "#fff"))) + "</div>"
     zoom = "".join(f'<div style="background:{bg};flex:1;display:flex;gap:32px;align-items:center;justify-content:center">' + "".join(
         f'<img style="image-rendering:pixelated;width:{s * 5}px" src="data:image/png;base64,{b64encode(png(frames[i])).decode()}">' for i, s in enumerate(sizes[:4])) + "</div>" for bg in ("#ffffff", DARK))
-    shot(f'<div style="width:1280px">{rows}<div style="display:flex;height:256px">{zoom}</div></div>', 1280, 1320).crop((0, 0, 1280, 1216)).convert("RGB").save(HERE / "preview.png", optimize=True)
+    shot(f'<div style="width:1280px">{rows}<div style="display:flex;height:256px">{zoom}</div></div>', 1280, 1124).crop((0, 0, 1280, 1024)).convert("RGB").save(HERE / "preview.png", optimize=True)
 
     for src, dst in (("mark.svg", "crates/app/ui/assets/mark.svg"), ("mark.svg", "site/img/mark.svg"), ("logo-on-blue.svg", "site/img/logo-on-blue.svg"),
                      ("social-preview.png", "site/img/social-preview.png"), ("fynder.ico", "site/favicon.ico")):
         shutil.copyfile(HERE / src, ROOT / dst)
+    # The error page is served for every address, so it carries the logo in itself.
+    page = ROOT / "site/404.html"
+    logo = files["logo-on-blue.svg"].replace("<svg ", '<svg width="153" height="40" role="img" aria-label="Fynder" ', 1)
+    page.write_text(re.sub(r"<svg .*</svg>", lambda _: logo, page.read_text(encoding="utf-8"), count=1, flags=re.S), encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

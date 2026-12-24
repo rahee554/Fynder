@@ -1,6 +1,6 @@
 # Fynder brand
 
-The mark is an F whose empty corner holds a search lens, and the amber inside the lens is the file it found. The lens cuts into the middle arm of the F, so letter and lens are one drawing and not a letter with a badge.
+The mark is a folder with a search lens on it: it finds your files. It needs no letter and reads the same at 16 px in the notification area as on a poster.
 
 `preview.png` shows the mark at every size and on every background.
 
@@ -16,33 +16,30 @@ The mark is an F whose empty corner holds a search lens, and the amber inside th
 | `build.py` | Draws all of the above and copies them to the app and the site. Change the mark there, not in the files |
 
 ## Construction
-All values are units in a 32-unit square.
-- F: stem 8 wide, top arm 7 high, middle arm from 11 to 18. The top arm ends in a 45 degree cut.
-- Lens: centre (20, 20), outer radius 8, ring 3, hit radius 5.
-- The middle arm ends in an arc of radius 10 round the same centre, which leaves a gap of 2.
-- Handle: 45 degrees, at a right angle to the cut of the F. It ends square in the corner (32, 32).
-- The stem is a quarter of the height, the same proportion as the stems of the wordmark.
+All values are units in a 64-unit square.
+- Folder: 60 wide, 50 high, corners of radius 7. The tab is 20 wide and ends in a 45 degree slope.
+- The front starts 13 below the top of the tab, so the back shows as one band.
+- Lens: centre (29.5, 36), radius 9.5, line 5.5, round handle at 45 degrees. Lens and handle together sit in the middle of the front.
 
-16, 20, 24, 40 and 48 px have their own drawings in `fynder.ico`, with straight edges on whole pixels. 32, 64 and 256 px use the master.
+16, 20, 24, 32, 40 and 48 px have their own drawings in `fynder.ico`, with straight edges on whole pixels. 64 and 256 px use the master.
 
 ## Colours
 | Name | Value | Use | Contrast |
 |---|---|---|---|
-| Fynder blue | `#3B6EF5` | F and lens | 4.4:1 on white, 3.8:1 on `#1b1e23` |
-| Found amber | `#F5A300` | The hit in the lens | 2.1:1 on white, 8.1:1 on `#1b1e23` |
-| Field blue | `#2453D6` | Large areas | 6.4:1 with white |
-| Found amber, on blue | `#FFC24A` | The hit on Field blue; highlights | 4.0:1 on Field blue |
+| Sky to Azure | `#45A3FF` to `#2463FF` | Front of the folder, from top left to bottom right | 2.6:1 to 4.9:1 on white, 6.3:1 to 3.4:1 on `#1b1e23`; the white lens has 3.6:1 |
+| Azure | `#2463FF` | Back of the folder; the lens on Field blue | 4.9:1 on white, 3.4:1 on `#1b1e23` |
+| Field blue | `#1F5AE0` | Large areas | 5.8:1 with white |
+| Mist | `#A9CBFF` | Back of the folder on Field blue | 3.5:1 on Field blue |
+| Found | `#8FE3FF` | Highlights on Field blue: the hit, the current page, focus | 4.1:1 on Field blue |
 | Ink / Paper | `#12182B` / `#F4F6FB` | Wordmark and text | |
 
-F, ring and handle carry the shape and stay above 3:1. The amber only adds to it: without it the mark is still an F with a lens.
-
-Amber always means "found": the result, the match, the current item. Do not use it as text on white.
+The outline of the folder never depends on the light end of the gradient alone: the back and the lower edge stay above 3:1 on every background.
 
 ## Rules
 - Clear space: a quarter of the mark's height on every side.
-- Minimum size: mark 16 px, logo 20 px high. At 16 to 24 px prefer the frames of `fynder.ico` over a scaled `mark.svg`.
-- Do not draw the ring or the handle in amber, and do not use the lens alone as the app icon.
-- Do not rotate, outline, round, shade or recolour the mark, and do not put it in a tile.
+- Minimum size: mark 16 px, logo 24 px high. At 16 to 24 px prefer the frames of `fynder.ico` over a scaled `mark.svg`.
+- Do not use the lens alone as the app icon.
+- Do not rotate, outline, shade or recolour the mark, and do not put it in a tile.
 - In running text write "Fynder".
 
-The wordmark is outlined from Archivo Expanded Bold (SIL Open Font License 1.1), the typeface the website uses for headings.
+The wordmark is outlined from Outfit SemiBold (SIL Open Font License 1.1), the typeface the website uses for headings.

@@ -1,12 +1,12 @@
 <p>
-  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="34"></picture></a>
 </p>
 
 [Documentation](README.md) · [Project](../README.md)
 
 # Security and privacy
 
-Checked against the code at 96756b7. The security review of round 1 (`docs/reviews/SF-16-security.md`, at a5ae8e7) found 1 high and 5 medium findings. Fixes are named in commit messages but were not re-reviewed. Under the rules below, a high finding blocks release until a second review passes. So **no release is cleared**.
+Three rounds of security review are in `docs/reviews/` (SF-16, SF-16a, SF-16b). **No critical, high or medium finding is open.** The fixes for the last two medium findings (N1c, N4b) came after round 3 and have tests, but no reviewer has looked at them yet.
 
 ## Rules in force
 - Least privilege. Per-user data. No telemetry, no account, no network listener, no credential storage.
@@ -19,39 +19,34 @@ Checked against the code at 96756b7. The security review of round 1 (`docs/revie
 - Icons and previews are not fetched from another computer (commit 81da7a7 and `shell/icons.rs`).
 - Custom commands and custom actions need user configuration. Dangerous actions (recycle, run as administrator, shut down, restart, sign out) ask first (DECISIONS).
 
-## Changed from the earlier text of this page
-- Access is **not** checked when results are shown. The earlier rule "recheck on display and action, fail closed" was replaced by the gate at index time (DECISIONS, SF-13). At action time the app checks only that the target is still a file or a folder.
-- ACL changes: the code read for this page found no re-check of listing rights after a scan. SF-16 L5 (answers cached for 300 s) went away when `access.rs` was deleted.
-- The pipe design uses a random base name and one pipe per volume (`ntfs/elevated.rs` header).
+## How access is kept
+- The index only holds names that this user may list, so results are not checked again when they are shown. Opening a result uses the user's own rights.
+- When the rights of a folder change, the change journal reports it and the names below are removed or listed again.
+- Fynder does not index at all while it runs as administrator, so names that only an administrator may list never land in the user's index.
+- Each volume of a turbo scan has its own pipe with a random name (`ntfs/elevated.rs`).
 
 ## Review status
-| Finding (SF-16 round 1) | Claimed fix | Status |
-|---|---|---|
-| H1 a result makes Windows log on to a remote server (icon path) | 81da7a7 "no remote icon reads" | Fix committed, not re-reviewed |
-| M1 protected-name mark fails open | 2f6e5d0 "protected names never reach the index, elevation checks" | Fix committed, not re-reviewed |
-| M2 rebuild after turbo scan turns access checks off | 2f6e5d0 "elevation checks" | Fix committed, not re-reviewed |
-| M3 protected names readable in index files | 4b2c8e5 "keep unlistable names out of the index" | Fix committed, not re-reviewed |
-| M4 turbo scan elevates a program that user programs can replace | 4b2c8e5 "harden the elevated helper"; 96756b7 "load DLLs from System32 only" | Fix committed, not re-reviewed |
-| M5 settings that cannot be read switch history on | 2f6e5d0 "history cleanup", 4b2c8e5 "purge old history" | Fix committed, not re-reviewed |
-| L1 batch extension check | 81da7a7 "safe batch quoting" | Fix committed, not re-reviewed |
-| L2 `,` `;` `=` not quoted in batch args | 81da7a7 "safe batch quoting" | Fix committed, not re-reviewed |
-| L3 command line not shown in the administrator question | none found | Open |
-| L4 folder existence leak ("No matches" vs "not in the index") | none found | Open |
-| L5 access answers kept 300 s | `app/src/access.rs` deleted in f8c6336 | Resolved by removal |
-| L6 network drives opened at start | none found | Open |
-| L7 `symlink_metadata` on remote paths | none found | Open |
-| L8 image codecs run in-process | none; documented here | Open (accepted risk until isolated) |
-| L9 system folder from `%SystemRoot%` | 81da7a7 "real system folder" | Fix committed, not re-reviewed |
-| L10 history corrupt files left behind | 4b2c8e5 "purge old history" | Fix committed, not re-reviewed |
-| L11 `/` in a name fails turbo scan; reserved names `COM¹` `LPT¹` accepted | 81da7a7 "reserved names" | Fix committed, not re-reviewed |
+| Finding of round 1 | State |
+|---|---|
+| H1 a result makes Windows log on to a remote server (icon path) | Closed. Later forms: `%NAME%`, trailing dots and linked folders closed in round 2; paths over 259 characters (N1c) fixed after round 3 |
+| M1 to M3, L4, L5 protected names | Closed: such names no longer reach the index |
+| M4 turbo scan raises a program that others can replace | Closed: only offered when program and folders are protected; DLLs load from System32 only |
+| M5, L10 history when settings cannot be read | Closed |
+| L1, L2, L9 command lines | Closed. Later: PowerShell and `cmd /c` rules closed; programs next to the selected file (N4b) fixed after round 3 |
+| L3 command line in the administrator question | Closed |
+| L6, L7 network access at start and in previews | Closed |
+| L8 image codecs run inside Fynder | Accepted: PNG, JPEG, GIF, BMP, WebP and ICO only, checked by content, size limited |
+| L11 odd names | Closed |
 
-The correctness review (`docs/reviews/SF-19-correctness.md`) is not a security review. It found no security issue of its own but reported correctness problems that can affect privacy, for example a window that keeps the keyboard (M2).
+### Accepted
+- **Start menu icons:** the shell reads the icon of a Start menu entry wherever its shortcut points, also on a network share. Who can write to the Start menu can run programs at sign-in anyway.
+- **Rights of a drive's root folder:** see DECISIONS.
+- **`cmd` lines** were checked by reading and by tests of the produced text, not by running hostile names through a real `cmd`.
 
 ## Still needed before release
-- Security review round 2 of the fixes above, on a later commit.
 - Code signing: the installer and zip are not signed (docs/PACKAGING.md).
-- Fuzzing of the journal, the parser and the pipe stream (docs/PRODUCT.md and docs/SECURITY.md targets): not done.
-- Tests on malicious file names, UNC, reparse points, ACL changes on a Windows VM: not run.
+- Fuzzing of the journal, the parser and the pipe stream (docs/PRODUCT.md): not done.
+- Malicious file names, UNC paths, links and rights changes on a Windows VM, and the turbo scan with a real administrator prompt: not run.
 
 ## Dependencies
 Check licences and advisories before any new dependency. No dependency audit is recorded in this repository.

@@ -1,10 +1,10 @@
-@font-face { font-family: "Archivo Expanded"; src: url(fonts/archivo-expanded-bold.woff2) format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Outfit"; src: url(fonts/outfit-semibold.woff2) format("woff2"); font-weight: 600; font-display: swap; }
 
 :root {
   color-scheme: light dark;
-  --field: #2453d6; --field-text: #fff; --found: #ffc24a; --ink: #12182b;
+  --field: #1f5ae0; --field-text: #fff; --found: #8fe3ff; --ink: #12182b;
   --page: #fff; --band: #eef2fc; --text: #12182b; --dim: #4b5670; --link: #1d47bf; --rule: #ccd5ea; --control: #7683a3;
-  --head: "Archivo Expanded", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --head: "Outfit", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
   --body: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", sans-serif;
   /* The app's own tokens, for the demo. */
   --a-base: #f1f3f6; --a-surface: #fcfcfd; --a-hover: #eef1f5; --a-sel: #dfe9fb; --a-line: #e1e5ea; --a-text: #1a1e24; --a-dim: #566070; --a-dim-sel: #4c5666; --a-accent: #1a56ad; --a-fill: #2a6bc8;
@@ -23,7 +23,7 @@ html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--page); color: var(--text); font: 1.0625rem/1.6 var(--body); }
 .wrap { width: min(100% - 2.5rem, 76rem); margin-inline: auto; }
 h1, h2, h3, p, ul, ol, dl, dd, figure, pre { margin: 0; padding: 0; }
-h1, h2 { font-family: var(--head); font-weight: 700; letter-spacing: -.02em; text-wrap: balance; }
+h1, h2 { font-family: var(--head); font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
 h1 { font-size: min(5.2vw, 4.25rem); line-height: 1.06; }
 h2 { font-size: clamp(1.6rem, 1.2rem + 1.5vw, 2.4rem); line-height: 1.14; }
 h3 { font-size: 1.0625rem; line-height: 1.4; font-weight: 650; }
@@ -43,7 +43,7 @@ kbd { display: inline-block; min-width: 1.7em; padding: 0 .4em; border: 1px soli
 .field a, footer a { color: inherit; }
 .field :focus-visible, footer :focus-visible { outline-color: var(--found); }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.2rem; }
-.brand { display: block; } .brand img { display: block; height: 32px; width: auto; }
+.brand { display: block; } .brand img { display: block; height: 38px; width: auto; }
 .top nav { display: flex; gap: clamp(1rem, 2.4vw, 2.25rem); }
 .top nav a { padding-block: .4rem; text-decoration: none; }
 .top nav a:hover { text-decoration: underline; }
@@ -90,7 +90,7 @@ html:not(.js) .controls { display: none; }
 .f .c-date, .f .c-type, .f .c-size { color: var(--a-dim); } .f.on span:not(.nm) { color: var(--a-dim-sel); }
 .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ic { width: 16px; height: 16px; fill: none; stroke: var(--a-dim); stroke-width: 1.25; stroke-linejoin: round; stroke-linecap: round; flex: none; }
-.ic-folder { fill: var(--found); stroke: #b97700; }
+.ic-folder { fill: #ffc24a; stroke: #b97700; }
 .foot { padding: .35rem 1rem; min-height: 1.9rem; border-top: 1px solid var(--a-line); background: var(--a-base); color: var(--a-dim); font-size: .8125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .bar, .launcher { position: absolute; background: var(--a-surface); box-shadow: 0 0 0 1px var(--a-line), 0 16px 44px rgb(9 20 60 / .4); }
@@ -128,7 +128,7 @@ section[id] { scroll-margin-top: 1rem; }
 
 .where { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2.5rem 2rem; margin-top: 2.5rem; }
 .screen { display: block; width: 100%; margin-bottom: 1.25rem; }
-.s0 { fill: var(--field); } .s1 { fill: #fff; } .s2 { fill: #b9c8f2; } .s3 { fill: #a86f00; } .hit { fill: var(--found); }
+.s0 { fill: var(--field); } .s1 { fill: #fff; } .s2 { fill: #b9c8f2; } .s3 { fill: #0b7fa8; } .hit { fill: var(--found); }
 .where .how { margin: .1rem 0 .55rem; color: var(--dim); }
 .where p:last-child { font-size: 1rem; }
 

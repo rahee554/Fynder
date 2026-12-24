@@ -1,5 +1,5 @@
 <p>
-  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="34"></picture></a>
 </p>
 
 [Documentation](README.md) · [Project](../README.md)
@@ -40,3 +40,8 @@
 - **Imported settings** never switch on something that runs or sends: imported commands, actions and changed web keywords arrive switched off, and the result list always names the web site that a keyword leads to.
 - **Unreadable settings:** if another program holds the settings file at the start, Fynder indexes and saves nothing in that session, because it can not know what the user excluded. A damaged file is set aside; the defaults apply with history off.
 - **Accepted rest of the access check:** if an administrator changes only the rights of a drive's root folder, folders below it that do not inherit rights stay in the index until the next rebuild. Windows lets the user open such folders by name anyway.
+
+## 2026-12-24: brand
+- **Logo (owner decision):** a blue folder with a search lens replaces the F with the amber lens, which was hard to see on dark backgrounds. The owner picked it from six drawings. The amber accent is gone; the website uses the new blues and Outfit for its headings. `assets/brand/build.py` draws every file.
+- **Custom actions:** a batch file or `cmd` started from an action finds programs on PATH only, not next to the selected file. The rule is set for that start and not for the whole of Fynder, because a command prompt opened from Fynder would inherit it. As administrator, bare program names are looked up in the Windows folders only.
+- **Tray clicks:** if the taskbar promises the newer click messages and sends none within 0.3 seconds, Fynder uses the plain mouse messages. Some taskbar replacements behave like that.

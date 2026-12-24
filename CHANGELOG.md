@@ -1,5 +1,5 @@
 <p>
-  <a href="README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg"><img src="assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+  <a href="README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg"><img src="assets/brand/logo.svg" alt="Fynder" height="34"></picture></a>
 </p>
 
 [Project](README.md) · [Documentation](docs/README.md)
@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Added
 
+- Logo: a folder with a search lens, in every size for the program, the tray, the documents and the website.
 - Open-source project files: README, contributing guide, code of conduct, security policy, MIT licence.
 - Issue forms for bugs, feature requests and performance problems, and a pull request template.
 - Continuous integration on Windows: formatting, clippy with warnings denied, tests and a release build.

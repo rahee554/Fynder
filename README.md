@@ -2,7 +2,7 @@
   <a href="https://rahee554.github.io/Fynder/">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg">
-      <img src="assets/brand/logo.svg" alt="Fynder" width="288" height="60">
+      <img src="assets/brand/logo.svg" alt="Fynder" width="306" height="80">
     </picture>
   </a>
 </p>
@@ -11,8 +11,8 @@
 
 <p align="center">
   <a href="https://github.com/rahee554/Fynder/actions/workflows/ci.yml"><img src="https://github.com/rahee554/Fynder/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-3b6ef5" alt="Licence: MIT"></a>
-  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-1.93%2B-3b6ef5" alt="Rust 1.93 or newer"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-2463ff" alt="Licence: MIT"></a>
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-1.93%2B-2463ff" alt="Rust 1.93 or newer"></a>
 </p>
 
 <p align="center">
@@ -168,6 +168,6 @@ Reports from real machines help most right now: odd drives, unusual dialogs, key
 
 Fynder is released under the [MIT licence](LICENSE).
 
-The interface is made with [Slint](https://slint.dev), which has its own licences. The wordmark is set in Archivo (SIL Open Font License 1.1).
+The interface is made with [Slint](https://slint.dev), which has its own licences. The wordmark is set in Outfit (SIL Open Font License 1.1).
 
 Fynder is an independent project. It is not affiliated with Listary or voidtools. Windows is a trademark of Microsoft.
