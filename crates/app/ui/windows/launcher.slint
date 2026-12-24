@@ -50,13 +50,13 @@ export component LauncherWindow inherits Window {
     // Called by Rust ----------------------------------------------------------------------------
     /// After every change of `rows`.
     public function results-updated(select: int) { list.reset(select); }
-    /// Replaces the text without a `query-changed`; the cursor goes to the end or everything is selected.
     /// Opens the panel with the current `actions`, first one selected, without `actions-requested`.
     public function show-actions() {
         panel.current = 0;
         root.preview-open = false;
         root.actions-open = true;
     }
+    /// Replaces the text without a `query-changed`; the cursor goes to the end or everything is selected.
     public function set-query(text: string, select-all: bool) { field.set-text(text, select-all); }
     /// Before showing the window.
     public function prepare() {
@@ -99,9 +99,8 @@ export component LauncherWindow inherits Window {
         }
         if (Nav.step(e, root.max-rows) != 0) { select-by(Nav.step(e, root.max-rows)); return accept; }
         if (e.text == Key.Return) {
-            if (rows.length > 0) {
-                root.activate(list.selected, { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt });
-            }
+            // Also without rows: Rust keeps an early Enter until the first results are there.
+            root.activate(list.selected, { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt });
             return accept;
         }
         if (Nav.digit(e) > 0) {
@@ -149,8 +148,10 @@ export component LauncherWindow inherits Window {
         padding-left: 20px;
         padding-right: Theme.s4;
         spacing: Theme.s3;
+        // The text starts where the names below start.
         VerticalLayout {
             alignment: center;
+            padding-right: 8px;
             Image {
                 width: 24px * Theme.font-scale;
                 height: self.width;
@@ -217,7 +218,7 @@ export component LauncherWindow inherits Window {
         HorizontalLayout {
             y: 1px;
             height: Theme.footer-height;
-            padding-left: 22px;
+            padding-left: 20px;
             padding-right: 6px;
             spacing: 14px;
             StatusText { status: root.status; horizontal-stretch: 1; }

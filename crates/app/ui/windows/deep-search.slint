@@ -152,8 +152,8 @@ export component DeepSearchWindow inherits Window {
     property <int> first: clamp(top, 0, max(0, rows.length - page));
     // Name takes what the others leave, but never less than 160 px.
     // In a narrow table the type goes first, then the folder shrinks.
-    property <length> type-w: grid.width - 28px - folder-width - size-width - modified-width - type-width >= 200px ? type-width : 0px;
-    property <length> folder-w: min(folder-width, max(80px, grid.width - 28px - size-width - modified-width - type-w - 200px));
+    property <length> type-w: grid.width - 28px - folder-width - size-width - modified-width - type-width >= 240px ? type-width : 0px;
+    property <length> folder-w: min(folder-width, max(80px, grid.width - 28px - size-width - modified-width - type-w - 240px));
     property <length> others: folder-w + size-width + modified-width + type-w;
     property <length> name-width: max(160px, grid.width - 16px - others - 12px);
 
@@ -239,10 +239,10 @@ export component DeepSearchWindow inherits Window {
         y: 0;
         width: root.width;
         height: 52px * Theme.font-scale;
-        padding-left: 18px;
+        padding-left: Theme.s4;
         padding-right: 10px;
-        spacing: Theme.s3;
-        VerticalLayout { alignment: center; Icon { name: IconName.search; size: 18px * Theme.font-scale; color: Theme.text-accent; } }
+        spacing: 8px;
+        VerticalLayout { alignment: center; Icon { name: IconName.search; size: 16px * Theme.font-scale; color: Theme.text-accent; } }
         if root.scope != "": VerticalLayout {
             alignment: center;
             ScopeChip { text: root.scope; removed => { root.scope-removed(); field.focus(); } }
@@ -274,8 +274,8 @@ export component DeepSearchWindow inherits Window {
         width: root.width;
         height: 44px * Theme.font-scale;
         padding: 8px * Theme.font-scale;
-        padding-left: 14px;
-        padding-right: 18px;
+        padding-left: Theme.s4;
+        padding-right: Theme.s4;
         spacing: 6px;
         for f[i] in root.filters: HorizontalLayout {
             padding-left: f.custom && !root.filters[i - 1].custom ? 12px : 0px;
@@ -311,7 +311,7 @@ export component DeepSearchWindow inherits Window {
             x: 16px + root.name-width; width: root.folder-w; text: "Folder";
             sorted: root.sort-column == Column.folder; descending: root.sort-descending;
             sort => { root.sort-by(Column.folder); }
-            resize(d) => { root.folder-width = clamp(root.folder-w - d, 80px, max(80px, root.folder-w + root.name-width - 200px)); }
+            resize(d) => { root.folder-width = clamp(root.folder-w - d, 80px, max(80px, root.folder-w + root.name-width - 240px)); }
         }
         HeaderCell {
             property <length> shift;
@@ -382,6 +382,29 @@ export component DeepSearchWindow inherits Window {
                 accessible-item-selected: item.selected;
                 accessible-item-index: self.i;
                 accessible-action-default => { root.activate(self.i, { ctrl: false, shift: false, alt: false }); }
+                Rectangle {
+                    x: 6px;
+                    width: parent.width - 12px;
+                    y: 0;
+                    height: parent.height;
+                    background: back;
+                    border-width: cursor ? 1px : 0px;
+                    border-color: Theme.high-contrast ? Theme.selection-text : Theme.fill;
+                }
+                RowIcon { x: 16px; size: 16px * Theme.font-scale; source: item.icon; kind: item.kind; ink: dim; }
+                HitText {
+                    x: 24px + 16px * Theme.font-scale;
+                    width: 16px + root.name-width - self.x - 14px;
+                    text: item.title;
+                    size: Theme.t-body;
+                    ink: fg;
+                    behind: back;
+                }
+                PathText { x: 16px + root.name-width; width: root.folder-w - 14px; head: item.folder-head; tail: item.folder-tail; ink: dim; }
+                Label { x: 16px + root.name-width + root.folder-w; width: root.size-width - 12px; text: item.size; color: dim; font-size: Theme.t-caption; horizontal-alignment: right; overflow: elide; }
+                Label { x: 16px + root.name-width + root.folder-w + root.size-width; width: root.modified-width - 10px; text: item.modified; color: dim; font-size: Theme.t-caption; overflow: elide; }
+                if root.type-w > 0: Label { x: 16px + root.name-width + root.others - root.type-width; width: root.type-width - 10px; text: item.type; color: dim; font-size: Theme.t-caption; overflow: elide; }
+                // On top: StyledText takes the presses that hit it.
                 ta := TouchArea {
                     pointer-event(e) => {
                         if (e.kind == PointerEventKind.down) {
@@ -398,28 +421,6 @@ export component DeepSearchWindow inherits Window {
                     }
                     double-clicked => { root.activate(i, { ctrl: false, shift: false, alt: false }); }
                 }
-                Rectangle {
-                    x: 6px;
-                    width: parent.width - 12px;
-                    y: 0;
-                    height: parent.height;
-                    background: back;
-                    border-width: cursor ? 1px : 0px;
-                    border-color: Theme.high-contrast ? Theme.selection-text : Theme.fill;
-                }
-                RowIcon { x: 16px; size: 18px * Theme.font-scale; source: item.icon; kind: item.kind; ink: dim; }
-                HitText {
-                    x: 42px * Theme.font-scale;
-                    width: 16px + root.name-width - self.x - 14px;
-                    text: item.title;
-                    size: Theme.t-body;
-                    ink: fg;
-                    behind: back;
-                }
-                PathText { x: 16px + root.name-width; width: root.folder-w - 14px; head: item.folder-head; tail: item.folder-tail; ink: dim; }
-                Label { x: 16px + root.name-width + root.folder-w; width: root.size-width - 12px; text: item.size; color: dim; font-size: Theme.t-caption; horizontal-alignment: right; overflow: elide; }
-                Label { x: 16px + root.name-width + root.folder-w + root.size-width; width: root.modified-width - 10px; text: item.modified; color: dim; font-size: Theme.t-caption; overflow: elide; }
-                if root.type-w > 0: Label { x: 16px + root.name-width + root.others - root.type-width; width: root.type-width - 10px; text: item.type; color: dim; font-size: Theme.t-caption; overflow: elide; }
             }
         }
         ScrollBar {
@@ -448,8 +449,8 @@ export component DeepSearchWindow inherits Window {
         background: Theme.base;
         Hairline { y: 0; }
         HorizontalLayout {
-            padding-left: 18px;
-            padding-right: 18px;
+            padding-left: Theme.s4;
+            padding-right: Theme.s4;
             spacing: 18px;
             Label {
                 text: root.selection-summary != "" ? root.selection-summary : "Enter opens, Ctrl+Enter shows in folder, Alt+P previews";

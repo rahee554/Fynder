@@ -42,12 +42,12 @@ export component ExplorerBar inherits Window {
 
     /// After every change of `rows`.
     public function results-updated(select: int) { list.reset(select); }
-    /// Text captured from the file list (`TypeStart`, `TypeMore`).
     /// Opens the panel with the current `actions`, first one selected, without `actions-requested`.
     public function show-actions() {
         panel.current = 0;
         root.actions-open = true;
     }
+    /// Text captured from the file list (`TypeStart`, `TypeMore`).
     public function set-query(text: string, select-all: bool) { field.set-text(text, select-all); }
     public function prepare() { root.actions-open = false; field.focus(); }
 
@@ -79,9 +79,8 @@ export component ExplorerBar inherits Window {
             return accept;
         }
         if (e.text == Key.Return) {
-            if (rows.length > 0) {
-                root.activate(list.selected, { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt });
-            }
+            // Also without rows: Rust keeps an early Enter until the first results are there.
+            root.activate(list.selected, { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt });
             return accept;
         }
         if (Nav.digit(e) > 0) {
@@ -152,7 +151,7 @@ export component ExplorerBar inherits Window {
             if rows.length > 0: KeyHint { keys: "Enter"; label: root.actions-open ? "Run" : root.enter-selects ? "Show in folder" : "Open"; }
             if rows.length > 0 && !root.actions-open: KeyHint { keys: "Ctrl+Enter"; label: root.enter-selects ? "Open" : "Show in folder"; }
             if rows.length > 0 && root.actions-open: KeyHint { keys: "←"; label: "Back"; }
-            KeyHint { keys: "Esc"; label: "Close"; }
+            if !root.actions-open: KeyHint { keys: "Esc"; label: "Close"; }
         }
     }
     bar := Rectangle {
@@ -163,9 +162,9 @@ export component ExplorerBar inherits Window {
         HorizontalLayout {
             y: 1px;
             height: Theme.bar-height;
-            padding-left: 18px;
+            padding-left: Theme.s4;
             padding-right: Theme.s3;
-            spacing: 10px;
+            spacing: 12px;
             VerticalLayout {
                 alignment: center;
                 Icon { name: IconName.search; size: 16px * Theme.font-scale; color: Theme.text-accent; }

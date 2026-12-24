@@ -43,6 +43,7 @@ struct Stage<W: ComponentHandle> {
 
 impl<W: ComponentHandle> Stage<W> {
     fn new(ui: Result<W, slint::PlatformError>, scale: f32) -> Self {
+        SCALE.set(scale);
         let ui = ui.expect("create window");
         ui.show().expect("show offscreen window");
         let window = LAST.with(|l| l.borrow_mut().take()).expect("adapter was created");
@@ -251,7 +252,7 @@ fn bar(dark: bool, scale: f32, query: &str, rows: impl Fn(Hit) -> Vec<ResultRow>
     s.ui.set_status(ready());
     s.ui.invoke_prepare();
     s.ui.invoke_set_query(query.into(), false);
-    s.ui.set_rows(model(rows(hit_color(&s.ui))));
+    s.ui.set_rows(model(compact(rows(hit_color(&s.ui)))));
     s.ui.invoke_results_updated(0);
     fit_bar(&mut s);
     s
@@ -441,8 +442,14 @@ fn keyboard_checks() {
     s.draw();
     s.click(300.0, 57.0 + 6.0 + 44.0 + 20.0);
     assert_eq!(take(), "activate:1:00");
+    s.click(150.0, 57.0 + 6.0 + 44.0 + 12.0);
+    assert_eq!(take(), "activate:1:00", "the highlighted name does not swallow the click");
     s.key("x");
     assert_eq!(take(), "query:x", "a click does not take the focus from the text field");
+    s.ui.set_rows(model(vec![]));
+    s.ui.invoke_results_updated(0);
+    s.key(Key::Return);
+    assert_eq!(take(), "activate:0:00", "Enter is reported before there are results");
 
     let (mut s, rows) = deep(false, 1.0, 12_408, &[]);
     let e = log();
@@ -465,7 +472,12 @@ fn keyboard_checks() {
     s.key(Key::Home);
     s.draw();
     assert!(rows.reads.get() < 400, "only visible rows are read, got {}", rows.reads.get());
-    println!("keyboard: all checks passed; Home from row 12,407 made {} row reads", rows.reads.get());
+    let reads = rows.reads.get();
+    assert_eq!(take(), "select:0:00");
+    s.draw();
+    s.click(70.0, 171.0);
+    assert_eq!(take(), "select:1:00", "a click on the highlighted name selects the row");
+    println!("keyboard: all checks passed; Home from row 12,407 made {} row reads", reads);
 }
 
 fn prompt_checks() {
@@ -532,6 +544,9 @@ fn hex(c: Color) -> String {
     format!("#{:02x}{:02x}{:02x}", c.red(), c.green(), c.blue())
 }
 
+/// Name, colour, the backgrounds it appears on and the least allowed ratio.
+type ContrastRow<'a> = (&'a str, Color, &'a [(&'a str, Color)], f64);
+
 /// Every text colour on every surface it is used on: at least 4.5:1 (3:1 for control outlines and
 /// fills) for a range of accents, unreasonable ones included.
 fn contrast_checks() {
@@ -564,7 +579,7 @@ fn contrast_checks() {
             ];
             let sel = [("selection", t.get_selection())];
             let fill = [("fill", t.get_fill())];
-            let table: [(&str, Color, &[(&str, Color)], f64); 12] = [
+            let table: [ContrastRow; 12] = [
                 ("text", t.get_text(), &plain, 4.5),
                 ("text-dim", t.get_text_dim(), &plain, 4.5),
                 ("text-accent", t.get_text_accent(), &plain, 4.5),
