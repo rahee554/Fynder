@@ -10,7 +10,7 @@ use windows::Win32::Foundation::SIZE;
 use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_THUMBNAILONLY};
 
 use super::icons::{take_hbitmap, IconPixels};
-use super::{is_remote, needs_network, wide, ComGuard};
+use super::{is_remote, reach, wide, ComGuard, Reach};
 
 const MAX_TEXT: usize = 64 * 1024;
 const MAX_IMAGE_FILE: u64 = 32 << 20;
@@ -130,6 +130,27 @@ fn text(path: &Path, max_bytes: usize, cancel: &CancelToken) -> Option<Preview> 
     Some(Preview::Text { content, truncated, encoding })
 }
 
+/// Windows picks the codec by content, so the name alone does not limit what gets decoded.
+fn is_image_content(path: &Path) -> bool {
+    let mut head = [0u8; 12];
+    if std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)).is_err() {
+        return false;
+    }
+    let starts = |magic: &[u8]| head.starts_with(magic);
+    starts(b"\x89PNG\r\n\x1a\n")
+        || starts(b"\xFF\xD8\xFF")
+        || starts(b"GIF87a")
+        || starts(b"GIF89a")
+        || starts(b"BM")
+        || (starts(b"RIFF") && &head[8..] == b"WEBP")
+        || starts(&[0, 0, 1, 0])
+}
+
+/// The image factory takes a name, which it may expand; only a name that means the same is given.
+fn shell_may_open(path: &Path, allow_network: bool) -> bool {
+    allow_network || matches!(reach(path, true), Reach::Here(_))
+}
+
 fn image(path: &Path) -> Option<Preview> {
     let _com = ComGuard::new();
     let name = wide(path);
@@ -174,7 +195,6 @@ pub fn preview(path: &Path, max_bytes: usize, allow_network: bool, cancel: &Canc
     if cancel.is_cancelled() || path.to_string_lossy().starts_with(r"\\.\") {
         return Preview::None;
     }
-    let Ok(own) = std::fs::symlink_metadata(path) else { return Preview::None };
     let info = |meta: &std::fs::Metadata, offline| {
         Preview::Info(Info {
             size: (meta.file_attributes() & 0x10 == 0).then_some(meta.len()),
@@ -187,9 +207,16 @@ pub fn preview(path: &Path, max_bytes: usize, allow_network: bool, cancel: &Canc
             offline,
         })
     };
-    if !allow_network && needs_network(path) {
-        return info(&own, true);
+    // Before anything that would follow a link, also one in a parent folder.
+    if !allow_network {
+        match reach(path, false) {
+            Reach::Here(_) => {}
+            Reach::Cloud(Some(own)) => return info(&own, true),
+            Reach::Cloud(None) | Reach::Away => return Preview::Info(unread),
+            Reach::Missing => return Preview::None,
+        }
     }
+    let Ok(own) = std::fs::symlink_metadata(path) else { return Preview::None };
     let Ok(meta) = std::fs::metadata(path) else { return info(&own, false) };
     if meta.is_dir() {
         return folder(path, cancel).unwrap_or_else(|| info(&meta, false));
@@ -203,7 +230,7 @@ pub fn preview(path: &Path, max_bytes: usize, allow_network: bool, cancel: &Canc
     let is_image = IMAGE_TYPES.contains(&ext.as_str());
     let content = if !is_image {
         text(path, max_bytes, cancel)
-    } else if meta.len() <= MAX_IMAGE_FILE {
+    } else if meta.len() <= MAX_IMAGE_FILE && is_image_content(path) && shell_may_open(path, allow_network) {
         image(path)
     } else {
         None
@@ -216,7 +243,7 @@ pub fn preview(path: &Path, max_bytes: usize, allow_network: bool, cancel: &Canc
 
 #[cfg(test)]
 mod tests {
-    use super::super::testutil::TempDir;
+    use super::super::testutil::{file_link, junction, unassigned_drive, TempDir};
     use super::*;
 
     #[test]
@@ -232,6 +259,28 @@ mod tests {
         assert_eq!(ok(b"", false).0, "");
         assert!(decode_text(b"MZ\x90\0\x03\0\0\0\x04\0\0\0", false).is_none());
         assert!(decode_text(b"\x01\x02\x03abc", false).is_none());
+    }
+
+    #[test]
+    fn a_linked_parent_folder_is_not_followed_away() {
+        let dir = TempDir::new("preview-links");
+        let never = CancelToken::never();
+        let get = |p: &Path| preview(p, 100, false, &never);
+        let unread = |p: &Path| matches!(get(p), Preview::Info(Info { size: None, offline: true, .. }));
+        std::fs::create_dir(dir.path().join("real")).expect("folder");
+        std::fs::write(dir.path().join(r"real\x.txt"), "text").expect("write");
+        // Windows would read `real` here and another folder on the way to a file below it.
+        assert!(unread(&dir.path().join(r"real \x.txt")));
+        let at = |name: &str| dir.path().join(name);
+        junction(&at("near"), &at("real"));
+        assert!(matches!(get(&at(r"near\x.txt")), Preview::Text { .. }));
+        if let Some(d) = unassigned_drive() {
+            junction(&at("d"), Path::new(&format!(r"{d}:\s")));
+            assert!(unread(&at(r"d\x.txt")));
+            if file_link(&at("readme.txt"), Path::new(r"d\x.txt")) {
+                assert!(unread(&at("readme.txt")));
+            }
+        }
     }
 
     #[test]
@@ -263,6 +312,11 @@ mod tests {
         let tif = dir.path().join("p.tif");
         std::fs::copy(&pic, &tif).expect("copy");
         assert!(!matches!(get(&tif), Preview::Image(_)));
+        // Nor is another format under an allowed name: the start of a TIFF file.
+        let disguised = dir.path().join("t.png");
+        std::fs::write(&disguised, b"II*\0\x08\0\0\0\0\0\0\0\0\0").expect("write");
+        assert!(!is_image_content(&disguised) && is_image_content(&pic));
+        assert!(!matches!(get(&disguised), Preview::Image(_)));
         assert!(matches!(
             get(Path::new(r"\\no-such-host\s\f.txt")),
             Preview::Info(Info { offline: true, .. })
