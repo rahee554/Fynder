@@ -17,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use crate::events::TrayCommand;
 
-const ICON_ID: u32 = 1;
+pub(super) const ICON_ID: u32 = 1;
 /// The brand icon that `crates/app/build.rs` puts into the program.
 const ICON_RESOURCE: usize = 1;
 

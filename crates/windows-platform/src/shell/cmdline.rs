@@ -391,6 +391,10 @@ pub(crate) fn prepare(
         return Err("the command line is too long".into());
     }
     let batch = quoting != Quoting::Normal;
+    // These start in the Windows folder (below), where a bare name would mean another item.
+    if batch && action.run_as_admin && template.iter().any(|t| t.contains("{name}")) {
+        return Err("as administrator, use {path} instead of {name} for batch files and cmd".into());
+    }
     let own_dir = action.working_dir.as_deref().filter(|dir| !dir.trim().is_empty());
     let working_dir = match own_dir {
         // Batch files find programs in the folder they start in. `PathOnly` stops that, but programs
@@ -667,6 +671,12 @@ mod tests {
         assert_eq!(start(&bat, Some("{parent}")), Some(system_dir()));
         assert_eq!(start(&bat, Some(r"C:\work")), Some(r"C:\work".into()));
         assert_eq!(start(&exe, None), Some(dir.path().into()));
+        // `rd /s /q config` in the Windows folder would remove another folder than the selected one.
+        for (program, args) in [("cmd", "/c rd /s /q {name}"), (bat.as_str(), "--on={name}")] {
+            assert!(run(program, args, None).is_err(), "{program} {args}");
+        }
+        assert!(run("cmd", "/c rd /s /q {path}", None).is_ok());
+        assert!(run(&exe, "{name}", None).is_ok());
     }
 
     #[test]

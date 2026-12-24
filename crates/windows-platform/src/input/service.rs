@@ -640,8 +640,13 @@ fn tray_message(window: HWND, wparam: WPARAM, lparam: LPARAM) {
                 s.tray.messages = Messages::Version4;
                 s.tray_click = None;
             });
-            let at = (i32::from(wparam.0 as u16 as i16), i32::from((wparam.0 >> 16) as u16 as i16));
-            tray_click(window, message == WM_CONTEXTMENU, Some(at));
+            // The older version 3 sends the same messages, but the icon's id in place of the position.
+            let at = if (lparam.0 >> 16) as u16 == tray::ICON_ID as u16 {
+                Some((i32::from(wparam.0 as u16 as i16), i32::from((wparam.0 >> 16) as u16 as i16)))
+            } else {
+                window::cursor()
+            };
+            tray_click(window, message == WM_CONTEXTMENU, at);
         }
         WM_LBUTTONUP | WM_RBUTTONUP => match with_service(|s| s.tray.messages) {
             Some(Messages::Plain) => tray_click(window, message == WM_RBUTTONUP, window::cursor()),
