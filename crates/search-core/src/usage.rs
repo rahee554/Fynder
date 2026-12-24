@@ -1,53 +1,395 @@
 //! Per-user usage history: frequency with recency decay, plus favorites and query affinity.
 //! Owner: SF-03. Pure data; `launcher-core` persists it (it is serde serializable).
+use crate::matcher::MAX_BONUS;
+use crate::text::fold;
 use crate::types::StableId;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+
+/// An open counts half as much after this long.
+const HALF_LIFE_SECS: f64 = 14.0 * 86_400.0;
+/// Decayed weight below which history no longer influences ranking (one open, about 60 days ago).
+const NEGLIGIBLE: f32 = 0.05;
+/// Weight at which the frequency part of the bonus saturates.
+const FULL_WEIGHT: f32 = 50.0;
+const MAX_WEIGHT: f32 = 1.0e6;
+const MAX_QUERIES: usize = 8;
+const MAX_QUERY_BYTES: usize = 256;
+/// Longest Windows path, 32 767 UTF-16 units, in UTF-8.
+const MAX_PATH_BYTES: usize = 3 * 32_767;
+
+// Bonus parts; their sum is `MAX_BONUS`. A pick for the same search outweighs frequency alone.
+const FREQUENCY_BONUS: f32 = 500.0;
+const SAME_QUERY_BONUS: f32 = 1_000.0;
+const RELATED_QUERY_BONUS: f32 = 600.0;
+const FAVORITE_BONUS: i32 = 400;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct UsageEntry {
     pub id: StableId,
     /// Last known path: shown in "recent" lists and used when the id can not be resolved.
     pub path: String,
+    #[serde(default)]
     pub is_dir: bool,
     /// Decayed open count at `last_used`.
+    #[serde(default)]
     pub weight: f32,
     /// Unix seconds.
+    #[serde(default)]
     pub last_used: i64,
+    #[serde(default)]
     pub favorite: bool,
     /// Folded queries that led here, most recent first, bounded.
+    #[serde(default)]
     pub queries: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+impl UsageEntry {
+    fn new(id: StableId, path: &str, is_dir: bool) -> Self {
+        let path = path.to_owned();
+        UsageEntry { id, path, is_dir, weight: 0.0, last_used: 0, favorite: false, queries: Vec::new() }
+    }
+
+    fn weight_at(&self, now: i64) -> f32 {
+        let age = now.saturating_sub(self.last_used).max(0) as f64;
+        self.weight * 0.5f64.powf(age / HALF_LIFE_SECS) as f32
+    }
+
+    fn bonus(&self, query: &str, now: i64) -> i32 {
+        let favorite = if self.favorite { FAVORITE_BONUS } else { 0 };
+        let weight = self.weight_at(now);
+        if weight < NEGLIGIBLE {
+            return favorite;
+        }
+        let frequency = (weight.ln_1p() / FULL_WEIGHT.ln_1p()).min(1.0) * FREQUENCY_BONUS;
+        let affinity = if query.is_empty() {
+            0.0
+        } else if self.queries.iter().any(|q| q == query) {
+            SAME_QUERY_BONUS
+        } else if self.queries.iter().any(|q| q.starts_with(query) || query.starts_with(q.as_str())) {
+            RELATED_QUERY_BONUS
+        } else {
+            0.0
+        };
+        // Old picks fade, but keep at least half their pull until they become negligible.
+        let affinity = affinity * (0.5 + 0.5 * weight.min(1.0));
+        ((frequency + affinity) as i32 + favorite).clamp(0, MAX_BONUS)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(from = "Stored")]
 pub struct UsageStore {
     entries: Vec<UsageEntry>,
     /// When false nothing is recorded and `boosts`/`recent` are empty; favorites keep working.
     pub enabled: bool,
 }
 
+/// What is read from disk, before [`UsageStore::sanitize`].
+#[derive(Deserialize)]
+#[serde(default)]
+struct Stored {
+    entries: Vec<UsageEntry>,
+    enabled: bool,
+}
+
+impl Default for Stored {
+    fn default() -> Self {
+        Stored { entries: Vec::new(), enabled: true }
+    }
+}
+
+impl From<Stored> for UsageStore {
+    fn from(stored: Stored) -> Self {
+        let mut store = UsageStore { entries: stored.entries, enabled: stored.enabled };
+        store.sanitize();
+        store
+    }
+}
+
+impl Default for UsageStore {
+    fn default() -> Self {
+        UsageStore { entries: Vec::new(), enabled: true }
+    }
+}
+
 impl UsageStore {
     /// Bound on stored entries (favorites are never evicted).
     pub const MAX_ENTRIES: usize = 2_000;
 
-    pub fn record_open(&mut self, _id: StableId, _path: &str, _is_dir: bool, _query: &str, _now: i64) {}
-    pub fn set_favorite(&mut self, _id: StableId, _path: &str, _is_dir: bool, _favorite: bool) {}
-    pub fn is_favorite(&self, _id: StableId) -> bool {
-        false
+    /// An empty store with history on.
+    pub fn new() -> Self {
+        Self::default()
     }
+
+    /// Restores the invariants on data of unknown origin. Deserialising already calls it.
+    pub fn sanitize(&mut self) {
+        let mut seen = HashSet::new();
+        self.entries.retain(|e| e.path.len() <= MAX_PATH_BYTES && seen.insert(e.id));
+        for e in &mut self.entries {
+            e.weight = if e.weight.is_finite() { e.weight.clamp(0.0, MAX_WEIGHT) } else { 0.0 };
+            e.last_used = e.last_used.max(0);
+            e.queries.retain(|q| !q.is_empty() && q.len() <= MAX_QUERY_BYTES);
+            e.queries.truncate(MAX_QUERIES);
+        }
+        if self.entries.len() > Self::MAX_ENTRIES {
+            let now = self.latest();
+            self.entries.sort_by(|a, b| {
+                b.favorite.cmp(&a.favorite).then(b.weight_at(now).total_cmp(&a.weight_at(now)))
+            });
+            let favorites = self.entries.iter().filter(|e| e.favorite).count();
+            self.entries.truncate(favorites.max(Self::MAX_ENTRIES));
+        }
+    }
+
+    fn latest(&self) -> i64 {
+        self.entries.iter().map(|e| e.last_used).max().unwrap_or(0)
+    }
+
+    fn position(&self, id: StableId) -> Option<usize> {
+        self.entries.iter().position(|e| e.id == id)
+    }
+
+    /// Index of the entry for `id` with its path brought up to date, creating it (and evicting the
+    /// lightest non-favorite when full). `None` when the store is full of favorites.
+    fn upsert(&mut self, id: StableId, path: &str, is_dir: bool, now: i64) -> Option<usize> {
+        if path.len() > MAX_PATH_BYTES {
+            return None;
+        }
+        if let Some(i) = self.position(id) {
+            let e = &mut self.entries[i];
+            if e.path != path {
+                path.clone_into(&mut e.path);
+            }
+            e.is_dir = is_dir;
+            return Some(i);
+        }
+        if self.entries.len() >= Self::MAX_ENTRIES {
+            let (i, _) = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| !e.favorite)
+                .min_by(|a, b| a.1.weight_at(now).total_cmp(&b.1.weight_at(now)))?;
+            self.entries.swap_remove(i);
+        }
+        self.entries.push(UsageEntry::new(id, path, is_dir));
+        Some(self.entries.len() - 1)
+    }
+
+    pub fn record_open(&mut self, id: StableId, path: &str, is_dir: bool, query: &str, now: i64) {
+        if !self.enabled {
+            return;
+        }
+        let Some(i) = self.upsert(id, path, is_dir, now) else { return };
+        let e = &mut self.entries[i];
+        e.weight = (e.weight_at(now) + 1.0).min(MAX_WEIGHT);
+        e.last_used = now;
+        let query = fold(query.trim());
+        if !query.is_empty() && query.len() <= MAX_QUERY_BYTES {
+            e.queries.retain(|q| *q != query);
+            e.queries.insert(0, query);
+            e.queries.truncate(MAX_QUERIES);
+        }
+    }
+
+    pub fn set_favorite(&mut self, id: StableId, path: &str, is_dir: bool, favorite: bool) {
+        if favorite {
+            // A favorite is always accepted, even when only favorites are left.
+            let now = self.latest();
+            let i = self.upsert(id, path, is_dir, now).or_else(|| {
+                (path.len() <= MAX_PATH_BYTES).then(|| {
+                    self.entries.push(UsageEntry::new(id, path, is_dir));
+                    self.entries.len() - 1
+                })
+            });
+            if let Some(i) = i {
+                self.entries[i].favorite = true;
+            }
+        } else if let Some(i) = self.position(id) {
+            self.entries[i].favorite = false;
+            // Nothing else was known about it.
+            if self.entries[i].weight == 0.0 {
+                self.entries.swap_remove(i);
+            }
+        }
+    }
+
+    pub fn is_favorite(&self, id: StableId) -> bool {
+        self.entries.iter().any(|e| e.id == id && e.favorite)
+    }
+
     /// Bonus per entry for the given folded query, each `0..=matcher::MAX_BONUS`.
-    pub fn boosts(&self, _query: &str, _now: i64) -> Vec<(StableId, i32)> {
-        Vec::new()
+    pub fn boosts(&self, query: &str, now: i64) -> Vec<(StableId, i32)> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        let query = query.trim();
+        self.entries.iter().map(|e| (e.id, e.bonus(query, now))).filter(|&(_, b)| b > 0).collect()
     }
-    pub fn recent(&self, _limit: usize, _now: i64) -> Vec<&UsageEntry> {
-        Vec::new()
+
+    /// Opened entries, latest first.
+    pub fn recent(&self, limit: usize, _now: i64) -> Vec<&UsageEntry> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        let mut out: Vec<&UsageEntry> = self.entries.iter().filter(|e| e.weight > 0.0).collect();
+        out.sort_by(|a, b| b.last_used.cmp(&a.last_used).then_with(|| a.path.cmp(&b.path)));
+        out.truncate(limit);
+        out
     }
+
     pub fn favorites(&self) -> Vec<&UsageEntry> {
-        Vec::new()
+        let mut out: Vec<&UsageEntry> = self.entries.iter().filter(|e| e.favorite).collect();
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        out
     }
-    pub fn remove(&mut self, _id: StableId) {}
+
+    pub fn remove(&mut self, id: StableId) {
+        self.entries.retain(|e| e.id != id);
+    }
+
     /// Drops history but keeps favorites.
-    pub fn clear_history(&mut self) {}
+    pub fn clear_history(&mut self) {
+        self.entries.retain(|e| e.favorite);
+        for e in &mut self.entries {
+            e.weight = 0.0;
+            e.last_used = 0;
+            e.queries.clear();
+        }
+    }
+
     pub fn entries(&self) -> &[UsageEntry] {
         &self.entries
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_800_000_000;
+    const DAY: i64 = 86_400;
+
+    fn id(file: u64) -> StableId {
+        StableId { volume: 1, file }
+    }
+
+    fn open(s: &mut UsageStore, file: u64, query: &str, now: i64) {
+        s.record_open(id(file), &format!("C:\\{file}"), false, query, now);
+    }
+
+    fn boost(s: &UsageStore, file: u64, query: &str, now: i64) -> i32 {
+        s.boosts(query, now).iter().find(|b| b.0 == id(file)).map_or(0, |b| b.1)
+    }
+
+    #[test]
+    fn frequency_recency_and_bounds() {
+        let mut s = UsageStore::new();
+        for _ in 0..1_000 {
+            open(&mut s, 1, "a", NOW);
+        }
+        open(&mut s, 2, "", NOW);
+        open(&mut s, 3, "", NOW - 14 * DAY);
+        s.set_favorite(id(1), "C:\\1", false, true);
+        assert_eq!(boost(&s, 1, "a", NOW), MAX_BONUS);
+        assert!(boost(&s, 2, "", NOW) > boost(&s, 3, "", NOW));
+        assert!((s.entries()[2].weight_at(NOW) - 0.5).abs() < 1e-3);
+        // A year later only the favorite part is left.
+        assert_eq!(s.boosts("a", NOW + 365 * DAY), [(id(1), FAVORITE_BONUS)]);
+        // Clock going backwards neither panics nor inflates.
+        assert!(boost(&s, 2, "", NOW - 100 * DAY) <= MAX_BONUS);
+    }
+
+    #[test]
+    fn same_search_comes_first() {
+        let mut s = UsageStore::new();
+        for _ in 0..100 {
+            open(&mut s, 1, "other", NOW);
+        }
+        open(&mut s, 2, " Repo ", NOW - 14 * DAY);
+        assert!(boost(&s, 2, "repo", NOW) > boost(&s, 1, "repo", NOW));
+        assert!(boost(&s, 2, "rep", NOW) > boost(&s, 2, "zzz", NOW));
+        assert!(boost(&s, 2, "repository", NOW) > boost(&s, 2, "zzz", NOW));
+        assert!(boost(&s, 2, "repo", NOW) > boost(&s, 2, "rep", NOW));
+    }
+
+    #[test]
+    fn queries_path_recent_favorites() {
+        let mut s = UsageStore::new();
+        for i in 0..20 {
+            open(&mut s, 1, &format!("q{i}"), NOW);
+        }
+        open(&mut s, 1, "q15", NOW);
+        assert_eq!(s.entries()[0].queries.len(), MAX_QUERIES);
+        assert_eq!(s.entries()[0].queries[..2], ["q15", "q19"]);
+        s.record_open(id(1), "D:\\renamed", false, "", NOW + 1);
+        assert_eq!(s.entries()[0].path, "D:\\renamed");
+
+        open(&mut s, 2, "", NOW + 5);
+        s.set_favorite(id(9), "C:\\z", true, true);
+        s.set_favorite(id(8), "C:\\b", true, true);
+        assert_eq!(s.recent(10, NOW).iter().map(|e| e.id).collect::<Vec<_>>(), [id(2), id(1)]);
+        assert_eq!(s.recent(1, NOW).len(), 1);
+        assert_eq!(s.favorites().iter().map(|e| e.id).collect::<Vec<_>>(), [id(8), id(9)]);
+
+        s.set_favorite(id(9), "C:\\z", true, false);
+        assert!(!s.is_favorite(id(9)) && s.entries().iter().all(|e| e.id != id(9)));
+        s.clear_history();
+        assert_eq!(s.entries().len(), 1);
+        assert!(s.is_favorite(id(8)) && s.recent(10, NOW).is_empty());
+        s.remove(id(8));
+        assert!(s.entries().is_empty());
+    }
+
+    #[test]
+    fn disabled_records_nothing() {
+        let mut s = UsageStore::new();
+        assert!(s.enabled && UsageStore::default().enabled);
+        open(&mut s, 1, "a", NOW);
+        s.enabled = false;
+        open(&mut s, 2, "a", NOW);
+        assert_eq!(s.entries().len(), 1);
+        assert!(s.boosts("a", NOW).is_empty() && s.recent(5, NOW).is_empty());
+        s.set_favorite(id(3), "C:\\3", false, true);
+        assert_eq!(s.favorites().len(), 1);
+    }
+
+    #[test]
+    fn eviction_spares_favorites() {
+        let mut s = UsageStore::new();
+        s.set_favorite(id(0), "C:\\0", false, true);
+        open(&mut s, 1, "", NOW - 30 * DAY);
+        for i in 2..=UsageStore::MAX_ENTRIES as u64 {
+            open(&mut s, i, "", NOW);
+        }
+        assert_eq!(s.entries().len(), UsageStore::MAX_ENTRIES);
+        assert!(s.is_favorite(id(0)));
+        assert!(s.entries().iter().all(|e| e.id != id(1)));
+    }
+
+    #[test]
+    fn sanitize_bounds_untrusted_data() {
+        let mut s = UsageStore::new();
+        for (i, weight) in [f32::NAN, f32::INFINITY, -1.0].into_iter().enumerate() {
+            let mut e = UsageEntry::new(id(i as u64), "C:\\x", false);
+            e.weight = weight;
+            e.last_used = i64::MIN;
+            e.queries = vec!["q".repeat(MAX_QUERY_BYTES + 1); 3];
+            e.queries.extend((0..20).map(|n| n.to_string()));
+            s.entries.push(e);
+        }
+        s.entries.push(UsageEntry::new(id(0), "duplicate", false));
+        s.entries.push(UsageEntry::new(id(7), &"x".repeat(MAX_PATH_BYTES + 1), false));
+        for i in 100..100 + 2 * UsageStore::MAX_ENTRIES as u64 {
+            s.entries.push(UsageEntry::new(id(i), "C:\\y", false));
+        }
+        s.entries.last_mut().unwrap().favorite = true;
+        s.sanitize();
+        assert_eq!(s.entries().len(), UsageStore::MAX_ENTRIES);
+        assert_eq!(s.favorites().len(), 1);
+        assert!(s.entries().iter().all(|e| e.weight == 0.0 && e.last_used >= 0));
+        assert!(s.entries().iter().all(|e| e.queries.len() <= MAX_QUERIES && e.path.len() < 9));
+        assert_eq!(s.entries().iter().filter(|e| e.id == id(0)).count(), 1);
     }
 }
