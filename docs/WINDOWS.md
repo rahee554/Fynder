@@ -1,4 +1,39 @@
 # Windows integration
-NTFS: evaluate FSCTL_ENUM_USN_DATA, FSCTL_QUERY_USN_JOURNAL, FSCTL_READ_USN_JOURNAL; enumerate records through supported APIs, handle versions, bounds and errors, journal ID/reset/wrap, rename pairs, hard links and deleted parents. Save cursor atomically with index commit. If journal missing or permission denied, use permitted directory enumeration + ReadDirectoryChangesW and reconcile overflow. Do not create journal or elevate silently. Raw volume APIs may require admin; optional explicitly installed broker only after security review. Enforce access checks before displaying metadata and at action time; if access cannot be established, omit result. Fallback for FAT/exFAT/network with bounded traversal, watchers where supported, polling backoff, reparse-point loop prevention, disconnect/reconnect. Avoid hydrating cloud placeholders.
-Hotkey: low-level keyboard hook or suitable supported alternative to observe Ctrl press/release only; detect two clean taps within configurable ~350ms, ignore repeats, modifiers/combos, injected events, secure desktop, full-screen exclusions; do not suppress original input; callback posts event and returns immediately. Register configurable fallback chord. Never store general keystrokes. Single instance named mutex scoped to user; focus launcher on active monitor, restore prior focus when appropriate. Tray via Shell_NotifyIcon, TaskbarCreated recovery, native menus.
-Explorer: prototype Shell COM active Explorer folder and UI Automation focus/selection. Scope type-to-search only when file list has focus, exclude rename/text fields and IME composition. Prefer supported shell/UIA patterns, no DLL injection. Quick Switch standard dialogs via accessible navigation controls, verify target and preserve filename; never automatically click Save/Open. Ctrl+G explicit navigation. Handle privilege mismatch, custom dialogs and unsupported apps gracefully, document compatibility matrix. ShellExecuteEx for open/reveal, native file operations IFileOperation with recycle/confirmation, IShellItem context menu where supported. Preview lazy, bounded and cancellable; avoid unsafe third-party preview handlers in main process; use separate process if necessary. Validate stale path and ACL at execution.
+
+What the code does at 96756b7, with the file that does it. "Not run" means no Windows run is recorded for that part.
+
+## Files and volumes
+- Volumes are found with `GetVolumeInformation` and drive types, including `DRIVE_REMOTE` (`windows-platform/src/fs/volumes.rs`). Drive letters are used as names; the volume GUID is the identity in the index.
+- Normal first index, without admin: a parallel directory walk that reads file ids (`fs/walk.rs`), then live updates from the unprivileged USN journal (`ntfs/journal.rs`: `FSCTL_QUERY_USN_JOURNAL` and reads through `DeviceIoControl`). The journal is not created and the app does not elevate to read it. A journal change gives no name without admin, so the changed record is resolved by file id with the user's rights (DECISIONS).
+- Non-NTFS and fallback: the walk plus `ReadDirectoryChangesW` (`fs/watch.rs`, `fs/provider.rs`). Reparse points are not followed, except cloud folders (SF-19 review). Idle wake-ups of 100 ms (walk) and 200 ms (journal) are open (SF-19 M8).
+- Turbo scan: one UAC prompt for all drives starts a copy of the exe that reads the MFT (`ntfs/mft.rs`, `ntfs/elevated.rs`). Names pass the access gate before they are stored (`ntfs/gate.rs`). Not run with real elevation.
+- Cloud placeholders: the code does not name `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS`; whether a walk or preview hydrates them was not checked. Not verified.
+
+## Hotkey and input
+- Double Ctrl is the default activation. The state machine (`input/state.rs`, `DoubleCtrl::new(350)`) counts two clean taps within 350 ms; repeats, combinations and long holds do not count (tested in `input/state.rs`).
+- A low-level keyboard hook (`SetWindowsHookExW` in `input/service.rs`) observes keys and does not block them, except in type-to-search where the key starts the search (see below).
+- Fallback chord and all shortcuts are configurable (settings, `hotkey_taken`).
+- Full-screen exclusion: `disable_in_fullscreen` checks the foreground window (`app/src/app.rs`). Not run.
+- Single instance per user: a named mutex (`CreateMutexW`, `input/instance.rs`).
+- Tray: `Shell_NotifyIcon` (`input/tray.rs`); the icon returns after Explorer restarts through the `TaskbarCreated` message (`input/service.rs`). Not run on a real restart.
+- Start with Windows: a value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` set by `set_autostart` (`input/window.rs`) and by the installer.
+
+## Explorer
+- Explorer folder: read through the shell windows COM interface (`explorer/shell_windows.rs`).
+- Focus and caret: `GetGUIThreadInfo` and window class names (`explorer/focus.rs`). The code states it uses no COM and no UI Automation for focus.
+- Type-to-search is started only when a file list, the desktop or a standard file dialog has focus (DECISIONS, `input/hook.rs`, `input/state.rs`). Text typed elsewhere is not read into a buffer. The key that starts the search is swallowed; other keys are not.
+- Standard dialogs are found by their window class (`#32770`) and read through their controls (`explorer/dialogs.rs`, `is_file_dialog`).
+- Quick Switch (Ctrl+G) is registered only while a file dialog is in front (`app/src/app.rs`). It navigates the dialog to the Explorer folder (`navigate_dialog`) and can select a file name (`pick_file`). Confirmation buttons are not pressed by the code read; not verified on dialogs.
+- Compatibility matrix for custom dialogs and elevated Explorer windows: not written.
+
+## Actions and shell
+- Open and run: `ShellExecuteExW` (`shell/actions.rs`). Paths and verbs are passed as typed arguments.
+- Recycle Bin: `IFileOperation` (`shell/recycle_sink.rs`, `shell/actions.rs`), after a confirmation in the window.
+- Windows context menu: `IContextMenu` with `TrackPopupMenuEx` (`shell/context_menu.rs`).
+- Icons and thumbnails: `IShellItemImageFactory` (`shell/icons.rs`, `shell/preview.rs`). Icons do not read remote paths (commit 81da7a7). Thumbnails run in this process, so image codecs parse the file (SF-16 L8).
+- Administrator actions and system folder: system folder from the Windows API, not `%SystemRoot%`, per commit 81da7a7 (not re-reviewed).
+
+## Not verified on Windows
+- Hook and tray behaviour in a real session, Explorer restart, full-screen exclusion, Quick Switch in real dialogs, DPI scaling, screen readers, IME (docs/UI.md).
+- Journal reset and wrap handling, and drives that disconnect during a scan.
+- Installer behaviour (docs/PACKAGING.md checklist not run).
