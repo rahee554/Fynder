@@ -1253,6 +1253,31 @@ impl Drive {
         }
     }
 
+    /// The entries of a walk that saw some folder in two places.
+    fn listed_twice(&self, r: &mut Rng) -> Vec<OwnedEntry> {
+        let mut list = self.entries.clone();
+        let folders: Vec<&OwnedEntry> = self.entries.iter().filter(|e| e.flags & flags::DIR != 0).collect();
+        if folders.is_empty() {
+            return list;
+        }
+        for _ in 0..1 + r.below(3) {
+            let folder = folders[r.below(folders.len())];
+            let dirs = self.dirs();
+            let into = dirs[r.below(dirs.len())];
+            if self.inside(into, folder.id) {
+                continue;
+            }
+            let name = self.free_name(r, into);
+            let copy = OwnedEntry { parent: into, name, ..folder.clone() };
+            // Before or after the entry that stays.
+            list.insert(r.below(list.len() + 1), copy);
+            if r.chance(50) {
+                list.extend(self.entries.iter().filter(|e| e.parent == folder.id).cloned());
+            }
+        }
+        list
+    }
+
     /// In any order, or folder by folder as a walk delivers it.
     fn scanned(&self, r: &mut Rng) -> Vec<OwnedEntry> {
         let mut list = self.entries.clone();
@@ -1321,6 +1346,16 @@ fn comparing_scans_match_a_full_build() {
                 }
                 for e in drive.entries.iter().filter(|e| !other.entries.iter().any(|o| o.id == e.id)) {
                     st.apply(Change::Delete(e.id), &mut Vec::new());
+                }
+            }
+            // A walk during which a folder was moved lists it twice, sometimes its content too.
+            // The next clean scan has to put that right.
+            if r.chance(30) {
+                let list = drive.listed_twice(&mut r);
+                if r.chance(50) {
+                    st = build(&dir, fresh_seq(), collect(list), &rules);
+                } else {
+                    st = rescan(&dir, st, &list, usize::MAX).0;
                 }
             }
             // Now and then the comparison is given up half way.
@@ -1476,6 +1511,7 @@ fn an_incomplete_comparing_scan_changes_nothing() {
     s.lock().partial = Some(1);
     s.lock().lost = true;
     wait("scanned", || scans(&s) == 2);
+    wait("ready until the next try", || status(&e) == VolumeState::Ready && !checking(&e));
     e.shutdown();
     assert_eq!((hits(&e, "alpha").len(), hits(&e, "gamma").len()), (1, 0));
     assert_eq!(snapshots(&dir), first);
@@ -1553,4 +1589,143 @@ fn a_drive_that_fills_several_chunks_is_built_right() {
     // The same entries again: nothing differs.
     let (_, changed) = rescan(&dir, st, &(0..count).map(made).collect::<Vec<_>>(), usize::MAX);
     assert!(!changed);
+}
+
+/// `a`, `b` and, in `a`, the folder `moved` with a file and a folder in it.
+fn to_be_moved() -> [OwnedEntry; 6] {
+    [
+        entry(10, ROOT, "a", true),
+        entry(11, ROOT, "b", true),
+        entry(20, 10, "moved", true),
+        entry(30, 20, "x.txt", false),
+        entry(31, 20, "sub", true),
+        entry(32, 31, "y.txt", false),
+    ]
+}
+
+/// The same after the move to `b`, and as a walk saw it that ran meanwhile.
+fn moved_and_listed_twice() -> (Vec<OwnedEntry>, Vec<OwnedEntry>) {
+    let mut after = to_be_moved().to_vec();
+    after[2].parent = 11;
+    let mut twice = to_be_moved().to_vec();
+    twice.push(after[2].clone());
+    (after, twice)
+}
+
+#[test]
+fn a_folder_listed_twice_by_a_full_build_loses_nothing_later() {
+    let dir = TempDir::new();
+    let (after, twice) = moved_and_listed_twice();
+    let st = build(&dir, fresh_seq(), collect(twice.clone()), &Rules::default());
+    let want = build(&dir, fresh_seq(), collect(after.clone()), &Rules::default());
+    // While it is listed twice, a second look finds nothing new.
+    let (st, _) = rescan(&dir, st, &twice, usize::MAX);
+    let (st, changed) = rescan(&dir, st, &twice, usize::MAX);
+    assert!(!changed, "the same double listing must not count as a change");
+    let (st, _) = rescan(&dir, st, &after, usize::MAX);
+    assert_same(&st, &want, "after the move");
+    assert!(!rescan(&dir, st, &after, usize::MAX).1);
+}
+
+#[test]
+fn a_folder_listed_twice_by_a_comparing_scan_loses_nothing_later() {
+    let dir = TempDir::new();
+    let (after, twice) = moved_and_listed_twice();
+    let st = build(&dir, fresh_seq(), collect(to_be_moved()), &Rules::default());
+    let want = build(&dir, fresh_seq(), collect(after.clone()), &Rules::default());
+    let (st, _) = rescan(&dir, st, &twice, usize::MAX);
+    let (st, _) = rescan(&dir, st, &after, usize::MAX);
+    assert_same(&st, &want, "after the move");
+}
+
+#[test]
+fn a_delta_with_deaths_that_can_not_be_is_refused() {
+    let dir = TempDir::new();
+    let st = build(&dir, fresh_seq(), collect([entry(10, ROOT, "a", false)]), &Rules::default());
+    let store = Store::new(&dir.0, 1).unwrap();
+    store.save_delta(1, None, &st).unwrap();
+    let path = dir.0.join(format!("{:016x}-{:08}.delta", 1, 1));
+    let good = std::fs::read(&path).unwrap();
+    // Before the dead words: magic, identity, has cursor, journal, position.
+    let at = 8 + 8 + 1 + 8 + 8;
+    let load = |word: u64| {
+        let mut b = good[..at].to_vec();
+        b.extend_from_slice(&1u32.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.extend_from_slice(&word.to_le_bytes());
+        b.extend_from_slice(&good[at + 4..good.len() - 8]);
+        let sum = base::checksum(1, &b);
+        b.extend_from_slice(&sum.to_le_bytes());
+        std::fs::write(&path, b).unwrap();
+        let mut again = State::new(st.info.clone(), st.base.clone(), st.rules.clone(), 2);
+        store.load_delta(1, &mut again).map(|_| again.live())
+    };
+    assert_eq!(load(0b10), Some(0), "the one record can be dead");
+    for word in [0b01, 0b100, 1 << 63, u64::MAX] {
+        assert_eq!(load(word), None, "{word:#x}");
+    }
+}
+
+#[test]
+fn an_incomplete_first_scan_leaves_the_volume_offline() {
+    let dir = TempDir::new();
+    let s = script([entry(11, ROOT, "alpha.txt", false)]);
+    s.lock().partial = Some(0);
+    let e = engine(&dir);
+    add(&e, "E:", 1, &s, true);
+    wait("offline until the next try", || status(&e) == VolumeState::Offline);
+    assert!(!checking(&e));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_snapshot_that_can_not_be_read_is_kept() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = TempDir::new();
+    let store = Store::new(&dir.0, 1).unwrap();
+    let path = store.snapshot_path(1);
+    let meta = Meta { key: 1, root_id: ROOT, cursor: None, built: 0, rules: 0 };
+    drop(collect([entry(10, ROOT, "a", false)]).write(&path, &meta, &Rules::default(), true).unwrap());
+    let held = std::fs::File::options().read(true).share_mode(0).open(&path).unwrap();
+    let (found, next) = store.load();
+    assert!(found.is_none() && next == 2);
+    drop(held);
+    assert!(store.load().0.is_some(), "it is still there");
+    // Wrong content is another matter.
+    std::fs::write(&path, b"not an index").unwrap();
+    assert!(store.load().0.is_none());
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_large_delta_is_compacted() {
+    let dir = TempDir::new();
+    let (e, _, s) = one_volume(&dir, true);
+    let first = snapshots(&dir);
+    let new = |i: u64| Change::Upsert(entry(100 + i, 10, &format!("new-{i}.txt"), false));
+    s.lock().log.extend((0..400).map(new));
+    wait("applied", || hits(&e, "new-399").len() == 1);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(snapshots(&dir), first, "below the limit");
+    s.lock().log.extend((400..600).map(new));
+    wait("compacted", || snapshots(&dir) != first && e.status()[0].records == 602);
+    assert_eq!(e.status()[0].records, 602);
+    assert_eq!(hits(&e, "new-599").len(), 1);
+}
+
+#[test]
+fn a_pile_of_changes_is_saved_without_a_journal() {
+    let dir = TempDir::new();
+    let (e, _, s) = one_volume(&dir, false);
+    let deltas = || {
+        let names = std::fs::read_dir(&dir.0).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap());
+        names.filter(|n| n.ends_with(".delta")).count()
+    };
+    let new = |i: u64| Change::Upsert(entry(100 + i, 10, &format!("new-{i}.txt"), false));
+    s.lock().log.extend((0..60).map(new));
+    wait("applied", || hits(&e, "new-59").len() == 1);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(deltas(), 0, "a few changes wait for the shutdown");
+    s.lock().log.extend((60..200).map(new));
+    wait("saved while running", || deltas() == 1);
 }

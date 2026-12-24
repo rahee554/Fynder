@@ -22,17 +22,16 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Longest wait for changes before the worker looks at its housekeeping.
 const POLL: Duration = Duration::from_secs(30);
-/// Compact when what the delta holds exceeds a tenth of the volume, within these limits. An entry
-/// takes about 150 bytes, so the upper one keeps a drive below 15 MB while a build changes many
-/// files. Deleted records cost one bit each and weigh little.
-const COMPACT_MIN: usize = 50_000;
-const COMPACT_MAX: usize = 100_000;
+/// The most that a delta may hold is a tenth of the volume, within these limits: more is compacted,
+/// and a comparing scan that finds more becomes a full build at once. An entry takes about 150
+/// bytes, so the upper limit keeps a drive below 15 MB while a build changes many files. Deleted
+/// records cost one bit each and weigh little.
+const COMPACT_MIN: usize = if cfg!(test) { 500 } else { 50_000 };
+const COMPACT_MAX: usize = if cfg!(test) { 1_000 } else { 100_000 };
 /// Save the delta when the journal has moved this many bytes (it holds 32 MB by default).
 const SAVE_DISTANCE: i64 = 4 << 20;
 /// Without a journal: save the delta when this much has been added to it.
-const SAVE_PILE: usize = 10_000;
-/// A comparing scan gives up when more entries differ than this, or a tenth of the volume.
-const DIFF_BOUND: usize = if cfg!(test) { 500 } else { 200_000 };
+const SAVE_PILE: usize = if cfg!(test) { 100 } else { 10_000 };
 /// A share that keeps losing changes is rescanned after this wait, doubled each time up to the
 /// maximum. The first loss after a quiet period is rescanned at once.
 const BACKOFF: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 30_000 });
@@ -270,10 +269,7 @@ impl Engine {
         if forget {
             *v.state.write() = None;
             if let Ok(store) = Store::new(&self.config.lock().data_dir, v.info.key) {
-                if let (Some((base, seq)), _) = store.load() {
-                    drop(base);
-                    store.remove(seq);
-                }
+                store.remove_all();
             }
         }
     }
@@ -724,7 +720,7 @@ impl Worker {
         }
         let (result, scanned) = match &indexed {
             Some(st) => {
-                let mut sink = Compare::new(st, DIFF_BOUND.max(st.live() / 10));
+                let mut sink = Compare::new(st, delta_limit(st.live()));
                 let result = self.provider.scan(&mut sink, &progress, &token);
                 (result, sink.finish())
             }
@@ -785,6 +781,9 @@ impl Worker {
         }
         let Some(e) = error else {
             if own_scan {
+                // The index there is goes on answering until the next try. A volume that is gone
+                // fails that one with an error of its own.
+                self.set(if indexed { VolumeState::Ready } else { VolumeState::Offline });
                 self.wait(Duration::from_secs(30));
             }
             return;
@@ -953,7 +952,7 @@ impl Worker {
     fn housekeeping(&mut self) {
         let Some(st) = self.volume.state.read().clone() else { return };
         let heavy = st.slots.len() + st.patches.len() + st.dead_count / 8;
-        if heavy > (st.live() / 10).clamp(COMPACT_MIN, COMPACT_MAX) {
+        if heavy > delta_limit(st.live()) {
             let mut entries = Collector::default();
             st.export(&mut entries);
             drop(st);
@@ -980,6 +979,11 @@ impl Worker {
             (self.saved, self.saved_size, self.dirty) = (self.cursor, st.delta_size(), false);
         }
     }
+}
+
+/// See [`COMPACT_MIN`].
+fn delta_limit(records: usize) -> usize {
+    (records / 10).clamp(COMPACT_MIN, COMPACT_MAX)
 }
 
 /// Default folder for index files below a per-user data folder.

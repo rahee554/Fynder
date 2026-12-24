@@ -146,8 +146,19 @@ impl<'a> Compare<'a> {
     }
 
     fn open(&self, parent: u64) -> Run {
-        let node =
-            if parent == self.st.info.root_id { Some(0) } else { self.st.folder_by_id(&self.v, parent) };
+        let node = if parent == self.st.info.root_id {
+            Some(0)
+        } else {
+            // A walk lists a folder twice when it is moved meanwhile, and the index then has it
+            // twice. Which of the two holds these entries is only known once the whole scan has
+            // said which one is still there, so they are all kept for then.
+            let v = &self.v;
+            let mut folders = self.st.nodes_with(v, parent).filter(|&n| self.st.is_dir(v, n));
+            match (folders.next(), folders.next()) {
+                (Some(only), None) => Some(self.st.original(only)),
+                _ => None,
+            }
+        };
         match node {
             Some(node) if node < self.st.n() => {
                 let end = self.v.subtree(node as usize).end as u32;
@@ -320,8 +331,11 @@ impl Diff {
             .collect();
         let above = |id: u64| {
             dirs.get(&id).copied().or_else(|| {
-                let node = st.folder_by_id(&v, id)?;
-                let parent = st.current(st.parent(&v, st.current(node)?))?;
+                // Of two folders with one id, the one that the scan saw.
+                let mut folders = st.nodes_with(&v, id).filter(|&n| st.is_dir(&v, n));
+                let first = folders.next()?;
+                let node = std::iter::once(first).chain(folders).find(|&n| self.marked.get(n));
+                let parent = st.current(st.parent(&v, node.unwrap_or(first)))?;
                 Some(st.id(&v, parent))
             })
         };
@@ -371,6 +385,14 @@ impl Diff {
             .filter(|&n| n != 0 && !self.marked.get(n) && st.is_dir(v, n) == is_dir)
             .max_by_key(|&n| fit(n));
         let meta = (size, modified, raw & !flags::UNLISTED);
+        // Entries of a folder that the index has twice come here although nothing differs.
+        if let Some(node) = old.filter(|&n| st.parent(v, n) == parent && st.name(v, n) == name) {
+            let m = st.meta(v, node);
+            if (m.size, m.modified, m.flags) == meta {
+                self.marked.set(node);
+                return false;
+            }
+        }
         let slot = Slot::new(id, parent, name, &folded, meta, 0);
         let Some(node) = st.place(v, old, slot) else { return false };
         self.marked.set(node);

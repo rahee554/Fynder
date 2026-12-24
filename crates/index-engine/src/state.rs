@@ -303,11 +303,6 @@ impl State {
         self.nodes_with(v, id).collect()
     }
 
-    /// Original node number of the folder with this id.
-    pub(crate) fn folder_by_id(&self, v: &View, id: u64) -> Option<u32> {
-        self.nodes_with(v, id).find(|&n| self.is_dir(v, n)).map(|n| self.original(n))
-    }
-
     /// Every current node but the root.
     pub(crate) fn live_nodes(&self) -> impl Iterator<Item = u32> + '_ {
         let n = self.n();
