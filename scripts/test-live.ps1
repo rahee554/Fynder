@@ -142,6 +142,17 @@ public static class Desk {
         }, IntPtr.Zero);
         return found.ToArray();
     }
+    // Also windows that are never shown.
+    public static bool Has(int process, string cls) {
+        bool found = false;
+        EnumWindows((window, data) => {
+            int owner;
+            GetWindowThreadProcessId(window, out owner);
+            found = found || (owner == process && ClassOf(window).StartsWith(cls));
+            return !found;
+        }, IntPtr.Zero);
+        return found;
+    }
     // Windows of the runner that must not get keys. They belong to the system, so the hook sees none either.
     public static bool Intruder() {
         var front = Front();
@@ -269,9 +280,18 @@ function Press([string]$Keys) {
 function Write-Keys([string]$Text, [int]$Pause = 25) { Avoid-Intruder; [Desk]::Type($Text, $Pause) }
 function Double-Ctrl {
     Avoid-Intruder
-    foreach ($i in 1, 2) {
-        [Desk]::Key(0xA2, $false); Pause-For 40
-        [Desk]::Key(0xA2, $true); Pause-For 80
+    $before = "$([Desk]::Seen($fynder.Id))"
+    foreach ($try in 1..3) {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $times = foreach ($i in 1, 2) {
+            [Desk]::Key(0xA2, $false); Pause-For 40; $clock.ElapsedMilliseconds
+            [Desk]::Key(0xA2, $true); Pause-For 80; $clock.ElapsedMilliseconds
+        }
+        # A tap may take 300 ms and the pause 350 ms. A busy machine can make this script slower than that.
+        if ($times[0] -lt 250 -and $times[2] - $times[0] -lt 300 -and $times[3] - $times[1] -lt 300) { return }
+        Say "        taps too slow, ms: $times"
+        Pause-For 700
+        if ("$([Desk]::Seen($fynder.Id))" -ne $before) { return }
     }
 }
 
@@ -466,7 +486,11 @@ Use-Stage
 Shot 'before'
 $fynder = Start-Process $Exe -ArgumentList '--background' -PassThru -RedirectStandardError (Join-Path $Out "$Scenario-stderr.txt")
 $null = $fynder.Handle
-Pause-For 6000
+# The first start on a fresh machine can take long, until it is scanned for malware.
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$ready = Wait-Until 60 { $fynder.HasExited -or [Desk]::Has($fynder.Id, 'FynderInput-') }
+Say "        ready for keys after $($clock.ElapsedMilliseconds) ms$(if (-not $ready) { ': NOT READY' })"
+Pause-For 5000
 
 # ---- scenarios ----------------------------------------------------------------------------------------
 function Test-Open {
