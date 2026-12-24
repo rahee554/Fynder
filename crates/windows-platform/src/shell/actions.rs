@@ -25,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::cmdline::{self, CustomAction, CustomContext};
+use super::commands::system_dir;
 use super::recycle_sink::recycle_only;
 use super::{hwnd, is_removable_or_remote, wide, ComGuard, Pidl};
 
@@ -184,9 +185,11 @@ fn verify(target: &Target) -> Result<bool, ActionError> {
 pub(crate) fn valid_name(name: &str) -> Result<(), ActionError> {
     let base = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
     let device = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || (base.len() == 4
-            && (base.starts_with("COM") || base.starts_with("LPT"))
-            && base.ends_with(|c: char| c.is_ascii_digit()));
+        // Windows also takes the superscript digits as port numbers.
+        || base.strip_prefix("COM").or_else(|| base.strip_prefix("LPT")).is_some_and(|n| {
+            let mut n = n.chars();
+            n.next().is_some_and(|c| c.is_ascii_digit() || "¹²³".contains(c)) && n.next().is_none()
+        });
     if name.is_empty()
         || name.encode_utf16().count() > 255
         || name.contains(|c: char| c < ' ' || r#"\/:*?"<>|"#.contains(c))
@@ -680,8 +683,7 @@ fn terminal_command(dir: &Path, admin: bool, wt: Option<PathBuf>, system: &Path)
 }
 
 fn open_terminal(dir: &Path, admin: bool, owner: isize) -> Result<(), ActionError> {
-    let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into()))
-        .join("System32");
+    let system = system_dir();
     // An app execution alias: exists() would follow it and fail.
     let wt = std::env::var_os("LOCALAPPDATA")
         .map(|l| PathBuf::from(l).join(r"Microsoft\WindowsApps\wt.exe"))
@@ -709,8 +711,26 @@ mod tests {
             assert!(valid_name(good).is_ok(), "{good}");
         }
         for bad in [
-            "", ".", "..", "a.", "a ", "a\\b", "a/b", "a:b", "a\"b", "a\nb", "CON", "nul.txt", "Com1",
+            "",
+            ".",
+            "..",
+            "a.",
+            "a ",
+            "a\\b",
+            "a/b",
+            "a:b",
+            "a\"b",
+            "a\nb",
+            "CON",
+            "nul.txt",
+            "Com1",
             "LPT9 .x",
+            "COM¹",
+            "com².txt",
+            "COM³ .log",
+            "LPT¹",
+            "lpt².a.b",
+            "LPT³",
         ] {
             assert!(valid_name(bad).is_err(), "{bad:?}");
         }
@@ -792,7 +812,7 @@ mod tests {
 
     #[test]
     fn terminal_choice_and_quoting() {
-        let system = PathBuf::from(std::env::var_os("SystemRoot").expect("SystemRoot")).join("System32");
+        let system = system_dir();
         let text = |p: Vec<u16>| String::from_utf16_lossy(&p);
         let (p, a) = terminal_command(Path::new(r"C:\a;calc"), false, Some("wt.exe".into()), &system);
         assert_eq!((p, text(a)), (PathBuf::from("wt.exe"), r"-d C:\a\;calc".to_string()));

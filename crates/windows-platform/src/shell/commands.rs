@@ -19,7 +19,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 use super::actions::ActionError;
-use super::{hwnd, wide, ComGuard};
+use super::{from_wide, hwnd, wide, ComGuard};
 
 // Declared here: the crate does not enable the Shutdown and Power features of `windows`.
 #[link(name = "user32")]
@@ -35,8 +35,20 @@ fn last_error() -> ActionError {
     ActionError::Windows(windows::core::Error::from_thread())
 }
 
-fn system_dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into())).join("System32")
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
+}
+
+/// System32 as Windows reports it. `%SystemRoot%` is set by whoever started us.
+pub(crate) fn system_dir() -> PathBuf {
+    let mut buf = [0u16; 260];
+    // SAFETY: the size passed is the size of the buffer.
+    let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return PathBuf::from(r"C:\Windows\System32");
+    }
+    from_wide(&buf).into()
 }
 
 pub fn lock() -> Result<(), ActionError> {
