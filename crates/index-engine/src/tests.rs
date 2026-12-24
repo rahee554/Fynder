@@ -693,6 +693,12 @@ fn live_changes_restart_and_delta_file() {
     wait("live update", || hits(&e, "came-along") == [r"E:\papers\moved-in\came-along.txt"]);
     assert_eq!(hits(&e, "alpha"), [r"E:\papers\alpha.txt"], "a renamed folder takes its files along");
     assert_eq!(e.lookup(r"e:\PAPERS\beta.txt").unwrap().id.file, 12);
+    let id = |file| search_core::StableId { volume: 1, file };
+    let path = |i| e.lookup_id(i).map(|h| h.path);
+    assert_eq!(path(id(10)).as_deref(), Some(r"E:\papers"), "a renamed folder keeps its id");
+    assert_eq!(path(id(11)).as_deref(), Some(r"E:\papers\alpha.txt"));
+    assert_eq!(path(id(4242)), None);
+    assert_eq!(path(search_core::StableId { volume: 2, file: 10 }), None);
     let listed: Vec<String> = e.list_folder(r"E:\papers", 10).iter().map(|h| h.name().into()).collect();
     assert_eq!(listed, ["moved-in", "alpha.txt", "beta.txt"]);
     assert_eq!(e.lookup("E:").unwrap().path, r"E:\");
@@ -704,6 +710,7 @@ fn live_changes_restart_and_delta_file() {
     let e = engine(&dir);
     add(&e, "E:", 1, &s, true);
     wait("restart", || hits(&e, "beta").is_empty() && !hits(&e, "alpha").is_empty());
+    assert!(e.lookup_id(id(12)).is_none(), "deleted");
     assert_eq!(hits(&e, "came-along").len(), 1, "from the delta file");
     assert_eq!(s.lock().scans, 1);
     // A lost journal leads to a rescan, and old references stop resolving.

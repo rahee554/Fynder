@@ -147,6 +147,8 @@ impl Item {
 
     pub fn icon_key(&self, size: u32) -> Option<IconKey> {
         match &self.kind {
+            // Windows would give a folder; our own glyph stays.
+            Kind::Path { .. } if self.is_drive() => None,
             Kind::Path { path, is_dir, .. } => Some(IconKey::for_file(path, *is_dir, size)),
             Kind::App(app) => Some(IconKey::for_app(app, size)),
             _ => None,
@@ -180,6 +182,7 @@ impl Item {
             icon,
             badge: self.badge.into(),
             favorite: self.favorite,
+            group: self.section.into(),
             section: Default::default(),
             sections_above: 0,
         }
@@ -300,6 +303,8 @@ mod tests {
     fn rows_of_places() {
         let drive = Item::new(Kind::Path { path: "D:\\".into(), id: None, is_dir: true }, "Data (D:)", "");
         assert_eq!(drive.row_kind(), RowKind::Drive);
+        assert!(drive.icon_key(32).is_none(), "keeps the drawn glyph");
+        assert!(folder("a", 1, "").icon_key(32).is_some());
         assert_eq!(folder("a", 1, "").row_kind(), RowKind::Folder);
         let add = Item::new(Kind::Add(Box::new(folder("a", 1, ""))), "Add “a”", "C:\\a");
         assert_eq!(add.row_kind(), RowKind::Add);
@@ -307,5 +312,8 @@ mod tests {
         assert_ne!(add.key(), folder("a", 1, "").key());
         let row = Item { favorite: true, ..folder("a", 1, "") }.row(Color::default(), Image::default());
         assert!(row.favorite);
+        let listed = [folder("a", 1, places::FAVORITES), folder("b", 2, places::FAVORITES)];
+        let rows = rows(&listed, Color::default(), |_| Image::default());
+        assert_eq!((rows[1].section.as_str(), rows[1].group.as_str()), ("", places::FAVORITES));
     }
 }

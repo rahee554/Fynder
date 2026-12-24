@@ -6,7 +6,8 @@ use launcher_core::settings::{Settings, VolumeSetting};
 use launcher_core::LoadNote;
 use parking_lot::{Mutex, RwLock};
 use search_core::matcher::{self, Needle};
-use search_core::{text, StableId};
+use search_core::usage::UsageEntry;
+use search_core::{text, Hit, StableId};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -23,6 +24,7 @@ use windows_platform::{fs, sys};
 
 use crate::format;
 use crate::item::{app_id, Item};
+use crate::places;
 use crate::volumes;
 
 /// Something the windows may want to redraw for. Sent from worker threads.
@@ -89,6 +91,8 @@ pub struct Core {
     /// Held while drives are opened and closed, so only [`Core::sync_volumes`] and background jobs
     /// lock it. Everybody else reads `volumes`.
     mounted: Mutex<Vec<Mounted>>,
+    /// A thread looks for new drives.
+    looking: AtomicBool,
     volumes: RwLock<Vec<Mounted>>,
     /// False when the stored settings could not be read: they must not be overwritten.
     may_save: bool,
@@ -186,6 +190,7 @@ impl Core {
             history: Mutex::new(history),
             apps: RwLock::default(),
             mounted: Mutex::default(),
+            looking: AtomicBool::new(false),
             volumes: RwLock::default(),
             may_save: !matches!(note, LoadNote::Unreadable { .. }),
             start_problem,
@@ -287,9 +292,16 @@ impl Core {
 
     /// Runs a job that may block on a thread of its own.
     pub fn run(&self, name: &str, job: impl FnOnce() + Send + 'static) {
-        if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(job) {
+        self.start(name, job);
+    }
+
+    /// Like `run`. False: the job will never run.
+    pub fn start(&self, name: &str, job: impl FnOnce() + Send + 'static) -> bool {
+        let started = std::thread::Builder::new().name(name.into()).spawn(job);
+        if let Err(e) = &started {
             self.tell("Windows is out of resources", &e.to_string());
         }
+        started.is_ok()
     }
 
     /// A message for the user when no window is there to show it.
@@ -434,6 +446,8 @@ impl Core {
         if !self.may_save {
             return;
         }
+        // First, so that an older look at the drives never replaces a newer one.
+        let mut mounted = self.mounted.lock();
         let settings = self.settings();
         let mut found: Vec<(VolumeInfo, bool)> = fs::list_volumes().into_iter().map(|v| (v, false)).collect();
         for folder in &settings.index.extra_folders {
@@ -441,7 +455,6 @@ impl Core {
                 found.push((info, true));
             }
         }
-        let mut mounted = self.mounted.lock();
         let before: Vec<_> = mounted.iter().map(|m| (m.info.key, m.slot)).collect();
         // Gone drives stay, so that their last known content can still be found. Removed folders go.
         mounted.retain(|m| {
@@ -506,6 +519,25 @@ impl Core {
         drop(mounted);
         if changed {
             (self.notify)(Notice::Volumes);
+        }
+    }
+
+    /// Looks for drives whose letter was there before they could be read: BitLocker was unlocked or a
+    /// card was put into its reader, and Windows does not say so. `Notice::Volumes` follows if there are.
+    pub fn look_for_drives(self: &Arc<Self>) {
+        let offline = self.offline_slots();
+        let mut known = self.volumes();
+        known.retain(|m| m.slot.is_none_or(|s| !offline.contains(&s)));
+        if places::unknown(sys::drive_mask(), &known).is_empty() || self.looking.swap(true, Relaxed) {
+            return;
+        }
+        let core = self.clone();
+        let started = self.start("drives", move || {
+            core.sync_volumes();
+            core.looking.store(false, Relaxed);
+        });
+        if !started {
+            self.looking.store(false, Relaxed);
         }
     }
 
@@ -713,6 +745,23 @@ impl Core {
     pub fn move_favorite(&self, id: StableId, to: StableId) {
         self.history.lock().usage.move_favorite(id, to);
         self.history_dirty.store(true, Relaxed);
+    }
+
+    /// Where a remembered item is now. It keeps its id when it is renamed or its drive gets another
+    /// letter, and its path when it is made again. What changed is remembered.
+    pub fn locate(&self, e: &UsageEntry) -> Option<Hit> {
+        let at_path = self.engine.lookup(&e.path);
+        if at_path.as_ref().is_some_and(|h| h.id == e.id) {
+            return at_path;
+        }
+        let same_kind = at_path.filter(|h| h.is_dir() == e.is_dir);
+        // The bin is only in the index if the user took it off the exclusions.
+        let moved =
+            self.engine.lookup_id(e.id).filter(|h| !h.path.to_lowercase().contains(r":\$recycle.bin\"));
+        let hit = moved.or(same_kind)?;
+        self.history.lock().usage.found_again(e.id, hit.id, &hit.path);
+        self.history_dirty.store(true, Relaxed);
+        Some(hit)
     }
 
     /// An item that came from somewhere else than the index is looked up there first.

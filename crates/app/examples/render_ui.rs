@@ -77,6 +77,10 @@ impl<W: ComponentHandle> Stage<W> {
         });
         start.elapsed().as_secs_f64() * 1000.0
     }
+    fn picture(&mut self) -> Vec<Rgb8Pixel> {
+        self.draw_all();
+        self.pixels.clone()
+    }
     fn save(&mut self, dir: &Path, name: &str) {
         self.draw_all();
         let path = dir.join(format!("{name}.png"));
@@ -119,7 +123,8 @@ fn fit(stage: &mut Stage<LauncherWindow>) {
     stage.resize(640.0 * scale, stage.ui.get_wanted_height());
 }
 fn fit_bar(stage: &mut Stage<ExplorerBar>) {
-    stage.resize(440.0, stage.ui.get_wanted_height());
+    let scale = stage.ui.global::<Theme>().get_font_scale();
+    stage.resize(440.0 * scale, stage.ui.get_wanted_height());
 }
 
 fn hit_color<'a, W: ComponentHandle>(ui: &'a W) -> Hit
@@ -149,6 +154,7 @@ fn places_states(dir: &Path) {
         for scale in [1.0, 2.0] {
             let mut s = launcher(dark, scale, "");
             s.ui.set_scope("Places".into());
+            s.ui.set_goes_there(true);
             let hit = hit_color(&s.ui);
             set_rows(&mut s, places("", hit));
             s.save(dir, &format!("places-{name}@{scale}"));
@@ -173,8 +179,38 @@ fn places_states(dir: &Path) {
 
         let mut s = bar(dark, 1.0, "d", |h| places("d", h));
         s.ui.set_folder("Places".into());
+        s.ui.set_places_open(true);
         s.hold_ctrl();
         s.save(dir, &format!("places-bar-ctrl-{name}"));
+
+        let mut s = launcher(dark, 1.0, "");
+        s.ui.set_scope("Places".into());
+        set_rows(&mut s, many_drives(hit));
+        for _ in 0..12 {
+            s.key(Key::DownArrow);
+        }
+        s.save(dir, &format!("places-many-{name}"));
+        let mut s = bar(dark, 1.0, "", many_drives);
+        s.ui.set_folder("Places".into());
+        s.save(dir, &format!("places-many-bar-{name}"));
+
+        // The largest text size of the settings.
+        let mut s = launcher(dark, 1.0, "");
+        s.ui.global::<Theme>().set_font_scale(2.0);
+        s.ui.set_scope("Places".into());
+        let mut rows = places("", hit);
+        rows.iter_mut().for_each(|r| r.icon = icon(r.kind, &r.name, 64.0));
+        set_rows(&mut s, rows);
+        s.save(dir, &format!("places-text-200-{name}"));
+        let mut s = bar(dark, 1.0, "", |h| places("", h));
+        s.ui.global::<Theme>().set_font_scale(2.0);
+        s.ui.set_folder("Places".into());
+        let mut rows = places("", hit);
+        rows.iter_mut().for_each(|r| r.icon = icon(r.kind, &r.name, 32.0));
+        s.ui.set_rows(model(rows));
+        s.ui.invoke_results_updated(0);
+        fit_bar(&mut s);
+        s.save(dir, &format!("places-bar-text-200-{name}"));
 
         // Favorites in ordinary results carry a star.
         let mut s = launcher(dark, 1.0, "report");
@@ -596,6 +632,26 @@ fn places_checks() {
             assert_eq!(take(), "", "nothing to work on");
             s.chord(Key::Control, "b");
             assert_eq!(take(), "places");
+
+            // A renewed list stays where it is, another one starts at the top.
+            s.resize(640.0, 300.0);
+            s.ui.set_max_rows(4);
+            s.ui.set_rows(model(many_drives(None)));
+            s.ui.invoke_results_updated(0);
+            let top = s.picture();
+            for _ in 0..12 {
+                s.key(Key::DownArrow);
+            }
+            for _ in 0..2 {
+                s.key(Key::UpArrow);
+            }
+            let scrolled = s.picture();
+            assert!(scrolled != top);
+            s.ui.set_rows(model(many_drives(None)));
+            s.ui.invoke_results_renewed(10);
+            assert!(s.picture() == scrolled, "the list jumped");
+            s.ui.invoke_results_updated(0);
+            assert!(s.picture() == top);
             s.draw();
         }};
     }

@@ -465,8 +465,8 @@ fn history_item(core: &Core, e: &UsageEntry) -> Option<Item> {
     if e.id.volume == APP_VOLUME {
         return core.app_by_id(e.id).map(|app| Item::from_app(&app, &[]));
     }
-    // Deleted and renamed files drop out as soon as the index knows.
-    Some(Item::from_hit(&core.engine.lookup(&e.path)?, &[]))
+    // Deleted files drop out as soon as the index knows.
+    Some(Item::from_hit(&core.locate(e)?, &[]))
 }
 
 fn suggestions(core: &Core, s: &Settings) -> (Vec<Item>, Message) {

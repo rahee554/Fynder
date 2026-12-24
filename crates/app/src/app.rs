@@ -196,7 +196,7 @@ macro_rules! callbacks {
         let call = with.clone();
         w.on_activate(move |i, m| call(&|a| a.activate(&a.$field, i.max(0) as usize, m.clone())));
         let call = with.clone();
-        w.on_selection_changed(move |_| call(&|a| a.$field.state.borrow_mut().moved = true));
+        w.on_selection_changed(move |i| call(&|a| a.$field.state.borrow_mut().moved_to(i.max(0) as usize)));
         let call = with.clone();
         w.on_actions_requested(move |i| call(&|a| a.fill_actions(&a.$field, i.max(0) as usize)));
         let call = with.clone();
@@ -366,6 +366,9 @@ impl App {
     pub fn notice(&self, notice: Notice) {
         match notice {
             Notice::Status | Notice::Volumes => {
+                if matches!(notice, Notice::Volumes) {
+                    self.drives_changed();
+                }
                 self.refresh_summary();
                 if let Some(w) = self.settings_ui() {
                     w.volumes_changed();
@@ -555,7 +558,7 @@ impl App {
         let front = window::foreground();
         let behind = match window::explorer_in_front() {
             Some((top, _)) => Some(TypeTarget { host: TypeHost::Explorer, top, list: 0 }),
-            None if dialogs::is_file_dialog(front) => {
+            None if dialogs::can_navigate(front) => {
                 Some(TypeTarget { host: TypeHost::FileDialog, top: front, list: 0 })
             }
             None => None,
@@ -658,7 +661,10 @@ impl App {
             Surface::Launcher => {
                 let s = self.launcher.state.borrow();
                 let scope = if s.places.is_some() { Some(places::TITLE) } else { s.scope.as_deref() };
-                self.launcher.window.set_scope(format::folder_name(scope.unwrap_or_default()).into());
+                let w = &self.launcher.window;
+                w.set_scope(format::folder_name(scope.unwrap_or_default()).into());
+                w.set_places_open(s.places.is_some());
+                w.set_goes_there(s.go_there && s.behind.is_some());
             }
             Surface::Bar => self.bar_folder_changed(),
         }
@@ -777,6 +783,7 @@ impl App {
             None => s.scope.as_deref().or(s.folder.as_deref().filter(|_| !desktop)),
         };
         self.bar.window.set_folder(format::folder_name(folder.unwrap_or_default()).into());
+        self.bar.window.set_places_open(s.places.is_some());
     }
 
     // ---- hiding -------------------------------------------------------------------------------

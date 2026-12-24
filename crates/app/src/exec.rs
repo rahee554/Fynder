@@ -4,6 +4,7 @@ use launcher_core::commands::CommandId;
 use launcher_core::settings::{ActionScope, CustomAction as StoredAction};
 use std::path::{Path, PathBuf};
 use windows_platform::events::{TypeHost, TypeTarget};
+use windows_platform::explorer::ExplorerError;
 use windows_platform::shell::actions::{self, Action, Outcome, Target};
 use windows_platform::shell::apps;
 use windows_platform::shell::cmdline::preview_command_line;
@@ -197,29 +198,41 @@ pub fn open(core: &Core, item: &Item, context: &Context, how: Open) -> Result {
     }
 }
 
+/// Whether the window did nothing and a new one may open instead. After a timeout it may still get
+/// there, and the user would have two.
+fn did_nothing(e: ExplorerError) -> bool {
+    match e {
+        ExplorerError::NotFound | ExplorerError::Unsupported | ExplorerError::Os(_) => true,
+        ExplorerError::Timeout => false,
+    }
+}
+
 fn open_path(core: &Core, path: &Path, is_dir: bool, context: &Context, how: Open) -> Result {
     let target = Target::new(path, is_dir);
     // Explorer is told by name, so names that are not valid Unicode take the general way.
     let name = path.to_str();
     match (context.host, name, how) {
         (Some(h), Some(name), Open::Default | Open::Reveal) if h.host == TypeHost::FileDialog => {
-            let done = if is_dir && how == Open::Default {
-                core.explorer.navigate_dialog(h.top, name)
-            } else {
-                core.explorer.pick_file(h.top, name)
-            };
-            done.map_err(text)
+            if !is_dir || how == Open::Reveal {
+                return core.explorer.pick_file(h.top, name).map_err(text);
+            }
+            match core.explorer.navigate_dialog(h.top, name) {
+                // For example closed in the meantime.
+                Err(e) if did_nothing(e) => run(Action::Open, &target).map(|_| ()),
+                done => done.map_err(text),
+            }
         }
         (Some(h), Some(name), Open::Default) if h.host == TypeHost::Explorer && is_dir => {
             match core.explorer.navigate(h.top, name) {
                 Ok(_) => Ok(()),
-                Err(_) => run(Action::Open, &target).map(|_| ()),
+                Err(e) if did_nothing(e) => run(Action::Open, &target).map(|_| ()),
+                Err(e) => Err(text(e)),
             }
         }
         (Some(h), Some(name), Open::Reveal) if h.host == TypeHost::Explorer => {
             match core.explorer.select(h.top, name) {
-                Ok(()) => Ok(()),
-                Err(_) => run(Action::Reveal, &target).map(|_| ()),
+                Err(e) if did_nothing(e) => run(Action::Reveal, &target).map(|_| ()),
+                done => done.map_err(text),
             }
         }
         (_, Some(name), Open::Reveal) => match core.explorer.reveal(name) {
@@ -374,6 +387,14 @@ mod tests {
         );
         assert_eq!(split("notepad"), ("notepad".into(), String::new()));
         assert_eq!(split(r#""unclosed"#), (r#""unclosed"#.into(), String::new()));
+    }
+
+    #[test]
+    fn no_second_window_after_a_timeout() {
+        assert!(!did_nothing(ExplorerError::Timeout));
+        for e in [ExplorerError::NotFound, ExplorerError::Unsupported, ExplorerError::Os(-1)] {
+            assert!(did_nothing(e));
+        }
     }
 
     #[test]

@@ -105,9 +105,9 @@ Ctrl+B in the launcher or the Explorer bar replaces the results by **Places**: "
 - **Typing** filters by name, then by path. The order does not change with use. One letter that is a drive (`d` or `d:`) puts that drive on top, so `Ctrl+B`, `d`, `Enter` goes to D:.
 - **Enter** goes there: the Explorer window or the file dialog below follows. From the launcher too, because in a dialog the keyboard is often in the name field, where the bar does not start. Without such a window the folder opens in Explorer.
 - **Tab** limits the search to the folder or drive. What is opened from there still goes to the window below.
-- **Drives** show label, letter and free space. A drive that does not answer within 0.1 seconds is listed without it, and the row is completed later. Drives have no "Rename", "Recycle Bin" or favorite.
+- **Drives** show label, letter and free space. A drive that does not answer within 0.1 seconds is listed without it, and the row is completed later. A drive always has the drawn drive glyph, because its Windows icon would be the one of a folder. Drives have no "Rename", "Recycle Bin" or favorite.
 - **Ctrl+D** adds the selected file, folder or app to the favorites or removes it, in every list. Favorites carry a star, except below the heading "Favorites". The row "Add" at the end of that section takes the folder that Explorer shows; Enter is enough.
-- **Alt+Up, Alt+Down** move a favorite, in Places and in the blank launcher; "Move up" and "Move down" in the actions do the same. New favorites come last.
+- **Alt+Up, Alt+Down** move a favorite, in Places and in the blank launcher, while no text is typed; "Move up" and "Move down" in the actions do the same. New favorites come last.
 
 ## Keyboard
 Focus stays in the text field. Keys go through its `key-pressed`, so typing, IME and the text cursor keep working.

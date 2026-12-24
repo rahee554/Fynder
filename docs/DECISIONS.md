@@ -59,5 +59,8 @@
 - **One word:** a folder bookmark is a favorite. There is one store (the usage history file), one star and one key, Ctrl+D, as in browsers. Ctrl+B is their key for bookmarks too.
 - **Order of the user:** `UsageEntry.order` keeps the favorites in place whatever is opened. Favorites from 0.1.0 have no order: they come first, by path, as before. An older Fynder ignores the field.
 - **Places act on the window below, also from the launcher.** Ordinary launcher results still open on their own. In a dialog the keyboard is usually in the name field, where typing must not start a search, so the launcher is the way in.
-- **Free space** is asked on one thread per drive, never twice at once, because a sleeping disk or a dead server can take many seconds. The two Windows calls are in `app/src/places.rs` because this task did not own `windows-platform`; `windows-platform::sys` is the better place.
+- **Free space** is asked on one thread per drive, never twice at once, because a sleeping disk or a dead server can take many seconds. The call is `windows_platform::fs::volumes::free_space`.
+- **Favorites follow their folder.** The path is looked up first, then the stable id (`Engine::lookup_id`), so a renamed folder or another drive letter does not lose one. The new path is written back.
+- **No second window after a timeout.** The disk is asked before the job goes to the Explorer worker. If Explorer then does not answer in time, Fynder says so instead of opening a new window, because the first one may still get there.
+- **Drives that can not be read** (locked by BitLocker) are listed when they are built in, and opening one asks for the key. Empty card readers are left out. Windows does not say when such a drive becomes readable, so opening Places looks again in the background.
 - **Drives are no favorites:** they are always in the list, and the favorites store only holds what the index knows.

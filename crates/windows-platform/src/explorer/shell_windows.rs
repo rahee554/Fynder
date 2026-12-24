@@ -1,6 +1,6 @@
 //! Explorer windows and tabs through shell COM. Runs on the `ExplorerService` worker, never in the
 //! hook.
-use super::service::{ExplorerError, Result};
+use super::service::{in_time, ExplorerError, Result};
 use super::{paths, window};
 use crate::events::RawHwnd;
 use std::time::{Duration, Instant};
@@ -209,34 +209,36 @@ fn wait_until(deadline: Instant, mut done: impl FnMut() -> bool) -> bool {
     true
 }
 
-fn go(tab: &Tab, folder: &str, deadline: Instant) -> Result<NavigateMethod> {
+/// Starts the navigation and waits for it. The second value says whether the tab got there in time.
+fn go(tab: &Tab, folder: &str, deadline: Instant) -> Result<(NavigateMethod, bool)> {
     if tab.is_on(folder) {
-        return Ok(NavigateMethod::None);
+        return Ok((NavigateMethod::None, true));
     }
     let pidl = Pidl::parse(folder)?;
     let target = pidl.filesystem_path().ok_or(ExplorerError::NotFound)?;
+    in_time(deadline)?;
     // SAFETY: valid absolute PIDL, marshalled by the shell's proxy.
     let browsed = unsafe { tab.browser.BrowseObject(pidl.0, SBSP_SAMEBROWSER | SBSP_ABSOLUTE) };
     let method = if browsed.is_ok() {
         NavigateMethod::BrowseObject
     } else {
+        in_time(deadline)?;
         // SAFETY: the VARIANT owns its string and outlives the call.
         unsafe { tab.web.Navigate2(&VARIANT::from(target.as_str()), None, None, None, None)? };
         NavigateMethod::Navigate2
     };
     // Navigation is asynchronous.
-    if wait_until(deadline, || tab.is_on(&target)) {
-        Ok(method)
-    } else {
-        Err(ExplorerError::Timeout)
-    }
+    Ok((method, wait_until(deadline, || tab.is_on(&target))))
 }
 
+/// `folder` comes from [`directory`].
 pub(super) fn navigate(hwnd: RawHwnd, folder: &str, deadline: Instant) -> Result<NavigateMethod> {
-    let folder = directory(folder)?;
     let tab = active_tab(hwnd)?;
-    let method = go(&tab, &folder, deadline)?;
-    tab.focus();
+    let (method, arrived) = go(&tab, folder, deadline)?;
+    // A slow folder still opens in that window, only without the focus.
+    if arrived && in_time(deadline).is_ok() {
+        tab.focus();
+    }
     Ok(method)
 }
 
@@ -259,6 +261,7 @@ pub(super) fn selected_items(hwnd: RawHwnd) -> Result<Vec<String>> {
 fn select_in(tab: &Tab, path: &str, deadline: Instant) -> Result<()> {
     let pidl = Pidl::parse(path)?;
     let flags = (SVSI_SELECT.0 | SVSI_DESELECTOTHERS.0 | SVSI_ENSUREVISIBLE.0 | SVSI_FOCUSED.0) as u32;
+    in_time(deadline)?;
     tab.focus();
     // A freshly navigated view fills asynchronously, so repeat until the selection shows it.
     let selected = wait_until(deadline, || {
@@ -278,7 +281,7 @@ fn select_in(tab: &Tab, path: &str, deadline: Instant) -> Result<()> {
 }
 
 /// An existing item with a parent folder, as `(parent, path)`.
-fn item(path: &str) -> Result<(String, String)> {
+pub(super) fn item(path: &str) -> Result<(String, String)> {
     let path = paths::normalize(path);
     let parent = paths::split(&path).ok_or(ExplorerError::NotFound)?.0;
     if paths::is_absolute(&path) && std::fs::symlink_metadata(&path).is_ok() {
@@ -288,23 +291,26 @@ fn item(path: &str) -> Result<(String, String)> {
     }
 }
 
-pub(super) fn select(hwnd: RawHwnd, path: &str, deadline: Instant) -> Result<()> {
-    let (parent, path) = item(path)?;
+/// `parent` and `path` come from [`item`].
+pub(super) fn select(hwnd: RawHwnd, parent: &str, path: &str, deadline: Instant) -> Result<()> {
     let tab = active_tab(hwnd)?;
-    go(&tab, &parent, deadline)?;
-    select_in(&tab, &path, deadline)
+    if !go(&tab, parent, deadline)?.1 {
+        return Err(ExplorerError::Timeout);
+    }
+    select_in(&tab, path, deadline)
 }
 
-pub(super) fn reveal(path: &str, deadline: Instant) -> Result<()> {
-    let (parent, path) = item(path)?;
+/// `parent` and `path` come from [`item`].
+pub(super) fn reveal(parent: &str, path: &str, deadline: Instant) -> Result<()> {
     let open = list()?.into_iter().find(|w| {
         visible_tab(window::hwnd(w.hwnd)) == Some(w.tab)
-            && w.folder.as_deref().is_some_and(|f| paths::same(f, &parent))
+            && w.folder.as_deref().is_some_and(|f| paths::same(f, parent))
     });
     if let Some(open) = open {
-        return select_in(&active_tab(open.hwnd)?, &path, deadline);
+        return select_in(&active_tab(open.hwnd)?, path, deadline);
     }
-    let pidl = Pidl::parse(&path)?;
+    let pidl = Pidl::parse(path)?;
+    in_time(deadline)?;
     // SAFETY: with no child list the call selects the item `pidl` names in its parent.
     unsafe { SHOpenFolderAndSelectItems(pidl.0, None, 0)? };
     Ok(())

@@ -11,8 +11,9 @@ use index_engine::provider::{VolumeInfo, SYNTHETIC_ID};
 use search_core::text::fold;
 use windows::core::PCWSTR;
 use windows::Win32::Storage::FileSystem::{
-    GetDriveTypeW, GetFileInformationByHandle, GetLogicalDrives, GetVolumeInformationByHandleW,
-    GetVolumeInformationW, GetVolumeNameForVolumeMountPointW, BY_HANDLE_FILE_INFORMATION,
+    GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle, GetLogicalDrives,
+    GetVolumeInformationByHandleW, GetVolumeInformationW, GetVolumeNameForVolumeMountPointW,
+    BY_HANDLE_FILE_INFORMATION,
 };
 
 use super::filter::{fnv1a, FNV_SEED};
@@ -143,6 +144,22 @@ pub fn list_volumes() -> Vec<VolumeInfo> {
     (0..26u8).filter(|i| mask & (1 << i) != 0).filter_map(|i| drive(char::from(b'A' + i))).collect()
 }
 
+/// Whether `X:` is a built-in disk, also one that can not be read, such as a locked one.
+pub fn is_fixed_drive(root: &str) -> bool {
+    drive_type(&format!("{root}\\")) == DRIVE_FIXED
+}
+
+/// Free and total bytes of a drive (`X:`). Blocks for as long as the disk or the server needs, which can
+/// be many seconds.
+pub fn free_space(root: &str) -> Option<(u64, u64)> {
+    let _quiet = QuietErrors::new();
+    let path = wide(&format!("{root}\\"));
+    let (mut free, mut total) = (0, 0);
+    // SAFETY: NUL terminated and alive for the call, which writes into locals.
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(path.as_ptr()), Some(&mut free), Some(&mut total), None) }.ok()?;
+    (total > 0).then_some((free, total))
+}
+
 /// `E:/Shared/` and `\\?\UNC\nas\media` become `E:\Shared` and `\\nas\media`.
 fn normalize(path: &str) -> io::Result<String> {
     let p = path.replace('/', "\\");
@@ -200,6 +217,16 @@ mod tests {
     use super::*;
     use index_engine::provider::{EntrySink, Exclusions, Provider, RawEntry};
     use search_core::CancelToken;
+
+    #[test]
+    fn the_system_drive_is_fixed_and_has_a_size() {
+        let root = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+        let (free, total) = free_space(&root).expect("the system drive answers");
+        assert!(free <= total && total > 0);
+        assert!(is_fixed_drive(&root));
+        assert_eq!(free_space("?:"), None);
+        assert!(!is_fixed_drive("?:"));
+    }
 
     #[test]
     fn network_drives_have_stable_distinct_keys() {

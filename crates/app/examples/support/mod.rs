@@ -98,7 +98,7 @@ thread_local! {
 /// Stand-ins for shell icons: a folder, an app tile, or a sheet with a coloured label. Drawn in the
 /// exact pixel size with 4x4 samples per pixel; `size` is in logical px.
 pub fn icon(kind: RowKind, name: &str, size: f32) -> Image {
-    if matches!(kind, RowKind::Command | RowKind::Web | RowKind::Calculator | RowKind::Add) {
+    if matches!(kind, RowKind::Command | RowKind::Web | RowKind::Calculator | RowKind::Add | RowKind::Drive) {
         return Image::default();
     }
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
@@ -120,8 +120,6 @@ pub fn icon(kind: RowKind, name: &str, size: f32) -> Image {
             x >= x0 && x < x1 && y >= y0 && y < y1 && dx * dx + dy * dy <= r * r
         };
         match kind {
-            RowKind::Drive if inside(44.0, 36.0, 50.0, 42.0, 3.0) => Some([88, 196, 120]),
-            RowKind::Drive if inside(4.0, 26.0, 60.0, 50.0, 5.0) => Some([156, 166, 180]),
             RowKind::Folder if inside(4.0, 20.0, 60.0, 54.0, 4.0) => Some([247, 205, 104]),
             RowKind::Folder if inside(4.0, 12.0, 30.0, 30.0, 4.0) => Some([222, 168, 58]),
             RowKind::App if inside(20.0, 20.0, 44.0, 44.0, 5.0) => Some([255, 255, 255]),
@@ -273,7 +271,7 @@ pub fn places(query: &str, hit: Hit) -> Vec<ResultRow> {
                 vec![
                     r(RowKind::Folder, "Northwind", r"D:\Clients"),
                     r(RowKind::Folder, "Documents", r"C:\Users\sam"),
-                    r(RowKind::Add, "Add “tracker”", r"D:\Projects\tracker"),
+                    r(RowKind::Add, "Add “tracker” to favorites", r"D:\Projects\tracker"),
                     r(RowKind::Drive, "Local disk (C:)", "88 GB free of 476 GB"),
                     r(RowKind::Drive, "Data (D:)", "412 GB free of 1.8 TB"),
                     r(RowKind::Drive, "Media (E:)", "1.1 TB free of 3.6 TB"),
@@ -287,6 +285,18 @@ pub fn places(query: &str, hit: Hit) -> Vec<ResultRow> {
             rows
         }
     }
+}
+
+/// A PC with every letter in use, and one very long label.
+pub fn many_drives(hit: Hit) -> Vec<ResultRow> {
+    let drive = |l: char| {
+        let label =
+            if l == 'C' { "Northwind archive 2019 to 2026, do not disconnect while copying" } else { "Data" };
+        row(RowKind::Drive, &format!("{label} ({l}:)"), "412 GB free of 1.8 TB", "", hit)
+    };
+    let mut rows: Vec<ResultRow> = ('A'..='Z').map(drive).collect();
+    rows[2].badge = "Offline".into();
+    sectioned(rows, &[("Drives", 26)])
 }
 
 /// For a folder below the heading "Favorites".

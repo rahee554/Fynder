@@ -29,6 +29,8 @@ export struct ResultRow {
     badge: string,
     /// Draws a star at the right. Leave it out below the heading `Favorites`.
     favorite: bool,
+    /// The heading this row is below, for screen readers.
+    group: string,
     /// Heading above this row; only set on the first row of a section.
     section: string,
     /// Number of headings at or above this row (0 when the list has none).

@@ -279,6 +279,27 @@ impl UsageStore {
         }
     }
 
+    /// The item is now at `path`, or was made again there with a new id.
+    pub fn found_again(&mut self, id: StableId, now: StableId, path: &str) {
+        if path.len() > MAX_PATH_BYTES {
+            return;
+        }
+        let Some(i) = self.position(id) else { return };
+        if let Some(k) = self.position(now).filter(|&k| k != i) {
+            // Known under both ids: one entry is enough.
+            let (favorite, order) = (self.entries[i].favorite, self.entries[i].order);
+            let other = &mut self.entries[k];
+            if favorite && !other.favorite {
+                (other.favorite, other.order) = (true, order);
+            }
+            path.clone_into(&mut other.path);
+            self.entries.swap_remove(i);
+            return;
+        }
+        self.entries[i].id = now;
+        path.clone_into(&mut self.entries[i].path);
+    }
+
     /// Moves a favorite to the place of another one; those in between make room.
     pub fn move_favorite(&mut self, id: StableId, to: StableId) {
         let mut order = self.favorite_order();
@@ -467,6 +488,27 @@ mod tests {
         s.clear_history();
         s.set_favorite(id(1), "", true, false);
         assert_eq!(order(&s), [4, 3, 2]);
+    }
+
+    #[test]
+    fn favorites_follow_their_folder() {
+        let mut s = UsageStore::new();
+        s.set_favorite(id(1), "E:\\a", true, true);
+        s.set_favorite(id(2), "E:\\b", true, true);
+        let list =
+            |s: &UsageStore| s.favorites().iter().map(|e| (e.id.file, e.path.clone())).collect::<Vec<_>>();
+        s.found_again(id(1), id(1), "F:\\renamed");
+        assert_eq!(list(&s), [(1, "F:\\renamed".into()), (2, "E:\\b".into())]);
+        // Deleted and made again.
+        s.found_again(id(2), id(7), "E:\\b");
+        assert_eq!(list(&s)[1], (7, "E:\\b".into()));
+        // The new one was already opened: the favorite moves over and keeps its place.
+        open(&mut s, 9, "", NOW);
+        s.found_again(id(1), id(9), "F:\\renamed");
+        assert_eq!(list(&s), [(9, "F:\\renamed".into()), (7, "E:\\b".into())]);
+        assert_eq!(s.entries().len(), 2);
+        s.found_again(id(50), id(51), "x");
+        assert_eq!(s.entries().len(), 2);
     }
 
     #[test]

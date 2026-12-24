@@ -19,7 +19,7 @@ export component RowIcon inherits Rectangle {
         accessible-role: none;
     }
     if source.width == 0: Icon {
-        size: root.size > 24px ? 20px : root.size;
+        size: root.size > 24px * Theme.font-scale ? 20px * Theme.font-scale : root.size;
         color: root.ink;
         name: kind == RowKind.folder ? IconName.folder
             : kind == RowKind.drive ? IconName.drive
@@ -229,7 +229,12 @@ export component ResultList inherits Rectangle {
         else if (delta == 1 && root.selected == rows.length - 1) { select(0); }
         else { select(root.selected + delta); }
     }
-    /// Call after the model changed.
+    /// Call after the model got a changed version of the same list: it moves only if it has to.
+    public function renew(index: int) {
+        root.scroll = clamp(root.scroll, 0px, max(0px, root.content-h - root.view-h));
+        select(index);
+    }
+    /// Call after the model got another list.
     public function reset(index: int) {
         root.scroll = 0px;
         select(index);

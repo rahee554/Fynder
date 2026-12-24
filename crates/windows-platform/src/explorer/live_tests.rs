@@ -132,11 +132,12 @@ fn drive_dialog(save: bool, title: &'static str) {
     let _close = Close(hwnd);
     std::thread::sleep(Duration::from_millis(500));
 
-    dialogs::navigate_dialog(hwnd, &sub).expect("navigate");
+    let service = ExplorerService::start().expect("service");
+    service.navigate_dialog(hwnd, &sub).expect("navigate");
     let folder = eventually("the folder", || dialogs::current_folder(hwnd));
     assert!(super::paths::same(&folder, &sub), "{folder}");
-    dialogs::pick_file(hwnd, &format!(r"{sub}\target.txt")).expect("pick");
-    dialogs::navigate_dialog(hwnd, &tree.path()).expect("navigate keeps the name");
+    service.pick_file(hwnd, &format!(r"{sub}\target.txt")).expect("pick");
+    service.navigate_dialog(hwnd, &tree.path()).expect("navigate keeps the name");
     // SAFETY: plain query.
     assert!(unsafe { IsWindow(Some(window::hwnd(hwnd))) }.as_bool(), "dialog was confirmed");
 

@@ -1,12 +1,15 @@
 //! The list behind Ctrl+B: favorite folders, drives and recent folders.
+use index_engine::VolumeInfo;
 use parking_lot::{Condvar, Mutex};
 use search_core::matcher;
 use search_core::query::{Term, TermKind};
 use search_core::text::fold;
 use search_core::usage::UsageEntry;
+use search_core::Hit;
 use std::cmp::Reverse;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use windows_platform::fs::volumes::{free_space, is_fixed_drive};
 use windows_platform::sys;
 
 use crate::app::on_ui;
@@ -21,6 +24,7 @@ pub const FAVORITES: &str = "Favorites";
 const DRIVES: &str = "Drives";
 const RECENT: &str = "Recent folders";
 const MAX_RECENT: usize = 8;
+const MAX_FAVORITES: usize = 50;
 
 // ---- free space -------------------------------------------------------------------------------
 
@@ -41,27 +45,6 @@ static ANSWERED: Condvar = Condvar::new();
 /// Most drives answer within a millisecond; the others are filled in later.
 const PATIENCE: Duration = Duration::from_millis(100);
 
-#[link(name = "kernel32")]
-extern "system" {
-    fn GetDiskFreeSpaceExW(path: *const u16, free: *mut u64, total: *mut u64, all_free: *mut u64) -> i32;
-    fn SetThreadErrorMode(mode: u32, old: *mut u32) -> i32;
-}
-
-/// Blocks for as long as the drive needs. Only for a thread that ends afterwards, because it switches
-/// off the "insert a disk" dialog for it.
-fn space_of(root: &str) -> Option<Space> {
-    const SEM_FAILCRITICALERRORS: u32 = 1;
-    let path: Vec<u16> = format!("{root}\\").encode_utf16().chain([0]).collect();
-    let (mut free, mut total) = (0, 0);
-    // SAFETY: the path ends with NUL and outlives the calls, the results go into locals, and a null
-    // pointer is allowed for what is not wanted.
-    let done = unsafe {
-        SetThreadErrorMode(SEM_FAILCRITICALERRORS, std::ptr::null_mut());
-        GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, std::ptr::null_mut())
-    };
-    (done != 0 && total > 0).then_some((free, total))
-}
-
 /// Asks all drives for their free space. The list that is on screen follows when one answers late.
 pub fn measure(core: &Core) {
     for drive in drives(core) {
@@ -74,8 +57,9 @@ pub fn measure(core: &Core) {
             }
             m.asking.push((root.clone(), !drive.info.network));
         }
-        core.run("free space", move || {
-            let space = space_of(&root);
+        let name = root.clone();
+        let started = core.start("free space", move || {
+            let space = free_space(&root);
             let late = {
                 let mut m = METER.lock();
                 let waited = m.asking.iter().any(|(r, wait)| *r == root && *wait);
@@ -89,6 +73,9 @@ pub fn measure(core: &Core) {
                 on_ui(|app| app.places_changed());
             }
         });
+        if !started {
+            METER.lock().asking.retain(|(r, _)| *r != name);
+        }
     }
 }
 
@@ -114,7 +101,32 @@ fn drives(core: &Core) -> Vec<Mounted> {
     found.reverse();
     found.sort_by_key(|m| (m.info.root.to_uppercase(), gone(m)));
     found.dedup_by(|a, b| a.info.root.eq_ignore_ascii_case(&b.info.root));
+    // A locked disk opens the question for its key; an empty card reader is only in the way.
+    let locked = unknown(sys::drive_mask(), &found).into_iter().filter(|root| is_fixed_drive(root));
+    found.extend(locked.map(unread).collect::<Vec<_>>());
+    found.sort_by_key(|m| m.info.root.to_uppercase());
     found
+}
+
+/// Letters (`X:`) in use that none of these volumes has.
+pub fn unknown(mask: u32, volumes: &[Mounted]) -> Vec<String> {
+    let used = |root: &String| volumes.iter().any(|m| m.info.root.eq_ignore_ascii_case(root));
+    let letters = ('A'..='Z').map(|l| format!("{l}:")).filter(|root| is_there(mask, root));
+    letters.filter(|root| !used(root)).collect()
+}
+
+/// A drive that Windows has a letter for but can not read.
+fn unread(root: String) -> Mounted {
+    let info = VolumeInfo {
+        key: 0,
+        root_id: 0,
+        root,
+        label: String::new(),
+        file_system: String::new(),
+        removable: false,
+        network: false,
+    };
+    Mounted { info, slot: None, extra: false }
 }
 
 fn is_there(mask: u32, root: &str) -> bool {
@@ -171,6 +183,10 @@ impl Wanted {
         u8::from(self.words.iter().all(somewhere))
     }
 
+    fn fits(&self, item: &Item) -> bool {
+        self.grade(&item.name, item.path().and_then(|p| p.to_str()).unwrap_or("")) > 0
+    }
+
     fn picks(&self, drive: &Item) -> bool {
         let root = drive.path().and_then(|p| p.to_str()).and_then(|p| p.chars().next());
         self.letter.is_some() && self.letter == root.map(|c| c.to_ascii_uppercase())
@@ -219,24 +235,21 @@ pub fn list(core: &Core, r: &Request) -> (Vec<Item>, Message) {
     let (favorites, recent) = core.with_history(|h| {
         let folders = |list: Vec<&UsageEntry>| {
             let fits = |e: &&UsageEntry| e.is_dir && e.id.volume != APP_VOLUME;
-            list.into_iter().filter(fits).map(|e| (e.path.clone(), e.favorite)).collect::<Vec<_>>()
+            list.into_iter().filter(fits).cloned().collect::<Vec<_>>()
         };
         (folders(h.usage.favorites()), folders(h.usage.recent(200, format::now())))
     });
-    // Folders that were deleted or renamed drop out as soon as the index knows.
-    let look_up = |path: &str| core.engine.lookup(path).filter(|h| h.is_dir());
-    let item = |path: &str| look_up(path).map(|h| Item::found(&h, &[], &offline)).filter(|i| !i.is_drive());
-    let recent = recent
-        .iter()
-        .filter(|(path, favorite)| !favorite && wanted.grade(format::folder_name(path), path) > 0)
-        .filter_map(|(path, _)| item(path))
-        .take(MAX_RECENT);
-    let favorites: Vec<Item> = favorites.iter().filter_map(|(path, _)| item(path)).collect();
+    let folder = |h: Hit| Some(Item::found(&h, &[], &offline)).filter(|i| i.is_dir() && !i.is_drive());
+    // Deleted folders drop out as soon as the index knows.
+    let fitting = |e: &UsageEntry| core.locate(e).and_then(folder).filter(|i| wanted.fits(i));
+    let recent = recent.iter().filter(|e| !e.favorite).filter_map(fitting).take(MAX_RECENT).collect();
+    let favorites = favorites.iter().filter_map(fitting).take(MAX_FAVORITES).collect();
     // The folder in the window behind, unless it is one already.
     let here = r.scope.as_deref().or(r.folder.as_deref());
-    let add = here.and_then(item).filter(|i| !core.is_favorite(i)).map(|i| {
+    let add = here.and_then(|path| core.engine.lookup(path)).and_then(folder);
+    let add = add.filter(|i| !core.is_favorite(i)).map(|i| {
         let detail = i.path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        Item::new(Kind::Add(Box::new(i.clone())), format!("Add “{}”", i.name), detail)
+        Item::new(Kind::Add(Box::new(i.clone())), format!("Add “{}” to favorites", i.name), detail)
     });
     let space = known_space();
     let drives = drives(core)
@@ -250,7 +263,7 @@ pub fn list(core: &Core, r: &Request) -> (Vec<Item>, Message) {
             item
         })
         .collect();
-    let items = arrange(&wanted, favorites, add, drives, recent.collect());
+    let items = arrange(&wanted, favorites, add, drives, recent);
     let mut message = Message::default();
     if items.is_empty() {
         message.title = "No matches".into();
@@ -262,7 +275,6 @@ pub fn list(core: &Core, r: &Request) -> (Vec<Item>, Message) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use index_engine::VolumeInfo;
 
     fn folder(path: &str) -> Item {
         let (parent, name) = path.rsplit_once('\\').unwrap();
@@ -270,21 +282,14 @@ mod tests {
     }
 
     fn drive(root: &str, label: &str, space: Option<Space>) -> Item {
-        let info = VolumeInfo {
-            key: 1,
-            root_id: 5,
-            root: root.into(),
-            label: label.into(),
-            file_system: "NTFS".into(),
-            removable: false,
-            network: false,
-        };
-        drive_item(&Mounted { info, slot: None, extra: false }, space)
+        let mut drive = unread(root.into());
+        drive.info.label = label.into();
+        drive_item(&drive, space)
     }
 
     fn names(text: &str) -> Vec<String> {
         let favorites = vec![folder(r"D:\Clients\Northwind"), folder(r"C:\Users\sam\Documents")];
-        let add = Item::new(Kind::Add(Box::new(folder(r"D:\new"))), "Add “new”", r"D:\new");
+        let add = Item::new(Kind::Add(Box::new(folder(r"D:\new"))), "Add “new” to favorites", r"D:\new");
         let drives = vec![drive("C:", "", None), drive("D:", "Data", None), drive("E:", "Media", None)];
         let recent = vec![folder(r"D:\Clients\Northwind"), folder(r"E:\Media\Northern lights")];
         let items = arrange(&Wanted::new(text), favorites, Some(add), drives, recent);
@@ -296,7 +301,7 @@ mod tests {
         let all = [
             "Northwind",
             "Documents",
-            "Add “new”",
+            "Add “new” to favorites",
             "Local disk (C:)",
             "Data (D:)",
             "Media (E:)",
@@ -346,10 +351,10 @@ mod tests {
     }
 
     #[test]
-    fn the_system_drive_has_a_size() {
-        let root = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
-        let (free, total) = space_of(&root).expect("the system drive answers");
-        assert!(free <= total && total > 0);
-        assert_eq!(space_of("?:"), None);
+    fn letters_without_a_volume_are_noticed() {
+        let known = [unread("C:".into()), unread("e:".into()), unread(r"\\nas\x".into())];
+        assert_eq!(unknown(0b11100, &known), ["D:"]);
+        assert!(unknown(0b10100, &known).is_empty());
+        assert_eq!(drive_item(&unread("X:".into()), None).name, "Local disk (X:)");
     }
 }

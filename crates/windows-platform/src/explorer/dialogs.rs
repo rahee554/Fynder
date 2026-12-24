@@ -1,9 +1,9 @@
 //! Quick Switch in standard open/save dialogs. Uses window messages and one Ctrl+L, so every call
-//! is bounded; prefer the `ExplorerService` wrappers from the UI thread. Nothing here presses Open or
-//! Save.
+//! is bounded; what changes a dialog goes through the `ExplorerService`. Nothing here presses Open
+//! or Save.
 use super::paths;
-use super::service::{ExplorerError, Result};
-use super::shell_windows::{directory, ExplorerWindow};
+use super::service::{in_time, ExplorerError, Result};
+use super::shell_windows::ExplorerWindow;
 use super::window::{self, Class, Node};
 use crate::events::RawHwnd;
 use std::time::{Duration, Instant};
@@ -85,6 +85,11 @@ pub fn is_file_dialog(hwnd: RawHwnd) -> bool {
     inspect(hwnd).is_some()
 }
 
+/// Whether `navigate_dialog` can work: old-style dialogs have no address bar.
+pub fn can_navigate(hwnd: RawHwnd) -> bool {
+    inspect(hwnd).is_some_and(|(kind, _)| kind == Kind::Modern)
+}
+
 fn folder_of(nodes: &[Node]) -> Option<String> {
     let crumb = window::hwnd(nodes[breadcrumb(nodes)?].hwnd);
     paths::in_caption(&window::text(crumb)?)
@@ -163,18 +168,20 @@ fn held(vk: VIRTUAL_KEY) -> bool {
 }
 
 /// Sends Ctrl+L to the dialog, which turns its breadcrumb into an edit.
-fn activate_address_bar(top: HWND) -> Result<()> {
+fn activate_address_bar(top: HWND, deadline: Instant) -> Result<()> {
     // The user may still hold Ctrl+G or similar; wait so the chord is exactly Ctrl+L.
     let released = wait_for(Duration::from_millis(700), || {
         (![VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].into_iter().any(held)).then_some(())
     });
     released.ok_or(ExplorerError::Timeout)?;
+    in_time(deadline)?;
     // SAFETY: plain window calls; UIPI makes them fail for elevated dialogs.
     let front = unsafe {
         let _ = SetForegroundWindow(top);
         wait_for(Duration::from_millis(200), || (GetForegroundWindow() == top).then_some(()))
     };
     front.ok_or(ExplorerError::Unsupported)?;
+    in_time(deadline)?;
     let l = VIRTUAL_KEY(u16::from(b'L'));
     let chord = [key(VK_CONTROL, false), key(l, false), key(l, true), key(VK_CONTROL, true)];
     // SAFETY: the array and element size match.
@@ -187,9 +194,9 @@ fn activate_address_bar(top: HWND) -> Result<()> {
 }
 
 /// Navigates a modern file dialog through its address bar. The file name field is left as the user
-/// had it. Old-style and custom dialogs are `Unsupported`.
-pub fn navigate_dialog(hwnd: RawHwnd, folder: &str) -> Result<()> {
-    let folder = directory(folder)?;
+/// had it. Old-style and custom dialogs are `Unsupported`; after `Timeout` it may still get there.
+/// `folder` comes from `shell_windows::directory`.
+pub(super) fn navigate_dialog(hwnd: RawHwnd, folder: &str, deadline: Instant) -> Result<()> {
     let (kind, nodes) = inspect(hwnd).ok_or(ExplorerError::Unsupported)?;
     if kind != Kind::Modern {
         return Err(ExplorerError::Unsupported);
@@ -199,28 +206,32 @@ pub fn navigate_dialog(hwnd: RawHwnd, folder: &str) -> Result<()> {
     if unsafe { IsHungAppWindow(top) }.as_bool() {
         return Err(ExplorerError::Timeout);
     }
-    if folder_of(&nodes).is_some_and(|f| paths::same(&f, &folder)) {
+    if folder_of(&nodes).is_some_and(|f| paths::same(&f, folder)) {
         return Ok(());
     }
     let name_field = file_name_edit(&nodes).map(|i| window::hwnd(nodes[i].hwnd));
     let name = name_field.and_then(window::text);
 
-    activate_address_bar(top)?;
+    activate_address_bar(top, deadline)?;
     let edit = wait_for(Duration::from_millis(600), || focused_address_edit(top))
         .ok_or(ExplorerError::Unsupported)?;
-    let holds_folder = window::set_text(edit, &folder)
+    let holds_folder = window::set_text(edit, folder)
         && window::text(edit).is_some_and(|t| t == folder)
         && focused_address_edit(top) == Some(edit);
     if !holds_folder {
         window::send_key(edit, VK_ESCAPE.0);
         return Err(ExplorerError::Unsupported);
     }
+    if let Err(late) = in_time(deadline) {
+        window::send_key(edit, VK_ESCAPE.0);
+        return Err(late);
+    }
     if !window::send_key(edit, VK_RETURN.0) {
         return Err(ExplorerError::Timeout);
     }
     // The bar leaves edit mode once it has navigated.
     wait_for(Duration::from_millis(600), || (focused_address_edit(top) != Some(edit)).then_some(()))
-        .ok_or(ExplorerError::Unsupported)?;
+        .ok_or(ExplorerError::Timeout)?;
 
     if let (Some(field), Some(name)) = (name_field, name) {
         if window::text(field).is_some_and(|now| now != name) {
@@ -230,16 +241,16 @@ pub fn navigate_dialog(hwnd: RawHwnd, folder: &str) -> Result<()> {
     Ok(())
 }
 
-/// Navigates to the file's folder and puts its name into the file name field. The user presses Open
-/// or Save.
-pub fn pick_file(hwnd: RawHwnd, path: &str) -> Result<()> {
-    let (parent, leaf) = paths::split(path).ok_or(ExplorerError::NotFound)?;
+/// Navigates to the file's folder `parent` and puts its name into the file name field. The user
+/// presses Open or Save.
+pub(super) fn pick_file(hwnd: RawHwnd, parent: &str, leaf: &str, deadline: Instant) -> Result<()> {
     // Refuse before moving the dialog if there is nowhere to put the name.
     let (_, nodes) = inspect(hwnd).ok_or(ExplorerError::Unsupported)?;
     let field = file_name_edit(&nodes).ok_or(ExplorerError::Unsupported)?;
     let field = window::hwnd(nodes[field].hwnd);
-    navigate_dialog(hwnd, &parent)?;
-    if window::set_text(field, &leaf) && window::text(field).is_some_and(|t| t == leaf) {
+    navigate_dialog(hwnd, parent, deadline)?;
+    in_time(deadline)?;
+    if window::set_text(field, leaf) && window::text(field).is_some_and(|t| t == leaf) {
         Ok(())
     } else {
         Err(ExplorerError::Unsupported)

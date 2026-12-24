@@ -1,6 +1,6 @@
 //! One worker thread for everything that can block on another process.
-use super::dialogs;
 use super::shell_windows::{self as shell, ExplorerWindow, NavigateMethod};
+use super::{dialogs, paths};
 use crate::events::RawHwnd;
 use crossbeam_channel::{bounded, Sender};
 use std::fmt;
@@ -42,6 +42,15 @@ impl From<windows::core::Error> for ExplorerError {
 }
 
 pub type Result<T> = std::result::Result<T, ExplorerError>;
+
+/// Nothing may be started for a caller who has given up: it would happen out of the blue.
+pub(super) fn in_time(deadline: Instant) -> Result<()> {
+    if Instant::now() < deadline {
+        Ok(())
+    } else {
+        Err(ExplorerError::Timeout)
+    }
+}
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -119,16 +128,19 @@ impl ExplorerService {
         self.call(TIMEOUT, |_| Ok(dialogs::dialog_targets(&shell::list()?)))
     }
 
-    /// Navigates the visible tab of `hwnd` and focuses its file list.
+    /// Navigates the visible tab of `hwnd` and focuses its file list. `Ok` once it is on its way.
+    ///
+    /// This and the calls below first look at the disk, on the thread of the caller: a disk that wakes
+    /// up takes seconds and must neither use up the timeout nor hold up the worker.
     pub fn navigate(&self, hwnd: RawHwnd, folder: &str) -> Result<NavigateMethod> {
-        let folder = folder.to_owned();
+        let folder = shell::directory(folder)?;
         self.call(TIMEOUT, move |deadline| shell::navigate(hwnd, &folder, deadline))
     }
 
     /// Selects, shows and focuses `path` in `hwnd`, navigating to its parent first if needed.
     pub fn select(&self, hwnd: RawHwnd, path: &str) -> Result<()> {
-        let path = path.to_owned();
-        self.call(TIMEOUT, move |deadline| shell::select(hwnd, &path, deadline))
+        let (parent, path) = shell::item(path)?;
+        self.call(TIMEOUT, move |deadline| shell::select(hwnd, &parent, &path, deadline))
     }
 
     pub fn selected_items(&self, hwnd: RawHwnd) -> Result<Vec<String>> {
@@ -137,24 +149,54 @@ impl ExplorerService {
 
     /// Shows `path` selected in an Explorer window, reusing one already on its folder.
     pub fn reveal(&self, path: &str) -> Result<()> {
-        let path = path.to_owned();
-        self.call(TIMEOUT, move |deadline| shell::reveal(&path, deadline))
+        let (parent, path) = shell::item(path)?;
+        self.call(TIMEOUT, move |deadline| shell::reveal(&parent, &path, deadline))
     }
 
     pub fn navigate_dialog(&self, hwnd: RawHwnd, folder: &str) -> Result<()> {
-        let folder = folder.to_owned();
-        self.call(DIALOG_TIMEOUT, move |_| dialogs::navigate_dialog(hwnd, &folder))
+        let folder = shell::directory(folder)?;
+        self.call(DIALOG_TIMEOUT, move |deadline| dialogs::navigate_dialog(hwnd, &folder, deadline))
     }
 
     pub fn pick_file(&self, hwnd: RawHwnd, path: &str) -> Result<()> {
-        let path = path.to_owned();
-        self.call(DIALOG_TIMEOUT, move |_| dialogs::pick_file(hwnd, &path))
+        let (parent, leaf) = paths::split(path).ok_or(ExplorerError::NotFound)?;
+        let parent = shell::directory(&parent)?;
+        self.call(DIALOG_TIMEOUT, move |deadline| dialogs::pick_file(hwnd, &parent, &leaf, deadline))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_folder_never_reaches_the_worker() {
+        let service = ExplorerService::start().expect("thread");
+        let busy = service.clone();
+        let hung = std::thread::spawn(move || {
+            busy.call(Duration::from_millis(400), |_| {
+                std::thread::sleep(Duration::from_millis(400));
+                Ok(())
+            })
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        let start = Instant::now();
+        let missing = r"C:\fynder-no-such-folder\x";
+        assert_eq!(service.navigate(0, missing), Err(ExplorerError::NotFound));
+        assert_eq!(service.navigate_dialog(0, missing), Err(ExplorerError::NotFound));
+        assert_eq!(service.pick_file(0, missing), Err(ExplorerError::NotFound));
+        assert_eq!(service.select(0, missing), Err(ExplorerError::NotFound));
+        assert_eq!(service.reveal(missing), Err(ExplorerError::NotFound));
+        assert!(start.elapsed() < Duration::from_millis(300), "did not wait for the worker");
+        let _ = hung.join();
+    }
+
+    #[test]
+    fn a_late_job_starts_nothing() {
+        assert_eq!(in_time(Instant::now() + TIMEOUT), Ok(()));
+        let late = Instant::now();
+        assert_eq!(in_time(late), Err(ExplorerError::Timeout));
+    }
 
     #[test]
     fn hung_worker_times_out_and_stale_jobs_are_dropped() {
