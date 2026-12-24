@@ -1,0 +1,9 @@
+[package]
+name = "swiftfind"
+version.workspace = true
+edition.workspace = true
+[dependencies]
+slint = "1"
+search-core = { path = "../search-core" }
+[build-dependencies]
+slint-build = "1"

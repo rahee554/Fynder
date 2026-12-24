@@ -1,0 +1,7 @@
+/target/
+/.claude/settings.local.json
+/.claude/worktrees/
+*.log
+.env
+/benchmarks/results/*.json
+__pycache__/

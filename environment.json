@@ -1,0 +1,18 @@
+{
+  "environment": "dev",
+  "platform": "windows",
+  "ui": "slint",
+  "language": "rust",
+  "parallelism": {
+    "target": 16,
+    "maximum": 20
+  },
+  "models": {
+    "supervisor": "opus",
+    "ui": "opus",
+    "implementation": "sonnet",
+    "bounded": "haiku"
+  },
+  "permissions": "standard Claude Code approval; no automatic elevation",
+  "note": "Project metadata only; coordinator reads this file."
+}

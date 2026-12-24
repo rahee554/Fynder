@@ -1,0 +1,6 @@
+[workspace]
+members = ["crates/search-core", "crates/app"]
+resolver = "2"
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
