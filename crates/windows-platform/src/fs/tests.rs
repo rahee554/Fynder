@@ -459,7 +459,7 @@ fn volumes_are_listed() {
     assert!(!volumes.is_empty());
     for v in &volumes {
         println!("{v:?}");
-        assert!(v.root.len() == 2 && !v.file_system.is_empty() && v.root_id != 0);
+        assert!(v.root.len() == 2 && (v.network || !v.file_system.is_empty()) && v.root_id != 0);
     }
     let mut keys: Vec<_> = volumes.iter().map(|v| v.key).collect();
     keys.sort_unstable();

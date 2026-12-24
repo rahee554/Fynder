@@ -132,7 +132,9 @@ fn load_settings(path: &Path) -> (Settings, bool) {
 impl Core {
     pub fn start(data: PathBuf, notify: Arc<dyn Fn(Notice) + Send + Sync>) -> io::Result<Arc<Core>> {
         std::fs::create_dir_all(&data)?;
-        let (settings, readable) = load_settings(&data.join("settings.json"));
+        let (mut settings, readable) = load_settings(&data.join("settings.json"));
+        // Windows decides this one: the installer or the Task Manager may have changed it.
+        settings.general.start_with_windows = window::autostart_enabled();
         let (history, _) =
             history::load_history(&data.join("history.json"), settings.privacy.history_enabled);
         let config = EngineConfig {
@@ -158,8 +160,8 @@ impl Core {
             input: OnceLock::new(),
             settings: RwLock::new(Arc::new(settings)),
             save_lock: Mutex::new(()),
+            history_dirty: AtomicBool::new(history.purge),
             history: Mutex::new(history),
-            history_dirty: AtomicBool::new(false),
             apps: RwLock::default(),
             mounted: Mutex::default(),
             may_save: AtomicBool::new(readable),

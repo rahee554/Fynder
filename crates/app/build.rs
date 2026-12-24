@@ -33,6 +33,10 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={icon}");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // DLLs that the program names itself come from System32 only, never from its own folder.
+        if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+            println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+        }
         // The version numbers come from the package. The icon gets resource id 1.
         winresource::WindowsResource::new()
             .set_icon(icon)
