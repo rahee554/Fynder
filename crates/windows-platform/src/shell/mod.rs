@@ -121,13 +121,28 @@ pub(crate) fn drive_type(path: &Path) -> Option<u32> {
                 // SAFETY: root is NUL terminated. No network traffic: reads the drive table only.
                 Some(unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) })
             }
+            // A volume without a letter, as links to volumes mounted in a folder name it.
+            Prefix::Verbatim(v) if is_volume_name(v) => {
+                let mut root: Vec<u16> = OsStr::new(r"\\?\").encode_wide().chain(v.encode_wide()).collect();
+                root.extend([b'\\' as u16, 0]);
+                // SAFETY: as above.
+                Some(unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) })
+            }
             _ => None,
         },
         _ => None,
     }
 }
 
-/// UNC, device paths, mapped drives and anything that has no drive letter. Decided without
+/// `Volume{01234567-89ab-cdef-0123-456789abcdef}`.
+fn is_volume_name(name: &OsStr) -> bool {
+    name.to_str()
+        .and_then(|n| n.strip_prefix("Volume{"))
+        .and_then(|n| n.strip_suffix('}'))
+        .is_some_and(|id| id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+}
+
+/// UNC, device paths, mapped drives and anything that is not on a drive or volume. Decided without
 /// touching the network.
 pub(crate) fn is_remote(path: &Path) -> bool {
     drive_type(path).is_none_or(|t| t == DRIVE_REMOTE)
@@ -156,9 +171,15 @@ pub(crate) enum Reach {
 }
 
 /// Walks `path` one component at a time, so that no link is followed before its target was checked.
-/// `expands` is for callers that hand the text to a function which expands `%NAME%` itself.
+/// `expands` is for callers that hand the text to the icon functions, which expand `%NAME%` and cut
+/// names of `MAX_PATH` and more, so that another file would be opened.
 pub(crate) fn reach(path: &Path, expands: bool) -> Reach {
     walk(path, expands, 0)
+}
+
+fn too_long(path: &Path) -> bool {
+    // MAX_PATH, 260, counts the final NUL.
+    path.as_os_str().encode_wide().count() >= 259
 }
 
 fn walk(path: &Path, expands: bool, depth: u32) -> Reach {
@@ -167,7 +188,7 @@ fn walk(path: &Path, expands: bool, depth: u32) -> Reach {
     if depth > 8
         || !path.is_absolute()
         || !local
-        || (expands && path.as_os_str().to_string_lossy().contains('%'))
+        || (expands && (path.as_os_str().encode_wide().any(|c| c == u16::from(b'%')) || too_long(path)))
     {
         return Reach::Away;
     }
@@ -290,5 +311,38 @@ pub(crate) mod testutil {
         std::os::windows::fs::symlink_file(target, at)
             .map_err(|e| println!("skipped, no symbolic links: {e}"))
             .is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn volumes_without_a_letter_are_on_this_computer() {
+        let system = std::env::var("SystemDrive").expect("SystemDrive") + "\\";
+        let root = wide(&system);
+        let mut name = [0u16; 64];
+        // SAFETY: NUL terminated root and a buffer of the length the function asks for.
+        unsafe {
+            windows::Win32::Storage::FileSystem::GetVolumeNameForVolumeMountPointW(
+                PCWSTR(root.as_ptr()),
+                &mut name,
+            )
+        }
+        .expect("volume name");
+        let end = name.iter().position(|&c| c == 0).expect("NUL");
+        let volume = String::from_utf16_lossy(&name[..end]);
+        let windows = Path::new(&volume).join("Windows");
+        assert!(!is_remote(&windows), "{volume}");
+        assert!(matches!(reach(&windows, true), Reach::Here(_)), "{volume}");
+        for other in [
+            r"\\?\Volume{00000000-0000-0000-0000-000000000000}\x",
+            r"\\?\Volume{..\..}\x",
+            r"\\?\GLOBALROOT\Device\Mup\host\x",
+            r"\\?\UNC\host.invalid\s",
+        ] {
+            assert!(matches!(reach(Path::new(other), false), Reach::Away), "{other}");
+        }
     }
 }

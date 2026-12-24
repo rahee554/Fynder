@@ -33,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::hook::{self, HookState, Outbox};
 use super::state::{DoubleCtrl, TypeCapture, MAX_TAP_MS};
-use super::tray::{self, Tray, TrayStatus};
+use super::tray::{self, Messages, Tray, TrayStatus};
 use super::{instance, window, HotkeySpec, InputConfig};
 use crate::events::{PlatformEvent, TrayCommand};
 
@@ -48,8 +48,11 @@ const TIMER_HEALTH: usize = 1;
 const TIMER_MOUSE: usize = 2;
 const TIMER_SYSTEM: usize = 3;
 const TIMER_DIALOG: usize = 4;
+const TIMER_TRAY: usize = 5;
 
 const HEALTH_PERIOD_MS: u32 = 30_000;
+/// How long a click on the tray icon waits for the newer message about the same click.
+const TRAY_WAIT_MS: u32 = 300;
 /// Least time between two re-installs triggered by foreground changes.
 const REINSTALL_PAUSE_MS: u64 = 5_000;
 const WTS_SESSION_UNLOCK_EVENT: usize = 8;
@@ -164,6 +167,8 @@ struct Service {
     reinstalled: Instant,
     /// Dialog being waited on and how many looks are left.
     dialog: Option<(isize, u8)>,
+    /// A click that only came as a plain mouse message so far, and where it was.
+    tray_click: Option<(u32, Option<(i32, i32)>)>,
 }
 
 thread_local! {
@@ -225,6 +230,7 @@ fn run(
             taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
             reinstalled: Instant::now(),
             dialog: None,
+            tray_click: None,
         });
     });
 
@@ -571,6 +577,7 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
             TIMER_HEALTH => check_hook_health(u64::from(HEALTH_PERIOD_MS)),
             TIMER_MOUSE => unwatch_mouse(window),
             TIMER_DIALOG => check_dialog(window),
+            TIMER_TRAY => tray_wait_over(window),
             TIMER_SYSTEM => {
                 // SAFETY: our window.
                 let _ = unsafe { KillTimer(Some(window), TIMER_SYSTEM) };
@@ -624,18 +631,50 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
 }
 
 fn tray_message(window: HWND, wparam: WPARAM, lparam: LPARAM) {
-    let Some((status, modern)) = with_service(|s| (s.tray.status, s.tray.modern)) else { return };
-    let at = match (lparam.0 & 0xFFFF) as u32 {
-        NIN_SELECT | NIN_KEYSELECT => return emit(PlatformEvent::Tray(TrayCommand::Open)),
-        // Without the newer message format there are only plain mouse messages and no position.
-        WM_LBUTTONUP if !modern => return emit(PlatformEvent::Tray(TrayCommand::Open)),
-        WM_RBUTTONUP if !modern => window::cursor(),
-        WM_CONTEXTMENU => {
-            Some((i32::from(wparam.0 as u16 as i16), i32::from((wparam.0 >> 16) as u16 as i16)))
+    let message = (lparam.0 & 0xFFFF) as u32;
+    match message {
+        NIN_SELECT | NIN_KEYSELECT | WM_CONTEXTMENU => {
+            // SAFETY: our window.
+            let _ = unsafe { KillTimer(Some(window), TIMER_TRAY) };
+            with_service(|s| {
+                s.tray.messages = Messages::Version4;
+                s.tray_click = None;
+            });
+            let at = (i32::from(wparam.0 as u16 as i16), i32::from((wparam.0 >> 16) as u16 as i16));
+            tray_click(window, message == WM_CONTEXTMENU, Some(at));
         }
-        _ => None,
-    };
-    let Some((x, y)) = at else { return };
+        WM_LBUTTONUP | WM_RBUTTONUP => match with_service(|s| s.tray.messages) {
+            Some(Messages::Plain) => tray_click(window, message == WM_RBUTTONUP, window::cursor()),
+            Some(Messages::Promised) => {
+                with_service(|s| s.tray_click = Some((message, window::cursor())));
+                // SAFETY: our window.
+                unsafe { SetTimer(Some(window), TIMER_TRAY, TRAY_WAIT_MS, None) };
+            }
+            _ => {}
+        },
+        _ => {}
+    }
+}
+
+/// No newer message followed the click, so this taskbar sends plain ones only.
+fn tray_wait_over(window: HWND) {
+    // SAFETY: our window.
+    let _ = unsafe { KillTimer(Some(window), TIMER_TRAY) };
+    let click = with_service(|s| {
+        let click = s.tray_click.take()?;
+        s.tray.messages = Messages::Plain;
+        Some(click)
+    });
+    if let Some(Some((message, at))) = click {
+        tray_click(window, message == WM_RBUTTONUP, at);
+    }
+}
+
+fn tray_click(window: HWND, menu: bool, at: Option<(i32, i32)>) {
+    if !menu {
+        return emit(PlatformEvent::Tray(TrayCommand::Open));
+    }
+    let (Some((x, y)), Some(status)) = (at, with_service(|s| s.tray.status)) else { return };
     if let Some(command) = tray::show_menu(window, x, y, status) {
         emit(PlatformEvent::Tray(command));
     }

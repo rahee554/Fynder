@@ -298,6 +298,7 @@ fn run(action: &Action, targets: &[Target], dirs: &[bool], owner: isize) -> Resu
             if action.hidden {
                 info.nShow = SW_HIDE.0;
             }
+            let _path_only = p.batch.then(cmdline::PathOnly::new);
             // SAFETY: every string is NUL terminated and outlives the call.
             unsafe { ShellExecuteExW(&mut info)? };
         }

@@ -29,6 +29,18 @@ pub enum TrayStatus {
     Paused,
 }
 
+/// What the taskbar sends when the icon is clicked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Messages {
+    /// Only mouse messages, without a position.
+    Plain,
+    /// The taskbar accepted `NOTIFYICON_VERSION_4`. Replacements for it do so and may still send
+    /// plain messages only.
+    Promised,
+    /// A message of `NOTIFYICON_VERSION_4` did arrive.
+    Version4,
+}
+
 pub(super) struct Tray {
     window: isize,
     callback: u32,
@@ -36,8 +48,7 @@ pub(super) struct Tray {
     tooltip: String,
     pub status: TrayStatus,
     pub visible: bool,
-    /// The shell sends the messages of `NOTIFYICON_VERSION_4` rather than plain mouse messages.
-    pub modern: bool,
+    pub messages: Messages,
 }
 
 impl Tray {
@@ -49,7 +60,7 @@ impl Tray {
             tooltip: "Fynder".into(),
             status: TrayStatus::Idle,
             visible: false,
-            modern: false,
+            messages: Messages::Plain,
         }
     }
 
@@ -88,7 +99,8 @@ impl Tray {
             if !Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
                 let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
             }
-            self.modern = Shell_NotifyIconW(NIM_SETVERSION, &data).as_bool();
+            let accepted = Shell_NotifyIconW(NIM_SETVERSION, &data).as_bool();
+            self.messages = if accepted { Messages::Promised } else { Messages::Plain };
         }
     }
 

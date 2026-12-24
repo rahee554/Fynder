@@ -146,11 +146,7 @@ fn is_image_content(path: &Path) -> bool {
         || starts(&[0, 0, 1, 0])
 }
 
-/// The image factory takes a name, which it may expand; only a name that means the same is given.
-fn shell_may_open(path: &Path, allow_network: bool) -> bool {
-    allow_network || matches!(reach(path, true), Reach::Here(_))
-}
-
+/// The shell takes a parsing name as it is: `%NAME%` in a file name is not expanded.
 fn image(path: &Path) -> Option<Preview> {
     let _com = ComGuard::new();
     let name = wide(path);
@@ -230,7 +226,7 @@ pub fn preview(path: &Path, max_bytes: usize, allow_network: bool, cancel: &Canc
     let is_image = IMAGE_TYPES.contains(&ext.as_str());
     let content = if !is_image {
         text(path, max_bytes, cancel)
-    } else if meta.len() <= MAX_IMAGE_FILE && is_image_content(path) && shell_may_open(path, allow_network) {
+    } else if meta.len() <= MAX_IMAGE_FILE && is_image_content(path) {
         image(path)
     } else {
         None
@@ -308,6 +304,11 @@ mod tests {
         std::fs::write(&pic, bmp).expect("write");
         let shown = get(&pic);
         assert!(matches!(shown, Preview::Image(_)), "{shown:?}");
+        // `%` in a name is only a character here, also when it spells a variable.
+        for name in ["50% off.bmp", "%OS%.bmp"] {
+            std::fs::copy(&pic, dir.path().join(name)).expect("copy");
+            assert!(matches!(get(&dir.path().join(name)), Preview::Image(_)), "{name}");
+        }
         // The same picture under a type outside the list is not decoded.
         let tif = dir.path().join("p.tif");
         std::fs::copy(&pic, &tif).expect("copy");

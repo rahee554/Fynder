@@ -707,6 +707,16 @@ mod tests {
             assert_eq!(shortcut_source("", &name, 0), Source::Generic, "{name}");
             assert_eq!(shortcut_source(&name, "", 0), Source::Generic, "{name}");
         }
+        // The shell cuts longer names, and would open the file with the shorter one.
+        let folder = dir.path().join("f".repeat(120));
+        std::fs::create_dir(&folder).expect("folder");
+        let room = 258 - folder.as_os_str().len() - 1;
+        for (len, own) in [(room, true), (room + 1, false)] {
+            let ico = folder.join(format!("{}.ico", "n".repeat(len - 4)));
+            // Verbatim, because Windows may not have long paths switched on.
+            magenta(Path::new(&format!(r"\\?\{}", ico.display())));
+            assert_eq!(matches!(reach(&ico, true), Reach::Here(_)), own, "{len}");
+        }
         // Unset variables stay in the text after the first expansion.
         assert_eq!(shortcut_source("", r"%sf16_not_set%\x.ico", 0), Source::Generic);
         assert!(local_metadata(&dir.path().join(r"a\.\..\a\x.ico")).is_some());

@@ -144,8 +144,10 @@ fn expand(token: &str, targets: &[PathBuf], ctx: &CustomContext) -> Result<OsStr
     Ok(OsString::from_wide(&out))
 }
 
-/// Finds a program without ever looking in the current or working directory.
-fn resolve_program(program: &str) -> Result<PathBuf, String> {
+/// Finds a program without ever looking in the current or working directory. PATH can name folders
+/// that others may write to, so a bare name that runs as administrator is only looked up among the
+/// programs of Windows.
+fn resolve_program(program: &str, elevated: bool) -> Result<PathBuf, String> {
     // Windows ignores trailing dots and spaces, so "x.bat." is still a batch file.
     let program = program.trim().trim_end_matches(['.', ' ']);
     let p = Path::new(program);
@@ -159,8 +161,9 @@ fn resolve_program(program: &str) -> Result<PathBuf, String> {
     if program.is_empty() || program.contains(['\\', '/', ':']) {
         return Err(format!("program must be a full path or a bare file name: {program:?}"));
     }
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let dirs = std::iter::once(system_dir()).chain(std::env::split_paths(&path));
+    let path = if elevated { None } else { std::env::var_os("PATH") }.unwrap_or_default();
+    let powershell = system_dir().join(r"WindowsPowerShell\v1.0");
+    let dirs = [system_dir(), powershell].into_iter().chain(std::env::split_paths(&path));
     for dir in dirs.filter(|d| d.is_absolute()) {
         for ext in ["", ".exe", ".com", ".cmd", ".bat"] {
             if ext.is_empty() && p.extension().is_none() {
@@ -171,6 +174,9 @@ fn resolve_program(program: &str) -> Result<PathBuf, String> {
                 return Ok(candidate);
             }
         }
+    }
+    if elevated {
+        return Err(format!("to run {program} as administrator, enter its full path"));
     }
     Err(format!("program not found: {program}"))
 }
@@ -189,10 +195,12 @@ enum Quoting {
 const CMD_SWITCHES: [&str; 11] =
     ["/d", "/s", "/q", "/a", "/u", "/e:on", "/e:off", "/f:on", "/f:off", "/v:off", "/t:0a"];
 /// Commands of cmd itself that start no other program.
-const CMD_BUILTINS: [&str; 16] = [
-    "assoc", "cd", "chdir", "copy", "date", "del", "dir", "echo", "erase", "md", "mkdir", "move", "ren",
-    "rename", "type", "ver",
+const CMD_BUILTINS: [&str; 21] = [
+    "assoc", "cd", "chdir", "copy", "date", "del", "dir", "echo", "erase", "md", "mkdir", "mklink", "move",
+    "pushd", "rd", "ren", "rename", "rmdir", "type", "ver", "vol",
 ];
+/// These would start or prepare something that was never checked.
+const CMD_REFUSED: [&str; 6] = ["call", "for", "ftype", "if", "set", "start"];
 
 fn has_placeholder(token: &str) -> bool {
     PLACEHOLDERS.iter().any(|p| token.contains(p))
@@ -294,7 +302,7 @@ fn push_quoted(args: &[OsString], template: &[String], keep_words: bool, out: &m
 /// `<switches> /d /s /c "<command> <arguments>"`. With `/s`, cmd removes exactly the added pair of
 /// quotes. The command is a built-in or a program found on PATH here: cmd itself would look in the
 /// working folder first, which is usually the folder of the selected file.
-fn cmd_parameters(template: &[String], args: &[OsString]) -> Result<Vec<u16>, String> {
+fn cmd_parameters(template: &[String], args: &[OsString], elevated: bool) -> Result<Vec<u16>, String> {
     let is = |t: &str, list: &[&str]| list.iter().any(|x| t.eq_ignore_ascii_case(x));
     let run = template.iter().position(|t| is(t, &["/c", "/k", "/r"]));
     let head = &template[..run.unwrap_or(template.len())];
@@ -317,8 +325,10 @@ fn cmd_parameters(template: &[String], args: &[OsString]) -> Result<Vec<u16>, St
     let mut line: Vec<u16> = Vec::new();
     if is(command, &CMD_BUILTINS) {
         line.extend(command.encode_utf16());
+    } else if is(command, &CMD_REFUSED) {
+        return Err(format!("{command} is not supported after /c; put it into a batch file"));
     } else {
-        let program = resolve_program(command)?;
+        let program = resolve_program(command, elevated)?;
         if program.to_string_lossy().contains(|c| BATCH_FORBIDDEN.contains(c)) {
             return Err(format!("cmd can not safely run {}", program.display()));
         }
@@ -335,6 +345,8 @@ pub(crate) struct Prepared {
     pub program: PathBuf,
     pub params: Vec<u16>,
     pub working_dir: Option<PathBuf>,
+    /// A batch file or cmd: start it under `PathOnly`.
+    pub batch: bool,
 }
 
 pub(crate) fn prepare(
@@ -345,7 +357,7 @@ pub(crate) fn prepare(
     if PLACEHOLDERS.iter().any(|p| action.program.contains(p)) {
         return Err("placeholders are not allowed in the program".into());
     }
-    let program = resolve_program(&action.program)?;
+    let program = resolve_program(&action.program, action.run_as_admin)?;
     // A shortcut could lead to a batch file and slip past the checks below.
     if program.extension().is_some_and(|e| ["lnk", "url", "pif"].iter().any(|x| e.eq_ignore_ascii_case(x))) {
         return Err("choose the program itself, not a shortcut".into());
@@ -373,16 +385,49 @@ pub(crate) fn prepare(
             push_quoted(&args, &template, false, &mut out);
             out
         }
-        Quoting::Cmd => cmd_parameters(&template, &args)?,
+        Quoting::Cmd => cmd_parameters(&template, &args, action.run_as_admin)?,
     };
     if params.len() > MAX_PARAMS {
         return Err("the command line is too long".into());
     }
-    let working_dir = match &action.working_dir {
-        Some(dir) if !dir.trim().is_empty() => Some(PathBuf::from(expand(dir, targets, ctx)?)),
-        _ => targets.first().and_then(|t| t.parent()).map(Path::to_path_buf),
+    let batch = quoting != Quoting::Normal;
+    let own_dir = action.working_dir.as_deref().filter(|dir| !dir.trim().is_empty());
+    let working_dir = match own_dir {
+        // Batch files find programs in the folder they start in. `PathOnly` stops that, but programs
+        // that run as administrator do not get this program's environment.
+        dir if batch && action.run_as_admin && dir.is_none_or(|d| has_placeholder(d)) => Some(system_dir()),
+        Some(dir) => Some(PathBuf::from(expand(dir, targets, ctx)?)),
+        None => targets.first().and_then(|t| t.parent()).map(Path::to_path_buf),
     };
-    Ok(Prepared { program, params, working_dir })
+    Ok(Prepared { program, params, working_dir, batch })
+}
+
+/// While this exists, programs started from here find other programs on PATH only: a batch file that
+/// calls `ffmpeg` must not run the `ffmpeg.bat` that lies next to the selected file. Not set for the
+/// whole program, because a command prompt opened from Fynder would inherit it.
+pub(crate) struct PathOnly(#[allow(dead_code)] parking_lot::MutexGuard<'static, ()>);
+
+const PATH_ONLY: &str = "NoDefaultCurrentDirectoryInExePath";
+static PATH_ONLY_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+impl PathOnly {
+    /// `None` when the user already set the variable for everything.
+    pub fn new() -> Option<Self> {
+        let guard = PATH_ONLY_LOCK.lock();
+        if std::env::var_os(PATH_ONLY).is_some() {
+            return None;
+        }
+        // SAFETY: Windows guards the environment with a lock of its own.
+        unsafe { std::env::set_var(PATH_ONLY, "1") };
+        Some(Self(guard))
+    }
+}
+
+impl Drop for PathOnly {
+    fn drop(&mut self) {
+        // SAFETY: as in `new`.
+        unsafe { std::env::remove_var(PATH_ONLY) };
+    }
 }
 
 /// What would run, for the confirmation dialog.
@@ -597,6 +642,48 @@ mod tests {
     }
 
     #[test]
+    fn administrators_name_programs_in_full() {
+        let dir = programs("admin", &["run.bat", "tool.exe"]);
+        let t = [dir.path().join("a b.txt")];
+        let run = |program: &str, args: &str, working_dir: Option<&str>| {
+            let a = CustomAction {
+                run_as_admin: true,
+                working_dir: working_dir.map(Into::into),
+                ..action(program, args)
+            };
+            prepare(&a, &t, &CustomContext::default())
+        };
+        // Cargo sets PATH so that its own folder is on it: found there, but not for an administrator.
+        assert!(resolve_program("cargo", false).is_ok());
+        assert!(run("cargo", "", None).is_err());
+        assert!(run("notepad.exe", "{path}", None).is_ok());
+        assert!(run("powershell", r"-File C:\s.ps1 {path}", None).is_ok());
+        assert!(run("cmd", "/c no-such-program-sf16 {path}", None).is_err());
+
+        // The folder of the selected file is not where an elevated batch file starts.
+        let start = |program: &str, dir: Option<&str>| run(program, "", dir).expect("prepare").working_dir;
+        let (bat, exe) = (at(&dir, "run.bat"), at(&dir, "tool.exe"));
+        assert_eq!(start(&bat, None), Some(system_dir()));
+        assert_eq!(start(&bat, Some("{parent}")), Some(system_dir()));
+        assert_eq!(start(&bat, Some(r"C:\work")), Some(r"C:\work".into()));
+        assert_eq!(start(&exe, None), Some(dir.path().into()));
+    }
+
+    #[test]
+    fn only_batch_files_start_with_the_path_rule() {
+        let dir = programs("pathonly", &["run.bat", "tool.exe"]);
+        let batch = |program: &str| {
+            prepare(&action(program, ""), &[], &CustomContext::default()).expect("prepare").batch
+        };
+        assert!(batch(&at(&dir, "run.bat")) && batch("cmd") && !batch(&at(&dir, "tool.exe")));
+        let before = std::env::var_os(PATH_ONLY);
+        let guard = PathOnly::new();
+        assert!(std::env::var_os(PATH_ONLY).is_some());
+        drop(guard);
+        assert_eq!(std::env::var_os(PATH_ONLY), before);
+    }
+
+    #[test]
     fn cmd_runs_only_what_was_resolved() {
         let dir = programs("cmd", &["my tool.exe"]);
         let t = [PathBuf::from(r"C:\t\a b.mp4")];
@@ -617,6 +704,7 @@ mod tests {
             "/c no-such-program-sf16 {path}",
             r"/c .\where.exe {path}",
             "/c call where {path}",
+            "/c set x={path}",
             "/c start where {path}",
             "/c {path}",
             "/cwhere {path}",
@@ -632,7 +720,7 @@ mod tests {
     #[test]
     fn bare_names_lose_trailing_dots_before_the_rules() {
         for name in ["cmd.exe.", "cmd.. ", "cmd.exe . "] {
-            let p = resolve_program(name).expect(name);
+            let p = resolve_program(name, false).expect(name);
             assert!(p.to_string_lossy().to_lowercase().ends_with(r"\cmd.exe"), "{p:?}");
             let t = [PathBuf::from(r"C:\t\a&b")];
             assert!(prepare(&action(name, "/c echo {path}"), &t, &CustomContext::default()).is_err());
