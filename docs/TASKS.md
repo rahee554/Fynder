@@ -33,10 +33,10 @@ Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 10
 | SF-13 | Integration vertical slice | integrator | Merged | 1d3277e, f8c6336, a5ae8e7, 14805d3, e6a47f5 | live run at 9b8c972; SF-19 round 2 review | Explorer and dialog paths not run live; a38b67c was noted as not compiling after its merge (fixed by 0e39a9c, not checked) |
 | SF-14 | Fixtures and property tests | test-writer | Planned | none tagged | tests sit in SF-02 and SF-04 commits | no dedicated task output |
 | SF-15 | Performance benchmarks | benchmark | Merged | 4af126b, c9ab7f6 | harness; real measurements {{REAL}} | targets at 100k, 1M, 5M not run |
-| SF-16 | Security review and fixes | security-reviewer | In progress | b43e9e5, 81da7a7, 0b0e10c, 4b2c8e5, 2f6e5d0, 96756b7, e574104, 92f8274 | rounds 1 to 3 (docs/reviews); no High, critical or Medium open per SF-16a round 3 | SF-16b round 3: six Low open (R1 to R6); SF-16a round 3 N4b Medium recorded as closed later |
+| SF-16 | Security review and fixes | security-reviewer | In progress | b43e9e5, 81da7a7, 0b0e10c, 4b2c8e5, 2f6e5d0, 96756b7, e574104, 92f8274 | rounds 1 to 3 (docs/reviews); no High, critical or Medium open per SF-16a round 3 | fixes of the last low findings not looked at by a reviewer; R1 accepted (DECISIONS) |
 | SF-17 | UX and parity review | ui-designer | In progress | inside SF-07 critique, live run | live run | screen reader, IME, touch not tested |
 | SF-18 | Windows packaging and smoke | packaging | Merged | 56adf8d, 5501937, d749523, 78f7e09, 663062f, 55daa15 | installer built by `scripts/package.ps1`: {{PACKAGE}} | VM checklist in docs/PACKAGING.md not run; no code signing |
-| SF-19 | Final critique and release gates | coordinator | In progress | review rounds 1 and 2 (docs/reviews) | round 2: no open H or M in the code at 14805d3, except as listed in SF-08 | round 2 N1 (medium) and N2 to N7 (low): fix claimed in 18fa02d, not re-reviewed |
+| SF-19 | Final critique and release gates | coordinator | In progress | review rounds 1 and 2 (docs/reviews) | round 2: no open H or M in the code at 14805d3, except as listed in SF-08 | round 2 N1 (medium) and N2 to N7 (low) fixed in 9c1e6fa and 18fa02d, not looked at by a reviewer |
 | SF-20 | Brand, logo, landing page | ui-designer | Merged | c0d439b, 9452cc8, fd0a124, f329f26 | files only | owner chose the folder-with-lens logo (f329f26) |
 | SF-21 | Open-source project files and CI | coordinator | Merged | 93fd60f, 9802646 | files only; CI not run here | none recorded |
 
