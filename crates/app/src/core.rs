@@ -82,7 +82,10 @@ pub struct Core {
     history: Mutex<History>,
     history_dirty: AtomicBool,
     apps: RwLock<Arc<Vec<App>>>,
+    /// Held while drives are opened and closed, so only [`Core::sync_volumes`] and background jobs
+    /// lock it. Everybody else reads `volumes`.
     mounted: Mutex<Vec<Mounted>>,
+    volumes: RwLock<Vec<Mounted>>,
     /// False when the stored settings could not be read: they must not be overwritten.
     may_save: bool,
     /// What went wrong with the settings at the start.
@@ -175,6 +178,7 @@ impl Core {
             history: Mutex::new(history),
             apps: RwLock::default(),
             mounted: Mutex::default(),
+            volumes: RwLock::default(),
             may_save: !matches!(note, LoadNote::Unreadable { .. }),
             start_problem,
             history_told: AtomicBool::new(false),
@@ -456,6 +460,7 @@ impl Core {
             }
         }
         let changed = before != mounted.iter().map(|m| (m.info.key, m.slot)).collect::<Vec<_>>();
+        self.volumes.write().clone_from(&mounted);
         drop(mounted);
         if changed {
             (self.notify)(Notice::Volumes);
@@ -469,12 +474,12 @@ impl Core {
     }
 
     pub fn volumes(&self) -> Vec<Mounted> {
-        self.mounted.lock().clone()
+        self.volumes.read().clone()
     }
 
     /// Changes the stored switches of one volume.
     pub fn change_volume(self: &Arc<Self>, key: u64, change: impl FnOnce(&mut VolumeSetting)) {
-        let known = self.mounted.lock().iter().find(|m| m.info.key == key).cloned();
+        let known = self.volumes.read().iter().find(|m| m.info.key == key).cloned();
         self.change_settings(|s| {
             let enabled = known.is_none_or(|m| Core::wants(s, &m.info, m.extra));
             let list = &mut s.index.volumes;
@@ -488,7 +493,7 @@ impl Core {
 
     pub fn set_paused(self: &Arc<Self>, key: u64, paused: bool) {
         self.change_volume(key, |v| v.paused = paused);
-        let slot = self.mounted.lock().iter().find(|m| m.info.key == key).and_then(|m| m.slot);
+        let slot = self.volumes.read().iter().find(|m| m.info.key == key).and_then(|m| m.slot);
         match slot {
             Some(slot) if paused => self.engine.pause(slot),
             Some(slot) => self.engine.resume(slot),

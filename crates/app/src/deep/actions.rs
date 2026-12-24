@@ -67,8 +67,10 @@ impl Deep {
     pub(super) fn activate(&self, row: usize, mods: Modifiers) {
         {
             let mut s = self.state.borrow_mut();
-            // The rows still belong to the text before the last key.
-            if s.typing {
+            // The rows still belong to the text before the last key. Unless one of them was chosen on
+            // purpose, the user means the first of the new ones.
+            let chosen = s.selections != s.selections_asked || row as i32 != self.window.get_current();
+            if s.typing && !chosen {
                 s.waiting = Some(mods);
                 return;
             }

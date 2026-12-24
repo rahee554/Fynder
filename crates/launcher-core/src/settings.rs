@@ -635,9 +635,14 @@ fn sanitize_names(names: &mut Vec<String>) {
 
 /// Keeps absolute drive or UNC paths only, without device namespaces, and drops duplicates.
 fn sanitize_paths(paths: &mut Vec<String>) {
-    let mut out: Vec<String> =
-        paths.iter().filter_map(|s| clean_text(s, 1024)).filter(|p| is_absolute_path(p)).collect();
-    dedupe_by(&mut out, |p| folded(p.trim_end_matches(['\\', '/'])));
+    // `D:/Photos` is the same folder, but Windows reports it as `D:\Photos`.
+    let mut out: Vec<String> = paths
+        .iter()
+        .filter_map(|s| clean_text(s, 1024))
+        .map(|p| p.replace('/', "\\"))
+        .filter(|p| is_absolute_path(p))
+        .collect();
+    dedupe_by(&mut out, |p| folded(p.trim_end_matches('\\')));
     out.truncate(MAX_ITEMS);
     *paths = out;
 }

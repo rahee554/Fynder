@@ -62,6 +62,8 @@ struct State {
     selections: u64,
     selections_asked: u64,
     ran: Option<Instant>,
+    /// What the last search cost.
+    cost: Duration,
     stale: bool,
     indexing: bool,
     message: Message,
@@ -461,6 +463,7 @@ impl Deep {
                 return;
             }
             s.running = false;
+            s.cost = answer.elapsed;
             // Rows chosen while a refresh ran would be lost: run it again instead.
             if answer.kept.is_some() && !s.typing && s.selections != s.selections_asked {
                 drop(s);
@@ -615,7 +618,9 @@ impl Deep {
         let wait = {
             let mut s = self.state.borrow_mut();
             s.stale = true;
-            s.ran.map_or(Duration::ZERO, |at| REFRESH.saturating_sub(at.elapsed()))
+            // Refreshing may take a tenth of the time at most.
+            let pause = REFRESH.max(s.cost * 10);
+            s.ran.map_or(Duration::ZERO, |at| pause.saturating_sub(at.elapsed()))
         };
         if !self.refresh.running() {
             self.later(wait.max(Duration::from_millis(1)));
@@ -633,9 +638,9 @@ impl Deep {
                 if !stale || !d.is_open() {
                     return;
                 }
-                // A slow query must be able to finish.
-                if running {
-                    return d.later(REFRESH);
+                // A slow query must be able to finish, and nobody looks at a minimized window.
+                if running || d.window.window().is_minimized() {
+                    return d.later(REFRESH * 2);
                 }
                 d.state.borrow_mut().stale = false;
                 d.submit(true);

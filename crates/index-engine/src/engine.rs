@@ -31,6 +31,8 @@ const SAVE_DISTANCE: i64 = 4 << 20;
 /// maximum. The first loss after a quiet period is rescanned at once.
 const BACKOFF: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 30_000 });
 const BACKOFF_MAX: Duration = Duration::from_secs(600);
+/// Time between two looks at a volume that lost changes and waits for its rescan.
+const LOST_PAUSE: Duration = Duration::from_secs(2);
 const QUIET: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -798,6 +800,10 @@ impl Worker {
             let mut found = Owned(Vec::new());
             // The folder may be gone again; whatever was read is still right.
             let _ = self.provider.scan_folder(&path, id, &mut found, &token);
+            if token.is_cancelled() {
+                // A command cut it short: only a scan finds the rest.
+                self.due = true;
+            }
             // `scan_folder` is recursive, so new folders among these need no further look.
             for batch in found.0.chunks(APPLY_BATCH) {
                 if let Some(st) = self.volume.state.write().as_mut() {
@@ -841,8 +847,9 @@ impl Worker {
                 }
             }
             Ok(PollOutcome::Lost) => match self.rescan_at {
-                // Already held back: some sources keep saying so until the rescan.
-                Some(at) => self.wait(at.saturating_duration_since(Instant::now())),
+                // Already held back. Some sources keep saying so until the rescan, others deliver
+                // changes again, so ask at a slow pace.
+                Some(at) => self.wait(at.saturating_duration_since(Instant::now()).min(LOST_PAUSE)),
                 None => self.lost(),
             },
             Ok(PollOutcome::Offline) => {
