@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Fynder: file search and launcher for Windows</title>
-<meta name="description" content="Start typing in any File Explorer window and open the file. Fynder is an open-source search and launcher for Windows, written in Rust. No account, no telemetry, no cloud.">
+<meta name="description" content="Start typing in a File Explorer window and open the file. Fynder is an open-source search and launcher for Windows, written in Rust. No account, no telemetry, no cloud.">
 <link rel="canonical" href="https://rahee554.github.io/Fynder/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Fynder">
 <meta property="og:title" content="Fynder: file search and launcher for Windows">
-<meta property="og:description" content="Type a few letters. Open the file. Open source, native Rust, everything stays on your computer.">
+<meta property="og:description" content="Start typing in a File Explorer window and open the file. Fynder is an open-source search and launcher for Windows, written in Rust. No account, no telemetry, no cloud.">
 <meta property="og:url" content="https://rahee554.github.io/Fynder/">
 <meta property="og:image" content="https://rahee554.github.io/Fynder/img/social-preview.png">
 <meta property="og:image:width" content="1280">
@@ -20,7 +20,6 @@
 <meta name="theme-color" content="#2453d6" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1b3b9b" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="favicon.ico" sizes="any">
-<link rel="icon" href="img/mark.svg" type="image/svg+xml">
 <link rel="preload" href="fonts/archivo-expanded-bold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <script src="demo.js" defer></script>
@@ -29,21 +28,21 @@
 <a class="skip" href="#main">Skip to the content</a>
 <div class="field">
   <header class="top wrap">
-    <a class="brand" href="./" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
+    <a class="brand" href="index.html" aria-label="Fynder, home" aria-current="page"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
     <nav aria-label="Main">
-      <a href="#type">Search</a>
-      <a href="#index">Index</a>
-      <a href="#reference">Reference</a>
-      <a href="#build">Build</a>
+      <a href="features.html">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contribute.html">Contribute</a>
       <a href="https://github.com/rahee554/Fynder">GitHub</a>
     </nav>
   </header>
-
   <section class="hero wrap" aria-labelledby="title">
     <h1 id="title">Type a few letters. <span>Open the file.</span></h1>
     <div class="lede">
       <p>Fynder searches your drives from inside File Explorer, or from anywhere with two taps of Ctrl. Free, open source, and written in Rust for Windows 10 and 11.</p>
-      <p class="cta"><a class="btn" href="https://github.com/rahee554/Fynder">View on GitHub</a><a class="btn quiet" href="#build">Build from source</a></p>
+      <p class="cta"><a class="btn" href="https://github.com/rahee554/Fynder">View on GitHub</a><a class="btn quiet" href="docs.html#build">Build from source</a></p>
       <p class="state">In active development. The first version will appear under <a href="https://github.com/rahee554/Fynder/releases">releases</a>.</p>
     </div>
 
@@ -101,7 +100,7 @@
           <svg viewBox="0 0 160 100" class="screen" aria-hidden="true"><path class="s0" d="M0 0H160V100H0Z"/><path class="s1" d="M20 14H140V86H20Z"/><path class="s2" d="M20 14H140V22H20ZM28 30H60V34H28ZM28 40H72V44H28ZM28 50H54V54H28ZM28 60H66V64H28Z"/><path class="hit" d="M88 58H140V86H88Z"/></svg>
           <h3>In File Explorer</h3>
           <p class="how">Start typing</p>
-          <p>Type while a file list has the focus. Results open in the bottom-right corner of that window. Enter opens a file, or takes the same window to a folder.</p>
+          <p>Type while a file list has the focus. Results open in the bottom-right corner of that window: this folder first, then this drive, then the others. Enter opens a file, or takes the same window to a folder.</p>
         </li>
         <li>
           <svg viewBox="0 0 160 100" class="screen" aria-hidden="true"><path class="s0" d="M0 0H160V100H0Z"/><path class="hit" d="M40 24H120V60H40Z"/></svg>
@@ -128,7 +127,7 @@
     <div class="side">
       <h2 id="type-h">What you can type</h2>
       <p>Most of the time a few letters of the name will do. When there are too many results, add a word that says where, what kind, how big or how old.</p>
-      <p>Click any of these to run it in the demo. The <a href="#reference">reference</a> has the full list.</p>
+      <p>Click any of these to run it in the demo. The <a href="docs.html#syntax">search syntax</a> page has the full list.</p>
     </div>
     <div>
         <h3>Part of a name</h3>
@@ -157,25 +156,20 @@
     </div>
   </section>
 
-  <section class="wrap split" aria-labelledby="act-h">
-    <div class="side">
-      <h2 id="act-h">Then do something with it</h2>
-      <p>Press <kbd>→</kbd> on a result for its actions. You can add your own: give a program and its arguments, and Fynder fills in the path.</p>
-      <p>Deleting a result always means moving it to the Recycle Bin, and Fynder asks first.</p>
+  <section class="band" aria-labelledby="look-h">
+    <div class="wrap">
+      <h2 id="look-h">What it looks like</h2>
+      <p class="intro">These are pictures of the real interface, drawn off screen by its own code. File names in the pictures are made up.</p>
+      <figure class="shot mid"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/explorer-dark.png"><img src="img/shots/explorer-light.png" width="900" height="560" alt="A file manager window. In its bottom-right corner the Fynder bar lists matches for rep, in sections from near to far." loading="lazy" decoding="async"></picture><figcaption>Typing “rep” in a folder. The window behind the bar is a drawing.</figcaption></figure>
+      <div class="pair">
+        <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-dark.png"><img src="img/shots/launcher-light.png" width="640" height="454" alt="The launcher with eight results for report. The matching letters are highlighted." loading="lazy" decoding="async"></picture><figcaption>The launcher, opened with two taps of Ctrl.</figcaption></figure>
+        <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-actions-dark.png"><img src="img/shots/launcher-actions-light.png" width="640" height="408" alt="The launcher with a list of actions beside the results: open, show in folder, open with, copy, terminal, favorites, recycle bin." loading="lazy" decoding="async"></picture><figcaption>The actions of a result.</figcaption></figure>
+      </div>
+      <p class="more"><a href="features.html">All features, with pictures</a></p>
     </div>
-    <ul class="actions">
-          <li><span>Open</span><span class="keys"><kbd>Enter</kbd></span></li>
-          <li><span>Show in folder</span><span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span></li>
-          <li><span>Copy path</span><span class="keys"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd></span></li>
-          <li><span>Copy or cut the file</span></li>
-          <li><span>Open a terminal here</span></li>
-          <li><span>The Windows context menu</span></li>
-          <li><span>Move to the Recycle Bin</span><em>asks first</em></li>
-          <li><span>Your own</span><code>code {path}</code></li>
-    </ul>
   </section>
 
-  <section class="band" id="index" aria-labelledby="index-h">
+  <section id="index" aria-labelledby="index-h">
     <div class="wrap">
       <h2 id="index-h">How the index works</h2>
       <p class="intro">Searching the disk on every key press would be slow. Fynder keeps a list of names for each drive and searches that.</p>
@@ -191,201 +185,90 @@
         <figcaption>When the delta grows, it is merged into a new snapshot in the background.</figcaption>
       </figure>
       <div class="facts">
-        <div><h3>Ready at once</h3><p>The snapshot is mapped, not loaded, so it can be searched as soon as Fynder starts. When Windows needs the memory, it can take back the parts not in use.</p></div>
+        <div><h3>Ready when Fynder starts</h3><p>The snapshot is mapped into memory, not read in full, so it can be searched right after the start. When Windows needs the memory, it can take back the parts not in use.</p></div>
         <div><h3>Always current</h3><p>Fynder follows the journal that NTFS already keeps, so it does not crawl your drives again. After a restart it picks up where it stopped.</p></div>
-        <div><h3>No admin prompt</h3><p>The first scan and the updates work with your own rights. If you want a quicker first scan, press the turbo button: Windows asks once, a helper reads the file table, then exits.</p></div>
+        <div><h3>No admin prompt</h3><p>The first scan and the updates work with your own rights. The optional turbo scan reads the NTFS file table instead. It asks Windows for permission once and ends with the scan.</p></div>
         <div><h3>Drives stay apart</h3><p>Every drive has its own index. <code>E: report</code> reads the one for E and leaves the others alone. Close matches such as abbreviations are tried only when exact text does not fill the list.</p></div>
       </div>
-      <!-- BENCH: put measured numbers here (index time, memory when idle, time per query, size of the program), with the machine and the number of files. The section is complete without them. -->
     </div>
   </section>
 
   <section class="wrap split" id="privacy" aria-labelledby="priv-h">
     <div class="side">
       <h2 id="priv-h">It stays on your computer</h2>
-      <p>No account, no telemetry, no cloud, no AI. One small native program, and an index in your own user folder.</p>
+      <p>No account, no telemetry, no cloud, no AI. A native program, and an index in your own user folder.</p>
+      <p><a href="privacy.html">Privacy and security in detail</a></p>
     </div>
     <dl class="plain">
-      <dt>What it stores</dt><dd>Names, folders, sizes and dates. Never the contents of a file.</dd>
-      <dt>What it hears</dt><dd>Letters typed into a file list in Explorer, on the desktop or in a file dialog. Typing anywhere else is not read, stored or logged.</dd>
-      <dt>What it remembers</dt><dd>What you open, so that it ranks higher next time. Turn history off and that record is deleted.</dd>
+      <dt>What it stores</dt><dd>Names, folders, sizes and dates. The index never holds the contents of a file.</dd>
+      <dt>What it reads as you type</dt><dd>Letters typed into a file list in Explorer, on the desktop or in a file dialog. Other typing passes by. It is not stored or logged.</dd>
+      <dt>What it remembers</dt><dd>What you open, the search that led to it and the folders you visit, so that they rank higher next time. Turn history off and that record is deleted.</dd>
       <dt>What goes online</dt><dd>Nothing by itself. A web keyword hands the search to your browser when you press Enter.</dd>
-      <dt>Who sees what</dt><dd>Results are checked against your own access rights before you see them.</dd>
     </dl>
   </section>
 
-  <section class="wrap" id="reference" aria-labelledby="ref-h">
-    <h2 id="ref-h">Reference</h2>
-    <p class="intro">The defaults. Filters combine: <code>E: doc: report modified:month -draft</code> is one search.</p>
-    <div class="ref">
-      <div>
-        <table>
-          <caption>Names</caption>
-          <thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead>
-          <tbody>
-            <tr><th scope="row"><code>budget</code></th><td>Names that contain it, best match first</td></tr>
-            <tr><th scope="row"><code>budget 2025</code></th><td>Names that contain both, in any order</td></tr>
-            <tr><th scope="row"><code>&quot;exact phrase&quot;</code></th><td>Exactly this text, spaces included</td></tr>
-            <tr><th scope="row"><code>-word</code></th><td>Leave out names with this word</td></tr>
-            <tr><th scope="row"><code>*.pdf</code> <code>img_??.jpg</code></th><td>Wildcards: any text, any one character</td></tr>
-            <tr><th scope="row"><code>work\client\note</code></th><td>“note” below folders matching “work” and “client”</td></tr>
-          </tbody>
-        </table>
-        <table>
-          <caption>Where</caption>
-          <thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead>
-          <tbody>
-            <tr><th scope="row"><code>E:</code> <code>E: report</code></th><td>One drive</td></tr>
-            <tr><th scope="row"><code>D:\Work invoice</code></th><td>One folder and everything below it</td></tr>
-            <tr><th scope="row"><code>&quot;D:\My Work&quot; invoice</code></th><td>A folder with a space in its name</td></tr>
-          </tbody>
-        </table>
-        <table>
-          <caption>What</caption>
-          <thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead>
-          <tbody>
-            <tr><th scope="row"><code>folder:</code> <code>file:</code></th><td>Only folders, or only files</td></tr>
-            <tr><th scope="row"><code>doc:</code> <code>pic:</code> <code>video:</code> <code>audio:</code></th><td>A kind of file</td></tr>
-            <tr><th scope="row"><code>app:</code></th><td>Installed apps</td></tr>
-            <tr><th scope="row"><code>recent:</code> <code>fav:</code></th><td>Things you opened lately, or pinned</td></tr>
-            <tr><th scope="row"><code>ext:pdf</code> <code>ext:rs;toml</code></th><td>These extensions; <code>-ext:tmp</code> leaves one out</td></tr>
-            <tr><th scope="row"><code>size:&gt;100mb</code> <code>size:1mb..5mb</code> <code>size:empty</code></th><td>Size, in b, kb, mb, gb or tb. <code>size:10mb</code> means within ten percent</td></tr>
-            <tr><th scope="row"><code>modified:7d</code> <code>date:today</code> <code>date:2026-07</code></th><td>Last change: a span, a day, a month. Also <code>yesterday</code> <code>week</code> <code>month</code> <code>year</code></td></tr>
-          </tbody>
-        </table>
-        <table>
-          <caption>Web keywords</caption>
-          <thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead>
-          <tbody>
-            <tr><th scope="row"><code>g</code> <code>bing</code> <code>ddg</code></th><td>Google, Bing, DuckDuckGo</td></tr>
-            <tr><th scope="row"><code>wiki</code> <code>so</code> <code>gh</code></th><td>Wikipedia, Stack Overflow, GitHub</td></tr>
-            <tr><th scope="row"><code>yt</code> <code>maps</code></th><td>YouTube, Google Maps</td></tr>
-            <tr><th scope="row">Your own</th><td>Any address with <code>{query}</code> in it</td></tr>
-          </tbody>
-        </table>
-        <table>
-          <caption>Commands</caption>
-          <thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead>
-          <tbody>
-            <tr><th scope="row"><code>cmd</code> <code>psh</code> <code>terminal</code></th><td>Open a shell</td></tr>
-            <tr><th scope="row"><code>mkdir name</code> <code>touch name</code></th><td>New folder or empty file in the current Explorer folder</td></tr>
-            <tr><th scope="row"><code>..</code></th><td>Go to the parent folder</td></tr>
-            <tr><th scope="row"><code>lock</code> <code>sleep</code> <code>restart</code> <code>shutdown</code></th><td>Restart and shut down ask first</td></tr>
-            <tr><th scope="row"><code>taskmgr</code> <code>env</code> <code>hosts</code> <code>control</code></th><td>System tools</td></tr>
-            <tr><th scope="row"><code>hidden</code> <code>ext</code></th><td>Show or hide hidden files, or file extensions</td></tr>
-            <tr><th scope="row"><code>rebuild</code> <code>pause</code></th><td>Rebuild or pause the index</td></tr>
-          </tbody>
-        </table>
+  <section class="band" id="project-status" aria-labelledby="status-h">
+    <div class="wrap">
+      <h2 id="status-h">Where the project stands</h2>
+      <p class="intro">Fynder is pre-release. There is no download yet. You can build it from source today, and should expect gaps.</p>
+      <div class="three">
+        <div><h3>In the code</h3><ul class="list">
+          <li>Launcher, Explorer bar and Quick Switch</li>
+          <li>Index with live updates, search syntax, history</li>
+          <li>Deep search window, settings window, optional turbo scan</li>
+          <li>Apps, commands, web keywords, calculator</li>
+          <li>Actions, previews, favorites</li>
+          <li>Tray icon and desktop search box</li>
+        </ul></div>
+        <div><h3>In progress</h3><ul class="list">
+          <li>Fixes from the first security and correctness reviews</li>
+        </ul></div>
+        <div><h3>Before the first release</h3><ul class="list">
+          <li>Tests on more machines, and with screen readers</li>
+          <li>Security review</li>
+          <li>Installer tests. The files are not code signed yet</li>
+          <li>Later: ARM64</li>
+        </ul></div>
       </div>
-      <div>
-        <table>
-          <caption>Everywhere</caption>
-          <thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead>
-          <tbody>
-            <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd></span> twice</th><td>Open the launcher</td></tr>
-            <tr><th scope="row">Type in a file list</th><td>Open the search bar in that window</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>G</kbd></span></th><td>In an open or save dialog: go to the folder open in Explorer</td></tr>
-          </tbody>
-        </table>
-        <table>
-          <caption>In the results</caption>
-          <thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead>
-          <tbody>
-            <tr><th scope="row"><span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Move through the results; <span class="keys"><kbd>Ctrl</kbd> + <kbd>P</kbd></span> and <span class="keys"><kbd>Ctrl</kbd> + <kbd>N</kbd></span> do the same</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>Enter</kbd></span></th><td>Open the file, or go to the folder</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span></th><td>Show the item in its folder</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>1</kbd></span> to <span class="keys"><kbd>9</kbd></span></th><td>Open that result directly</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>→</kbd></span> or <span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span></th><td>Open the actions menu; <span class="keys"><kbd>←</kbd></span> goes back</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span></th><td>Preview (launcher and deep search)</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span></th><td>From the launcher: continue in deep search</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span></th><td>Settings</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>Esc</kbd></span></th><td>Clear the text, then close</td></tr>
-          </tbody>
-        </table>
-        <table>
-          <caption>In deep search</caption>
-          <thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead>
-          <tbody>
-            <tr><th scope="row"><span class="keys"><kbd>Shift</kbd> + <kbd>↓</kbd></span></th><td>Extend the selection</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>A</kbd></span></th><td>Select everything</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>C</kbd></span> <span class="keys"><kbd>Ctrl</kbd> + <kbd>X</kbd></span></th><td>Copy or cut the selected files</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd></span></th><td>Copy their paths</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>Delete</kbd></span></th><td>Move to the Recycle Bin</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>F2</kbd></span></th><td>Rename</td></tr>
-            <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>S</kbd></span></th><td>Save this search</td></tr>
-          </tbody>
-        </table>
-      </div>
+      <p class="more"><a href="https://github.com/rahee554/Fynder/blob/main/docs/TASKS.md">Task list</a> <a href="https://github.com/rahee554/Fynder/releases">Releases</a></p>
     </div>
   </section>
 
-  <section class="band" id="build" aria-labelledby="build-h">
-    <div class="wrap two">
-      <div>
-        <h2 id="build-h">Build from source</h2>
-        <ol>
-          <li><p>Install <a href="https://rustup.rs">Rust</a> 1.93 or newer with the MSVC toolchain, and the Visual Studio Build Tools with “Desktop development with C++”.</p></li>
-          <li><p>Get the code and start it:</p>
+  <section class="wrap two" id="build" aria-labelledby="build-h">
+    <div>
+      <h2 id="build-h">Build it</h2>
+      <p>You need Windows 10 22H2 or 11, <a href="https://rustup.rs">Rust</a> 1.93 or newer and the Visual Studio C++ build tools.</p>
 <pre tabindex="0" aria-label="Commands"><code>git clone https://github.com/rahee554/Fynder.git
 cd Fynder
-cargo run --release</code></pre></li>
-          <li><p>The program is written to <code>target\release</code>. It needs no installer and no runtime.</p></li>
-        </ol>
-      </div>
-      <div>
-        <h2>Contribute</h2>
-        <p>Reports from real machines help most right now: odd drives, unusual file dialogs, keyboard layouts, screen readers. Say what you typed, what you expected and what you got.</p>
-        <p>For code, pick an open issue or describe your idea first. The search logic is plain Rust with tests and runs without a window, so it is a good place to start.</p>
-        <ul class="links">
-          <li><a href="https://github.com/rahee554/Fynder/blob/main/CONTRIBUTING.md">Contribution guide</a></li>
-          <li><a href="https://github.com/rahee554/Fynder/issues">Issues</a></li>
-          <li><a href="https://github.com/rahee554/Fynder/blob/main/docs/ARCHITECTURE.md">Architecture</a></li>
-          <li><a href="https://github.com/rahee554/Fynder/blob/main/docs/SEARCH.md">Search specification</a></li>
-        </ul>
-      </div>
+cargo run --release -p fynder</code></pre>
+      <p><a href="docs.html#build">Step by step</a></p>
     </div>
-  </section>
-
-  <section class="wrap split" id="faq" aria-labelledby="faq-h">
-    <div class="side"><h2 id="faq-h">Questions</h2></div>
-    <div class="faq">
-      <details>
-        <summary>Can I use it today?</summary>
-        <p>Only if you build it yourself, and expect gaps. Fynder is in active development and the first release is still to come. This page describes that first release; the <a href="https://github.com/rahee554/Fynder/blob/main/docs/TASKS.md">task list</a> shows which parts are finished.</p>
-      </details>
-      <details>
-        <summary>Which versions of Windows?</summary>
-        <p>Windows 10 22H2 and Windows 11, 64-bit. ARM64 is planned for later.</p>
-      </details>
-      <details>
-        <summary>Does it search inside files?</summary>
-        <p>No. It searches names, folders, sizes and dates. That keeps the index small, and your documents unread.</p>
-      </details>
-      <details>
-        <summary>Does it need administrator rights?</summary>
-        <p>No. The first index is made by reading your folders with your own rights. The turbo scan is an option that asks once, reads the NTFS file table, and ends.</p>
-      </details>
-      <details>
-        <summary>What about network and USB drives?</summary>
-        <p>They stay out of the index until you allow them. Fixed NTFS drives are indexed from the start. If a drive is not connected, Fynder says so instead of quietly searching somewhere else.</p>
-      </details>
-      <details>
-        <summary>Will it get in the way when I type?</summary>
-        <p>It reacts only when a file list has the keyboard focus, not in text boxes or while you rename a file. You can turn typing in Explorer off, change the shortcuts, and exclude apps. Shortcuts pause while a full-screen app is running.</p>
-      </details>
-      <details>
-        <summary>Is it related to Listary or Everything?</summary>
-        <p>No. Fynder is a separate project with its own code. If you know those tools, much of this will feel familiar.</p>
-      </details>
+    <div>
+      <h2>Help out</h2>
+      <p>Reports from real machines help most right now: odd drives, unusual file dialogs, keyboard layouts, screen readers. Say what you typed, what you expected and what you got.</p>
+      <p>The search logic is plain Rust with tests and runs without a window, so it is a good place to start with code.</p>
+      <p><a href="contribute.html">How to contribute</a></p>
     </div>
   </section>
 </main>
 
 <footer>
   <div class="wrap">
-    <a class="brand" href="#title" aria-label="Fynder, back to the top"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
-    <p>Open source. The terms are in the <a href="https://github.com/rahee554/Fynder/blob/main/LICENSE">licence file</a>. The interface is made with <a href="https://slint.dev">Slint</a>; headings are set in Archivo, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
-    <p>Fynder is not affiliated with Listary or voidtools. Windows is a trademark of Microsoft.</p>
+    <div class="foot-row">
+      <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
+      <nav aria-label="Footer">
+      <a href="features.html">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contribute.html">Contribute</a>
+        <a href="https://github.com/rahee554/Fynder">GitHub</a>
+        <a href="https://github.com/rahee554/Fynder/releases">Releases</a>
+        <a href="https://github.com/rahee554/Fynder/issues">Issues</a>
+      </nav>
+    </div>
+    <p>Free and open source under the <a href="https://github.com/rahee554/Fynder/blob/main/LICENSE">MIT licence</a>. The interface is made with <a href="https://slint.dev">Slint</a>. Headings are set in Archivo, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+    <p>Fynder is an independent project, not affiliated with Listary or voidtools. Windows is a trademark of Microsoft.</p>
   </div>
 </footer>
 </body>

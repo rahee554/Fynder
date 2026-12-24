@@ -1,23 +1,43 @@
+<p>
+  <a href="README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg"><img src="assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Project](README.md) · [Documentation](docs/README.md)
+
 # Contributing to Fynder
 
 Thank you for helping. Fynder is pre-release. The task list in [docs/TASKS.md](docs/TASKS.md) shows what is planned and what is done.
 
 ## Set up
 
-1. Install Windows 10 22H2 or Windows 11 (x64), Git, Rust stable with the MSVC target, and Visual Studio Build Tools with the "Desktop development with C++" workload.
-2. Clone the repository and run the checks below.
-3. Optional: on a machine with a shared Rust build root, dot-source `scripts/env.ps1` first. Without it, cargo uses its defaults.
+1. Install Windows 10 22H2 or Windows 11 (x64), Git, Rust 1.93 or newer with the MSVC toolchain, and the Visual Studio Build Tools with the "Desktop development with C++" workload.
+2. Clone the repository and start the program:
 
-## Crate map and where to start
+   ```sh
+   git clone https://github.com/rahee554/Fynder.git
+   cd Fynder
+   cargo run -p fynder
+   ```
 
-| Crate | Start here if you want to |
+3. Quit Fynder from its tray icon before you build again. Windows does not overwrite a running program.
+
+To try things without touching your own index and history, set `FYNDER_DATA` to an empty folder first.
+
+`scripts/env.sh [lane]` and `scripts/env.ps1` are optional. They point cargo at a shared Rust build folder on machines that have one, with a separate target folder per lane for parallel worktrees. On other machines they change nothing. You do not need them.
+
+## Workspace layout
+
+| Path | Start here if you want to |
 |---|---|
-| `search-core` | Work on the query parser, matching, ranking or usage history. Pure logic with no Windows dependency; a good place for tests. |
-| `index-engine` | Work on index storage, snapshots and reconciliation. |
-| `windows-platform` | Work on Win32, NTFS, Shell or input code. Keep unsafe code small and documented. |
-| `launcher-core` | Work on settings, commands, web keywords and history. |
-| `app` | Work on the Slint user interface. |
-| `bench` | Add or improve benchmarks. |
+| `crates/search-core` | Work on the query parser, matching, ranking or usage history. Pure logic without Windows calls; a good place to start. |
+| `crates/index-engine` | Work on index storage, snapshots, live changes and the search over them. |
+| `crates/launcher-core` | Work on settings, commands, web keywords, the calculator and saved history. |
+| `crates/windows-platform` | Work on Win32, NTFS, Explorer, shell or input code. Keep unsafe code small and documented. |
+| `crates/app` | Work on the program: `src` connects everything, `ui` holds the Slint windows, `examples` draws them with sample data. |
+| `crates/bench` | Add or improve benchmarks. |
+| `docs` | Read the [design documents](docs/README.md). |
+| `site` | Edit the website: plain HTML and CSS, no build step. Open the files in a browser. The header and footer are repeated in each page. |
+| `assets` | Find the logo and the screenshots. |
 
 The file ownership table in [docs/TASKS.md](docs/TASKS.md) shows which paths each task covers.
 
@@ -42,7 +62,26 @@ cargo test --workspace
 cargo build --release
 ```
 
-For a single crate, use `-p <crate>`, for example `cargo test -p search-core`.
+For a single crate, use `-p <crate>`, for example `cargo test -p search-core`. Tests that need a real desktop are marked `#[ignore]`; read their comment before you run them.
+
+## Code style
+
+`cargo fmt` with the settings in `rustfmt.toml` decides the layout. Beyond that:
+
+- Names say what a thing is. Comments say what the code can not.
+- No `unwrap` on anything that comes from Windows, a file or the user.
+- Handles and COM objects are released on every path, through small wrapper types.
+- Paths are passed as typed values, never pasted into a command line.
+
+## Screenshots
+
+If you change the interface, renew the pictures in the README and on the website:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\screenshots.ps1
+```
+
+It draws the windows off screen with made-up files and writes `assets/screenshots` and `site/img/shots`. It does not capture your desktop. Look at every changed picture before you commit it.
 
 ## Commits and pull requests
 

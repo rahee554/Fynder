@@ -1,3 +1,9 @@
+<p>
+  <a href="README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-dark.svg"><img src="assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Project](README.md) · [Documentation](docs/README.md)
+
 # Changelog
 
 All notable changes to Fynder are recorded in this file.

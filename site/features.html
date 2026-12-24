@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Features: Fynder</title>
+<meta name="description" content="What Fynder does, with pictures: type to search in File Explorer, the launcher, actions, previews, calculator, commands, web keywords and Quick Switch.">
+<link rel="canonical" href="https://rahee554.github.io/Fynder/features.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Fynder">
+<meta property="og:title" content="Features: Fynder">
+<meta property="og:description" content="What Fynder does, with pictures: type to search in File Explorer, the launcher, actions, previews, calculator, commands, web keywords and Quick Switch.">
+<meta property="og:url" content="https://rahee554.github.io/Fynder/features.html">
+<meta property="og:image" content="https://rahee554.github.io/Fynder/img/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Fynder. Type a few letters. Open the file.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#2453d6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b3b9b" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="preload" href="fonts/archivo-expanded-bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<div class="field">
+  <header class="top wrap">
+    <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
+    <nav aria-label="Main">
+      <a href="features.html" aria-current="page">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contribute.html">Contribute</a>
+      <a href="https://github.com/rahee554/Fynder">GitHub</a>
+    </nav>
+  </header>
+  <div class="title wrap"><h1>Features</h1><p>What Fynder does. The pictures show the real interface with made-up files.</p></div>
+</div>
+
+<main id="main">
+  <section class="wrap feat wide" id="explorer" aria-labelledby="explorer-h">
+    <div class="side"><h2 id="explorer-h">Type in Explorer</h2>
+      <p>Click into a folder and type. The bar opens in the bottom-right corner of that window. Matches from this folder and everything below it come first, then this drive, then the others. On the desktop, in This PC and in Home, all drives are searched alike.</p>
+      <p>Enter opens a file. On a folder it takes the same window there. <span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span> shows the item in its folder.</p>
+      <p>It works on the desktop and in standard open and save dialogs too. In a dialog, Enter puts the file name in, and you still press Open yourself.</p>
+    </div>
+    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/explorer-dark.png"><img src="img/shots/explorer-light.png" width="900" height="560" alt="A file manager window with the Fynder bar in its bottom-right corner, listing matches for rep in sections from near to far."></picture><figcaption>The window behind the bar is a drawing. File names in the pictures are made up.</figcaption></figure></div>
+  </section>
+  <section class="wrap feat" id="launcher" aria-labelledby="launcher-h">
+    <div class="side"><h2 id="launcher-h">The launcher</h2>
+      <p>Tap <span class="keys"><kbd>Ctrl</kbd></span> twice, anywhere. Files, folders, apps, commands, web searches and sums share one list.</p>
+      <p>Part of a name is enough. So are the first letters of its words: <code>qrep</code> finds “Quarterly report”. The letters that matched are marked.</p>
+      <p>Before you type, it lists your favorites, recent files, recent folders and apps. <span class="keys"><kbd>Tab</kbd></span> on a folder limits the search to it.</p>
+    </div>
+    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-dark.png"><img src="img/shots/launcher-light.png" width="640" height="454" alt="The launcher with results for report, matching letters in colour." loading="lazy" decoding="async"></picture></figure><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-start-dark.png"><img src="img/shots/launcher-start-light.png" width="640" height="558" alt="The empty launcher with sections for favorites, recent items and apps." loading="lazy" decoding="async"></picture><figcaption>Before anything is typed.</figcaption></figure></div>
+  </section>
+  <section class="wrap feat" id="actions" aria-labelledby="actions-h">
+    <div class="side"><h2 id="actions-h">Actions</h2>
+      <p>Press <span class="keys"><kbd>→</kbd></span> on a result for what you can do with it: open with another program, copy the file or its path, open a terminal there, add it to your favorites, rename it, see its properties, or open the Windows menu.</p>
+      <p>Delete always means the Recycle Bin, and Fynder asks first.</p>
+      <p>You can add your own actions: a program and its arguments, with <code>{path}</code> where the file goes.</p>
+    </div>
+    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-actions-dark.png"><img src="img/shots/launcher-actions-light.png" width="640" height="408" alt="Results on the left, the list of actions for the selected folder on the right." loading="lazy" decoding="async"></picture></figure></div>
+  </section>
+  <section class="wrap feat" id="preview" aria-labelledby="preview-h">
+    <div class="side"><h2 id="preview-h">Preview</h2>
+      <p><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span> in the launcher shows a picture, the start of a text file or the contents of a folder, with size and dates.</p>
+      <p>Previews are made only when you ask. Fynder does not load third-party preview handlers, and does not download files that are only online.</p>
+    </div>
+    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-preview-dark.png"><img src="img/shots/launcher-preview-light.png" width="640" height="454" alt="The launcher with a preview of a document beside the results." loading="lazy" decoding="async"></picture></figure></div>
+  </section>
+  <section class="wrap feat" id="calculator" aria-labelledby="calculator-h">
+    <div class="side"><h2 id="calculator-h">Sums, commands, web</h2>
+      <p>Type <code>12% * 480</code> or <code>5 ft in cm</code> and the answer is the first row. Enter copies it.</p>
+      <p><code>lock</code>, <code>terminal</code> or <code>taskmgr</code> run a command. Shut down, restart and sign out ask first.</p>
+      <p><code>gh slint</code> searches GitHub in your browser. There are keywords for common sites, and you can add your own. <a href="docs.html#commands">All commands and keywords</a>.</p>
+    </div>
+    <div class="pics"><figure class="shot"><img src="img/shots/calculator-dark.png" width="640" height="190" alt="The launcher showing 57.6 as the result of 12% * 480, with a web search below it." loading="lazy" decoding="async"></figure></div>
+  </section>
+  <section class="wrap" id="quick-switch" aria-labelledby="qs-h">
+    <div class="note">
+      <h2 id="qs-h">Quick Switch</h2>
+      <p>You are saving a file, and the right folder is already open in Explorer. Press <span class="keys"><kbd>Ctrl</kbd> + <kbd>G</kbd></span> in the dialog and it goes there. Fynder never presses Open or Save for you.</p>
+      <p>It works in the standard Windows dialogs. Programs that draw their own dialogs are not supported. Outside of dialogs <span class="keys"><kbd>Ctrl</kbd> + <kbd>G</kbd></span> keeps its usual meaning.</p>
+    </div>
+  </section>
+  <section class="wrap feat wide" id="deep-search" aria-labelledby="deep-h">
+    <div class="side"><h2 id="deep-h">Deep search</h2>
+      <p>A full window for long lists: columns to sort by, filters for kinds of files, a preview, and work on many files at once.</p>
+      <p>Press <span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span> in the launcher to take your search there, or open it from the tray icon. A search you need often can be saved as a button.</p>
+    </div>
+    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/deep-search-dark.png"><img src="img/shots/deep-search-light.png" width="960" height="620" alt="The deep search window: filter buttons, a table with name, folder, size and date, and a preview pane." loading="lazy" decoding="async"></picture></figure></div>
+  </section>
+  <section class="wrap feat" id="settings" aria-labelledby="settings-h">
+    <div class="side"><h2 id="settings-h">Settings</h2>
+      <p>Pick the drives to index, leave folders out, change shortcuts, colours and text size.</p>
+      <p>Everything applies at once. The settings are kept in <a href="docs.html#settings">a file</a> that you can copy to another computer.</p>
+    </div>
+    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-indexing-dark.png"><img src="img/shots/settings-indexing-light.png" width="820" height="820" alt="The Indexing page with a list of drives, extra folders and exclusions." loading="lazy" decoding="async"></picture><figcaption>Indexing, with sample drives.</figcaption></figure><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-hotkeys-dark.png"><img src="img/shots/settings-hotkeys-light.png" width="820" height="600" alt="The Hotkeys page." loading="lazy" decoding="async"></picture><figcaption>Hotkeys. The shortcuts shown are examples, not the defaults.</figcaption></figure><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-appearance-dark.png"><img src="img/shots/settings-appearance-light.png" width="820" height="600" alt="The Appearance page with theme, accent and text size." loading="lazy" decoding="async"></picture><figcaption>Appearance.</figcaption></figure></div>
+  </section>
+  <section class="wrap feat" id="access" aria-labelledby="access-h">
+    <div class="side"><h2 id="access-h">Made for the keyboard</h2>
+      <p>Everything in the search windows has a key. The text field keeps the focus, so you can go on typing at any moment.</p>
+      <p>Fynder follows the light and dark mode, the accent colour and the contrast themes of Windows. Text can be made larger on top of the display scale.</p>
+      <p>Rows and controls carry names and roles for screen readers. This is not yet tested with a real one. If you use one, <a href="https://github.com/rahee554/Fynder/issues">your report</a> would help a lot.</p>
+    </div>
+    <div class="pics"><figure class="shot"><img src="img/shots/contrast-theme.png" width="640" height="322" alt="The launcher in a Windows contrast theme: black background, matches in bold and underlined." loading="lazy" decoding="async"><figcaption>In a Windows contrast theme.</figcaption></figure></div>
+  </section>
+  <section class="wrap" id="more" aria-labelledby="more-h">
+    <h2 id="more-h">And the small things</h2>
+    <div class="facts">
+      <div><h3>Tray icon</h3><p>Open Fynder, pause indexing or quit. It comes back when Explorer restarts.</p></div>
+      <div><h3>Desktop search box</h3><p>A small box you can place anywhere. Off by default; turn it on from the tray menu. Typing in it opens the launcher.</p></div>
+      <div><h3>Out of the way</h3><p>Shortcuts pause while a full-screen app is in front. You can name programs in which Fynder stays silent.</p></div>
+      <div><h3>Network and USB drives</h3><p>Left out until you allow them. Fynder does not search a drive you did not ask for.</p></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-row">
+      <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
+      <nav aria-label="Footer">
+      <a href="features.html">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contribute.html">Contribute</a>
+        <a href="https://github.com/rahee554/Fynder">GitHub</a>
+        <a href="https://github.com/rahee554/Fynder/releases">Releases</a>
+        <a href="https://github.com/rahee554/Fynder/issues">Issues</a>
+      </nav>
+    </div>
+    <p>Free and open source under the <a href="https://github.com/rahee554/Fynder/blob/main/LICENSE">MIT licence</a>. The interface is made with <a href="https://slint.dev">Slint</a>. Headings are set in Archivo, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+    <p>Fynder is an independent project, not affiliated with Listary or voidtools. Windows is a trademark of Microsoft.</p>
+  </div>
+</footer>
+</body>
+</html>

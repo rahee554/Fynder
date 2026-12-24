@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Task ledger
 Updated at commit 96756b7 (branch `sf-13-integration`). Facts only; each state is backed by the evidence column.
 

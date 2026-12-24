@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Search specification
 
 Grammar checked against `crates/search-core/src/parser.rs` at 96756b7. Items marked **Target** are design goals that the code does not yet meet or that were not checked.

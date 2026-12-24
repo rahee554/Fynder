@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Public references
 - https://www.listary.com/v7 — current UI and features; screenshot references.
 - https://www.listary.com/pro — parity baseline.

@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Native Slint UI
 
 Owner: SF-07/SF-08. Sources: `crates/app/ui`. Everything the Rust controller may use is exported by `ui/main.slint`; anything else is private. Doc comments in the `.slint` files are the detailed contract, this page is the overview.

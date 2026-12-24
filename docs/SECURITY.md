@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Security and privacy
 
 Checked against the code at 96756b7. The security review of round 1 (`docs/reviews/SF-16-security.md`, at a5ae8e7) found 1 high and 5 medium findings. Fixes are named in commit messages but were not re-reviewed. Under the rules below, a high finding blocks release until a second review passes. So **no release is cleared**.

@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Product scope
 Fynder: Windows 10 22H2/11 x64 first, ARM64 after validation. Offline-first; no account or telemetry by default. Simple install, index permitted local drives automatically, launch with double Ctrl. No full-text OCR, AI, automation platform, clipboard history or plugin marketplace in initial scope. Search metadata not document contents. No file manager replacement.
 ## Required feature parity and additions

@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FAQ and troubleshooting: Fynder</title>
+<meta name="description" content="Answers about Fynder, and what to try when a shortcut, the Explorer bar, the index or the build does not work.">
+<link rel="canonical" href="https://rahee554.github.io/Fynder/faq.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Fynder">
+<meta property="og:title" content="FAQ and troubleshooting: Fynder">
+<meta property="og:description" content="Answers about Fynder, and what to try when a shortcut, the Explorer bar, the index or the build does not work.">
+<meta property="og:url" content="https://rahee554.github.io/Fynder/faq.html">
+<meta property="og:image" content="https://rahee554.github.io/Fynder/img/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Fynder. Type a few letters. Open the file.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#2453d6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b3b9b" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="preload" href="fonts/archivo-expanded-bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<div class="field">
+  <header class="top wrap">
+    <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
+    <nav aria-label="Main">
+      <a href="features.html">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="faq.html" aria-current="page">FAQ</a>
+      <a href="contribute.html">Contribute</a>
+      <a href="https://github.com/rahee554/Fynder">GitHub</a>
+    </nav>
+  </header>
+  <div class="title wrap"><h1>FAQ and troubleshooting</h1><p>Short answers, and what to try when something does not work.</p></div>
+</div>
+
+<main id="main">
+<div class="wrap doc">
+<nav class="toc" aria-labelledby="toc-h"><h2 id="toc-h">On this page</h2><ul>
+<li><a href="#questions">Questions</a></li>
+<li><a href="#shortcuts">Shortcuts and typing</a></li>
+<li><a href="#results">Results and the index</a></li>
+<li><a href="#build">Building</a></li>
+<li><a href="#report">Still stuck?</a></li>
+</ul></nav>
+<div class="prose">
+<section id="questions" aria-labelledby="questions-h"><h2 id="questions-h">Questions</h2>
+<div class="faq">
+<details><summary>Can I use it today?</summary><p>If you build it yourself, and expect gaps. There is no download yet. The first version will appear under <a href="https://github.com/rahee554/Fynder/releases">Releases</a>. The <a href="index.html#project-status">status</a> says what works.</p></details>
+<details><summary>Which versions of Windows?</summary><p>Windows 10 22H2 and Windows 11, 64-bit. ARM64 is planned for later.</p></details>
+<details><summary>Does it search inside files?</summary><p>No. It searches names, folders, sizes and dates.</p></details>
+<details><summary>Does it need administrator rights?</summary><p>No. The index is made with your own rights. Only the optional turbo scan asks for more, once, and ends with the scan.</p></details>
+<details><summary>Does it cost anything?</summary><p>No. Fynder is open source under the <a href="https://github.com/rahee554/Fynder/blob/main/LICENSE">MIT licence</a>.</p></details>
+<details><summary>Will it get in the way when I type?</summary><p>It reacts only when a file list has the keyboard focus, not in text boxes or while you rename a file. You can turn this off or exclude programs.</p></details>
+<details><summary>Is it related to Listary or Everything?</summary><p>No. Fynder is a separate project with its own code, and not affiliated with either.</p></details>
+</div>
+</section>
+<section id="shortcuts" aria-labelledby="shortcuts-h"><h2 id="shortcuts-h">Shortcuts and typing</h2>
+<div class="faq">
+<details><summary>Double Ctrl does nothing</summary><ul class="dots"><li>Tap the same Ctrl key twice, quickly, without another key or a click in between.</li><li>Is a full-screen program in front? Shortcuts pause then.</li><li>Is the program in front running as administrator? Windows hides its keys from Fynder.</li><li>Is the tray icon there? If not, Fynder is not running.</li><li>You can set another shortcut: <code>hotkeys.launcher</code> in <a href="docs.html#settings">the settings</a>.</li></ul></details>
+<details><summary>Typing in Explorer opens nothing</summary><ul class="dots"><li>Click a file or an empty spot in the file list first. The folder tree and the address bar do not count.</li><li>File managers other than Explorer are not supported.</li><li>If you write Chinese, Japanese or Korean with an input method, Fynder can not always tell that you are composing a word. Excluding the program or turning type to search off helps.</li></ul></details>
+<details><summary>Ctrl+G does nothing in a dialog</summary><p>It works in the standard Windows dialogs, and needs an Explorer window with a real folder. Dialogs that a program draws itself, very old dialogs, and dialogs of programs that run as administrator are not supported.</p></details>
+<details><summary>The turbo scan button is off</summary><p>It needs an NTFS drive, and the program has to be in a protected folder such as Program Files. The normal scan finds the same files.</p></details>
+</div>
+</section>
+<section id="results" aria-labelledby="results-h"><h2 id="results-h">Results and the index</h2>
+<div class="faq">
+<details><summary>A file is missing</summary><ul class="dots"><li>If the bottom line says “Indexing”, wait until it is done.</li><li>Hidden files are left out unless you set <code>search.show_hidden</code>.</li><li>USB and network drives have to be allowed.</li><li>A place at the start limits the search: <code>E:</code> looks at drive E only.</li><li>Type <code>rebuild</code> in the launcher to scan again.</li></ul></details>
+<details><summary>“E: is not in the index”</summary><p>The drive is a USB or network drive that is not allowed, or it is switched off in the settings. Fynder tells you this instead of searching somewhere else.</p></details>
+<details><summary>The order seems odd</summary><p>Exact names come first, then names that start with your text, then the rest. What you open often and the folders you visit move up. In the Explorer bar, the folder on screen comes first. Turn history off on the Privacy page of the settings to rank without it.</p></details>
+<details><summary>How do I start over?</summary><p>Quit Fynder and delete <code>%LOCALAPPDATA%\Fynder</code>. To keep your settings, delete only the <code>index</code> folder in it.</p></details>
+</div>
+</section>
+<section id="build" aria-labelledby="build-h"><h2 id="build-h">Building</h2>
+<div class="faq">
+<details><summary>“link.exe not found”</summary><p>The C++ build tools are missing. Install the Visual Studio Build Tools with “Desktop development with C++”.</p></details>
+<details><summary>The compiler is too old</summary><p>Fynder needs Rust 1.93 or newer. Run <code>rustup update stable</code>.</p></details>
+<details><summary>fynder.exe can not be overwritten</summary><p>Fynder is still running. Quit it from the tray icon, then build again.</p></details>
+</div>
+</section>
+<section id="report" aria-labelledby="report-h"><h2 id="report-h">Still stuck?</h2>
+<p>Open an <a href="https://github.com/rahee554/Fynder/issues">issue</a>. Say what you typed, what you expected and what you got, and add your Windows version and the commit you built.</p>
+</section>
+</div>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-row">
+      <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
+      <nav aria-label="Footer">
+      <a href="features.html">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contribute.html">Contribute</a>
+        <a href="https://github.com/rahee554/Fynder">GitHub</a>
+        <a href="https://github.com/rahee554/Fynder/releases">Releases</a>
+        <a href="https://github.com/rahee554/Fynder/issues">Issues</a>
+      </nav>
+    </div>
+    <p>Free and open source under the <a href="https://github.com/rahee554/Fynder/blob/main/LICENSE">MIT licence</a>. The interface is made with <a href="https://slint.dev">Slint</a>. Headings are set in Archivo, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+    <p>Fynder is an independent project, not affiliated with Listary or voidtools. Windows is a trademark of Microsoft.</p>
+  </div>
+</footer>
+</body>
+</html>

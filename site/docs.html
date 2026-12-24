@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documentation: Fynder</title>
+<meta name="description" content="How to build and use Fynder: first index, searching in Explorer, the launcher, search syntax, shortcuts, commands, web keywords, settings and data folder.">
+<link rel="canonical" href="https://rahee554.github.io/Fynder/docs.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Fynder">
+<meta property="og:title" content="Documentation: Fynder">
+<meta property="og:description" content="How to build and use Fynder: first index, searching in Explorer, the launcher, search syntax, shortcuts, commands, web keywords, settings and data folder.">
+<meta property="og:url" content="https://rahee554.github.io/Fynder/docs.html">
+<meta property="og:image" content="https://rahee554.github.io/Fynder/img/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Fynder. Type a few letters. Open the file.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#2453d6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b3b9b" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="preload" href="fonts/archivo-expanded-bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<div class="field">
+  <header class="top wrap">
+    <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
+    <nav aria-label="Main">
+      <a href="features.html">Features</a>
+      <a href="docs.html" aria-current="page">Docs</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contribute.html">Contribute</a>
+      <a href="https://github.com/rahee554/Fynder">GitHub</a>
+    </nav>
+  </header>
+  <div class="title wrap"><h1>Documentation</h1><p>How to build Fynder and use it. The design documents are in <a href="https://github.com/rahee554/Fynder/tree/main/docs">the repository</a>.</p></div>
+</div>
+
+<main id="main">
+<div class="wrap doc">
+<nav class="toc" aria-labelledby="toc-h"><h2 id="toc-h">On this page</h2><ul>
+<li><a href="#start">Getting started</a></li>
+<li><a href="#build">Build from source</a></li>
+<li><a href="#first-index">The first index</a></li>
+<li><a href="#explorer">In Explorer</a></li>
+<li><a href="#quick-switch">Quick Switch</a></li>
+<li><a href="#launcher">Launcher</a></li>
+<li><a href="#deep-search">Deep search</a></li>
+<li><a href="#syntax">Search syntax</a></li>
+<li><a href="#shortcuts">Shortcuts</a></li>
+<li><a href="#commands">Commands and web</a></li>
+<li><a href="#calculator">Calculator</a></li>
+<li><a href="#settings">Settings</a></li>
+<li><a href="#data">Data folder</a></li>
+</ul></nav>
+<div class="prose">
+<section id="start" aria-labelledby="start-h"><h2 id="start-h">Getting started</h2>
+<p>Fynder is pre-release and has no download yet. The first version will appear under <a href="https://github.com/rahee554/Fynder/releases">Releases</a>. Until then you <a href="#build">build it yourself</a>.</p>
+<p>It runs on Windows 10 22H2 and Windows 11, 64-bit. When it is running:</p>
+<ol>
+<li>Tap <span class="keys"><kbd>Ctrl</kbd></span> twice. The launcher opens.</li>
+<li>Type part of a name.</li>
+<li>Press <span class="keys"><kbd>Enter</kbd></span> to open the first result, or use <span class="keys"><kbd>↓</kbd></span> to pick another.</li>
+</ol>
+<p>Then open a folder in Explorer and just start typing. Fynder sits in the notification area; quit it from there.</p>
+</section>
+<section id="build" aria-labelledby="build-h"><h2 id="build-h">Build from source</h2>
+<ol>
+<li><p>Install <a href="https://git-scm.com">Git</a> and <a href="https://rustup.rs">Rust</a> 1.93 or newer. On Windows, rustup picks the MSVC toolchain by default.</p></li>
+<li><p>Install the <a href="https://visualstudio.microsoft.com/downloads/">Visual Studio Build Tools</a> with the workload “Desktop development with C++”.</p></li>
+<li><p>Get the code and start it:</p>
+<pre tabindex="0" aria-label="Commands"><code>git clone https://github.com/rahee554/Fynder.git
+cd Fynder
+cargo run --release -p fynder</code></pre></li>
+</ol>
+<p>The first build compiles the interface toolkit too, so give it time. The program ends up in <code>target\release\fynder.exe</code>. It is a single file and needs no installer.</p>
+<p>You can start it with one of these options. If Fynder is already running, the option goes to the running copy.</p>
+<table><caption>Command line</caption><thead><tr><th scope="col">Option</th><th scope="col">Effect</th></tr></thead><tbody>
+<tr><th scope="row"><code>--background</code></th><td>Start without opening the launcher</td></tr>
+<tr><th scope="row"><code>--quit</code></th><td>Close the running copy</td></tr>
+</tbody></table>
+</section>
+<section id="first-index" aria-labelledby="first-index-h"><h2 id="first-index-h">The first index</h2>
+<p>On the first start, Fynder reads the names, sizes and dates in every folder you can open, on all fixed drives. It does this with your own rights, so there is no administrator prompt. You can search while it runs. The launcher shows the progress in its bottom line.</p>
+<p>After that it follows the change journal that NTFS keeps anyway. New, renamed and deleted files show up without another scan. Drives without a journal, such as exFAT, are watched for changes instead.</p>
+<p>USB and network drives are left out until you <a href="#settings">allow them</a>.</p>
+<h3>Turbo scan</h3>
+<p>As an option, Fynder can read the NTFS file table instead of walking through the folders. Windows asks for permission, a helper reads the table and then ends. Nothing keeps running with extra rights. That table also lists names you may not see. Fynder leaves those out before it stores the index.</p>
+<p>Start it with “Scan now” on the Indexing page of <a href="#settings">the settings</a>. The button works only when the program is in a folder that needs administrator rights to change, such as Program Files. Elsewhere another program could have replaced it. A copy you built yourself does not offer it.</p>
+<h3>Rebuild or pause</h3>
+<p>Type <code>rebuild</code> in the launcher to scan again, or <code>pause</code> and <code>resume</code>. The tray menu can pause too.</p>
+</section>
+<section id="explorer" aria-labelledby="explorer-h"><h2 id="explorer-h">In Explorer</h2>
+<p>Click into the list of files and type. The search bar opens in the bottom-right corner of the window with what you typed.</p>
+<ul class="dots">
+<li>In a folder, matches in it and below come first, then this drive, then other drives.</li>
+<li>On the desktop, in This PC and in Home, all drives are searched alike.</li>
+<li>A place that you type, such as <code>E: report</code>, wins over the folder on screen.</li>
+<li><span class="keys"><kbd>Enter</kbd></span> opens a file. A folder opens in the same window.</li>
+<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span> opens the folder of the selected row and selects the item there.</li>
+<li><span class="keys"><kbd>Tab</kbd></span> on a folder searches inside it.</li>
+<li><code>mkdir name</code> and <code>touch name</code> make a folder or an empty file right here. <code>..</code> goes up one folder.</li>
+<li><span class="keys"><kbd>Esc</kbd></span> closes the bar. So does <span class="keys"><kbd>Backspace</kbd></span> when it is empty.</li>
+</ul>
+<p>Fynder reacts only when a file list has the keyboard focus. It leaves the address bar, the Explorer search box, menus and renaming alone. The desktop and standard open and save dialogs work the same way. In a dialog, Enter fills in the file name and you press Open or Save yourself.</p>
+</section>
+<section id="quick-switch" aria-labelledby="quick-switch-h"><h2 id="quick-switch-h">Quick Switch</h2>
+<p>In an open or save dialog, press <span class="keys"><kbd>Ctrl</kbd> + <kbd>G</kbd></span>. The dialog goes to the folder that you used last in Explorer. The file name you typed stays.</p>
+<p>To have this happen each time a dialog opens, set <code>explorer.auto_quick_switch</code> to <code>true</code> in <a href="#settings">the settings</a>.</p>
+<p>This needs a standard Windows dialog. Very old dialogs, dialogs a program draws itself, and dialogs of programs that run as administrator do not work.</p>
+</section>
+<section id="launcher" aria-labelledby="launcher-h"><h2 id="launcher-h">Launcher</h2>
+<p>Tap <span class="keys"><kbd>Ctrl</kbd></span> twice. Any other key or a mouse click in between cancels it, so shortcuts such as <span class="keys"><kbd>Ctrl</kbd> + <kbd>C</kbd></span> are safe.</p>
+<p>The list mixes files, folders, installed apps, commands, web searches and sums. The best match is on top. What you open often and the folders you visit move up over time.</p>
+<p>Before you type, it shows your favorites, recent files, recent folders and apps.</p>
+<ul class="dots">
+<li><span class="keys"><kbd>Tab</kbd></span> on a folder limits the search to it. <span class="keys"><kbd>Backspace</kbd></span> in the empty field lifts the limit.</li>
+<li><span class="keys"><kbd>→</kbd></span> at the end of the text opens the actions of the selected row.</li>
+<li><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span> opens the preview.</li>
+<li>If Explorer was in front, commands such as <code>mkdir</code> work in its folder.</li>
+</ul>
+<h3>Actions</h3>
+<p>For files and folders: open, show in folder, open with, run as administrator (programs), open terminal here, copy path, copy name, copy, cut, add to favorites, properties, the Windows menu, rename, and move to the Recycle Bin after a question.</p>
+</section>
+<section id="deep-search" aria-labelledby="deep-search-h"><h2 id="deep-search-h">Deep search</h2>
+<p>A full window with a table. <span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span> in the launcher takes your search there. So does tapping <span class="keys"><kbd>Ctrl</kbd></span> twice again. The tray menu opens it empty.</p>
+<ul class="dots">
+<li>Click a column to sort by it.</li>
+<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>1</kbd></span> to <span class="keys"><kbd>9</kbd></span> picks a filter, such as Folders or Pictures.</li>
+<li>Select several rows with <span class="keys"><kbd>Shift</kbd></span> and <span class="keys"><kbd>Ctrl</kbd></span>, then press <span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span> for the actions.</li>
+<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>S</kbd></span> saves the search as a filter.</li>
+</ul>
+</section>
+<section id="syntax" aria-labelledby="syntax-h"><h2 id="syntax-h">Search syntax</h2>
+<p>Everything combines: <code>E: doc: report modified:month -draft</code> is one search. Capital letters do not matter.</p>
+<table><caption>Names</caption><thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead><tbody>
+<tr><th scope="row"><code>budget</code></th><td>Names that contain it, best match first</td></tr>
+<tr><th scope="row"><code>budget 2025</code></th><td>Names that contain both, in any order</td></tr>
+<tr><th scope="row"><code>&quot;exact phrase&quot;</code></th><td>Exactly this text, spaces included</td></tr>
+<tr><th scope="row"><code>-word</code></th><td>Leave out names with this word</td></tr>
+<tr><th scope="row"><code>*.pdf</code> <code>img_??.jpg</code></th><td>Wildcards: <code>*</code> is any text, <code>?</code> is one character</td></tr>
+<tr><th scope="row"><code>work\client\note</code></th><td>“note” inside folders that match “work” and “client”</td></tr>
+</tbody></table>
+<p>If exact text does not fill the list, Fynder also tries abbreviations: <code>qrep</code> finds “Quarterly report”.</p>
+<table><caption>Where</caption><thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead><tbody>
+<tr><th scope="row"><code>E: report</code></th><td>Only drive E</td></tr>
+<tr><th scope="row"><code>D:\Work invoice</code></th><td>Only this folder and everything below it</td></tr>
+<tr><th scope="row"><code>&quot;D:\My Work&quot; invoice</code></th><td>A folder with a space in its name</td></tr>
+<tr><th scope="row"><code>\\server\share report</code></th><td>A network folder that you added to the index</td></tr>
+</tbody></table>
+<p>The place must come first. If that drive is not in the index, Fynder says so and does not search elsewhere.</p>
+<table><caption>What</caption><thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead><tbody>
+<tr><th scope="row"><code>folder:</code> <code>file:</code></th><td>Only folders, or only files</td></tr>
+<tr><th scope="row"><code>doc:</code> <code>pic:</code> <code>video:</code> <code>audio:</code></th><td>A kind of file</td></tr>
+<tr><th scope="row"><code>app:</code></th><td>Installed apps</td></tr>
+<tr><th scope="row"><code>recent:</code></th><td>Things you opened lately</td></tr>
+<tr><th scope="row"><code>fav:</code></th><td>Your favorites</td></tr>
+<tr><th scope="row"><code>ext:pdf</code> <code>ext:rs;toml</code></th><td>These extensions. <code>-ext:tmp</code> leaves one out</td></tr>
+</tbody></table>
+<table><caption>Size</caption><thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead><tbody>
+<tr><th scope="row"><code>size:&gt;100mb</code></th><td>Larger than. Also <code>&lt;</code> <code>&gt;=</code> <code>&lt;=</code> <code>=</code></td></tr>
+<tr><th scope="row"><code>size:1mb..5mb</code></th><td>Between two sizes</td></tr>
+<tr><th scope="row"><code>size:10mb</code></th><td>About this size, within ten percent</td></tr>
+<tr><th scope="row"><code>size:empty</code></th><td>Empty files</td></tr>
+</tbody></table>
+<p>Units are b, kb, mb, gb and tb. Without a unit it is mb.</p>
+<table><caption>Date of the last change</caption><thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead><tbody>
+<tr><th scope="row"><code>modified:7d</code></th><td>In the last 7 days. Also <code>h</code> <code>w</code> <code>m</code> <code>y</code></td></tr>
+<tr><th scope="row"><code>modified:today</code></th><td>Also <code>yesterday</code> <code>week</code> <code>month</code> <code>year</code></td></tr>
+<tr><th scope="row"><code>modified:2026-07</code></th><td>A year, a month or a day</td></tr>
+<tr><th scope="row"><code>modified:2026-01..2026-03</code></th><td>Between two dates</td></tr>
+<tr><th scope="row"><code>modified:&gt;2026-07-01</code></th><td>After a date</td></tr>
+</tbody></table>
+<p><code>date:</code> and <code>dm:</code> mean the same as <code>modified:</code>.</p>
+<h3>Your own filters</h3>
+<p>A filter such as <code>src:</code> can stand for a set of extensions and folders. Add it under <code>search.custom_filters</code> in <a href="#settings">the settings</a>.</p>
+</section>
+<section id="shortcuts" aria-labelledby="shortcuts-h"><h2 id="shortcuts-h">Shortcuts</h2>
+<table><caption>Everywhere</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd></span> twice</th><td>Open the launcher</td></tr>
+<tr><th scope="row">Type in a file list</th><td>Open the search bar in that window</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>G</kbd></span></th><td>In an open or save dialog: go to the Explorer folder</td></tr>
+</tbody></table>
+<table><caption>In the launcher and the Explorer bar</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
+<tr><th scope="row"><span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Move. <span class="keys"><kbd>Ctrl</kbd> + <kbd>P</kbd></span> and <span class="keys"><kbd>Ctrl</kbd> + <kbd>N</kbd></span> do the same</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Page Up</kbd></span> <span class="keys"><kbd>Page Down</kbd></span></th><td>Move by a page</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Enter</kbd></span></th><td>Open</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span></th><td>Show in folder</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd></span></th><td>Run as administrator. Windows asks first</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>1</kbd></span> to <span class="keys"><kbd>9</kbd></span></th><td>Open that result</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>→</kbd></span> or <span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span></th><td>Actions. <span class="keys"><kbd>←</kbd></span> goes back</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Tab</kbd></span></th><td>Go into a folder, or complete the text</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span></th><td>Preview (launcher only)</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span></th><td>Settings (launcher only)</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Esc</kbd></span></th><td>Launcher: close the preview, clear the text, then close. Bar: close</td></tr>
+</tbody></table>
+<p>Double <span class="keys"><kbd>Ctrl</kbd></span> can be turned off, and other shortcuts can be set, in <a href="#settings">the settings</a>.</p>
+</section>
+<section id="commands" aria-labelledby="commands-h"><h2 id="commands-h">Commands and web</h2>
+<p>Type the word and press Enter. Finding a command by its title works too, for example “recycle bin”.</p>
+<table><caption>Commands</caption><thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead><tbody>
+<tr><th scope="row"><code>cmd</code> <code>psh</code> <code>terminal</code></th><td>Command prompt, PowerShell, Windows Terminal, in the Explorer folder if there is one</td></tr>
+<tr><th scope="row"><code>cmda</code> <code>psha</code></th><td>Command prompt or PowerShell as administrator. Windows asks first</td></tr>
+<tr><th scope="row"><code>mkdir name</code> <code>touch name</code></th><td>New folder or empty file in the Explorer folder</td></tr>
+<tr><th scope="row"><code>..</code></th><td>Parent folder</td></tr>
+<tr><th scope="row"><code>lock</code> <code>sleep</code></th><td>Lock or sleep</td></tr>
+<tr><th scope="row"><code>shutdown</code> <code>restart</code> <code>signout</code></th><td>Fynder asks first</td></tr>
+<tr><th scope="row"><code>emptybin</code></th><td>Empty the Recycle Bin. Windows asks first</td></tr>
+<tr><th scope="row"><code>taskmgr</code> <code>control</code> <code>env</code></th><td>Task Manager, Control Panel, environment variables</td></tr>
+<tr><th scope="row"><code>uninstall</code> <code>connections</code></th><td>Installed apps, network connections</td></tr>
+<tr><th scope="row"><code>hosts</code></th><td>Open the hosts file as administrator</td></tr>
+<tr><th scope="row"><code>hidden</code> <code>ext</code></th><td>Show or hide hidden files, or file extensions</td></tr>
+<tr><th scope="row"><code>rebuild</code> <code>pause</code> <code>resume</code></th><td>The index</td></tr>
+<tr><th scope="row"><code>reload</code></th><td>Read the list of apps again</td></tr>
+<tr><th scope="row"><code>exit</code></th><td>Quit Fynder</td></tr>
+</tbody></table>
+<table><caption>Web keywords</caption><thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead><tbody>
+<tr><th scope="row"><code>g</code> <code>bing</code> <code>ddg</code> <code>b</code> <code>yandex</code></th><td>Google, Bing, DuckDuckGo, Baidu, Yandex</td></tr>
+<tr><th scope="row"><code>wiki</code> <code>so</code> <code>gh</code></th><td>Wikipedia, Stack Overflow, GitHub</td></tr>
+<tr><th scope="row"><code>yt</code> <code>imdb</code> <code>maps</code></th><td>YouTube, IMDb, Google Maps</td></tr>
+<tr><th scope="row"><code>amazon</code> <code>ebay</code></th><td>Amazon, eBay</td></tr>
+<tr><th scope="row"><code>x</code> <code>fb</code> <code>gmail</code></th><td>X, Facebook, Gmail</td></tr>
+<tr><th scope="row"><code>chatgpt</code> <code>claude</code></th><td>Open the site</td></tr>
+</tbody></table>
+<p>Type the keyword, a space and what you look for: <code>wiki fjord</code>. Your browser opens the page when you press Enter. Fynder itself sends nothing. All of these are entries under <code>web</code> in <a href="#settings">the settings</a>, where you can add an address with <code>{query}</code> in it. A list that you write there replaces the built-in one.</p>
+</section>
+<section id="calculator" aria-labelledby="calculator-h"><h2 id="calculator-h">Calculator</h2>
+<p>Type a sum. The result is the first row, and Enter copies it.</p>
+<table><caption>Sums and units</caption><thead><tr><th scope="col">Type</th><th scope="col">What it knows</th></tr></thead><tbody>
+<tr><th scope="row"><code>(1240 + 380) * 1.2</code></th><td><code>+ - * / ^</code>, brackets, <code>%</code></td></tr>
+<tr><th scope="row"><code>200 + 10%</code></th><td>220</td></tr>
+<tr><th scope="row"><code>sqrt(2) * pi</code></th><td>Also <code class='long'>abs round floor ceil sin cos tan ln log min max</code></td></tr>
+<tr><th scope="row"><code>10 gb in mb</code></th><td>Data sizes. One gb is 1024 mb, as in Explorer</td></tr>
+<tr><th scope="row"><code>5 ft in cm</code></th><td>Lengths: mm cm m km inch ft yd mi</td></tr>
+<tr><th scope="row"><code>3 lb to kg</code></th><td>Weights: mg g kg t oz lb</td></tr>
+<tr><th scope="row"><code>72 f to c</code></th><td>Temperatures: c f k</td></tr>
+</tbody></table>
+<p>Angles are in radians.</p>
+</section>
+<section id="settings" aria-labelledby="settings-h"><h2 id="settings-h">Settings</h2>
+<p>Open the settings from the tray icon, or with <span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span> in the launcher. Changes apply at once.</p>
+<h3>The settings file</h3>
+<p>Everything is kept in <code>%LOCALAPPDATA%\Fynder\settings.json</code>. To change it by hand:</p>
+<ol>
+<li>Quit Fynder from the tray icon. It may overwrite your change otherwise.</li>
+<li>Open the file in a text editor. If it does not exist, create it. You only need to write what you want to change.</li>
+<li>Save and start Fynder again.</li>
+</ol>
+<pre tabindex="0" aria-label="Example settings file"><code>{
+  "hotkeys": { "launcher": "Ctrl+Alt+Space" },
+  "index": {
+    "removable_allowed": true,
+    "extra_folders": ["\\\\server\\share"],
+    "exclusions": { "paths": ["D:\\Scratch"], "names": ["node_modules"] }
+  },
+  "appearance": { "theme": "dark", "font_scale": 1.1 }
+}</code></pre>
+<p>A backslash is written twice in this file. If the file can not be read, Fynder moves it aside as <code>settings.corrupt-1.json</code> and starts with the defaults.</p>
+<table><caption>The settings you are most likely to want</caption><thead><tr><th scope="col">Name</th><th scope="col">Default and meaning</th></tr></thead><tbody>
+<tr><th scope="row"><code>general.<wbr>max_<wbr>rows</code></th><td><code>10</code>. Rows in the launcher, 8 to 12</td></tr>
+<tr><th scope="row"><code>general.<wbr>close_<wbr>on_<wbr>blur</code></th><td><code>true</code>. Close when you click elsewhere</td></tr>
+<tr><th scope="row"><code>hotkeys.<wbr>double_<wbr>ctrl</code></th><td><code>true</code></td></tr>
+<tr><th scope="row"><code>hotkeys.<wbr>launcher</code></th><td>Empty. A second shortcut for the launcher</td></tr>
+<tr><th scope="row"><code>hotkeys.<wbr>search_<wbr>folder</code></th><td>Empty. Opens the launcher for the Explorer folder</td></tr>
+<tr><th scope="row"><code>hotkeys.<wbr>quick_<wbr>switch</code></th><td><code>Ctrl+G</code></td></tr>
+<tr><th scope="row"><code>hotkeys.<wbr>disable_<wbr>in_<wbr>fullscreen</code></th><td><code>true</code></td></tr>
+<tr><th scope="row"><code>hotkeys.<wbr>excluded_<wbr>apps</code></th><td>Empty. Programs such as <code>game.exe</code></td></tr>
+<tr><th scope="row"><code>explorer.<wbr>type_<wbr>to_<wbr>search</code></th><td><code>true</code>. Also <code>desktop</code> and <code>dialogs</code></td></tr>
+<tr><th scope="row"><code>explorer.<wbr>enter_<wbr>on_<wbr>file</code></th><td><code>open</code>, or <code>select</code> to show the file in the window</td></tr>
+<tr><th scope="row"><code>explorer.<wbr>auto_<wbr>quick_<wbr>switch</code></th><td><code>false</code></td></tr>
+<tr><th scope="row"><code>index.<wbr>removable_<wbr>allowed</code></th><td><code>false</code>. Index USB drives</td></tr>
+<tr><th scope="row"><code>index.<wbr>extra_<wbr>folders</code></th><td>Empty. Network folders, for example</td></tr>
+<tr><th scope="row"><code>index.<wbr>exclusions</code></th><td>The Recycle Bin and System Volume Information</td></tr>
+<tr><th scope="row"><code>search.<wbr>fuzzy</code></th><td><code>true</code>. Abbreviations</td></tr>
+<tr><th scope="row"><code>search.<wbr>show_<wbr>hidden</code></th><td><code>false</code></td></tr>
+<tr><th scope="row"><code>search.<wbr>apps</code></th><td><code>true</code>. Also <code>calculator</code> and <code>suggestions</code></td></tr>
+<tr><th scope="row"><code>appearance.<wbr>theme</code></th><td><code>system</code>, <code>light</code> or <code>dark</code></td></tr>
+<tr><th scope="row"><code>appearance.<wbr>font_<wbr>scale</code></th><td><code>1.0</code>, from 0.8 to 1.6</td></tr>
+<tr><th scope="row"><code>privacy.<wbr>history_<wbr>enabled</code></th><td><code>true</code>. Opened items, visited folders, past searches</td></tr>
+<tr><th scope="row"><code>widget.<wbr>enabled</code></th><td><code>false</code>. The desktop search box</td></tr>
+</tbody></table>
+</section>
+<section id="data" aria-labelledby="data-h"><h2 id="data-h">Data folder</h2>
+<p>Fynder keeps everything in <code>%LOCALAPPDATA%\Fynder</code>:</p>
+<table><caption>Files</caption><thead><tr><th scope="col">Name</th><th scope="col">Holds</th></tr></thead><tbody>
+<tr><th scope="row"><code>settings.<wbr>json</code></th><td>Your settings</td></tr>
+<tr><th scope="row"><code>history.<wbr>json</code></th><td>What you opened, visited folders, recent searches and favorites</td></tr>
+<tr><th scope="row"><code>index\</code></th><td>The index, for each drive</td></tr>
+</tbody></table>
+<p>To start fresh, quit Fynder and delete the folder. Your files are not affected. To use another folder, set the environment variable <code>FYNDER_DATA</code> before you start Fynder.</p>
+</section>
+</div>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-row">
+      <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="173" height="36" alt=""></a>
+      <nav aria-label="Footer">
+      <a href="features.html">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contribute.html">Contribute</a>
+        <a href="https://github.com/rahee554/Fynder">GitHub</a>
+        <a href="https://github.com/rahee554/Fynder/releases">Releases</a>
+        <a href="https://github.com/rahee554/Fynder/issues">Issues</a>
+      </nav>
+    </div>
+    <p>Free and open source under the <a href="https://github.com/rahee554/Fynder/blob/main/LICENSE">MIT licence</a>. The interface is made with <a href="https://slint.dev">Slint</a>. Headings are set in Archivo, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+    <p>Fynder is an independent project, not affiliated with Listary or voidtools. Windows is a trademark of Microsoft.</p>
+  </div>
+</footer>
+</body>
+</html>

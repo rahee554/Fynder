@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="28"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Parity checklist
 
 Feature-by-feature check against the Listary feature set, using the code at 96756b7. The baseline is the public Listary pages in docs/REFERENCES.md; it was not re-read for this update.
