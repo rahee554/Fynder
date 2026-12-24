@@ -64,8 +64,7 @@ impl Item {
     pub fn from_hit(hit: &Hit, terms: &[Term]) -> Item {
         let is_dir = hit.is_dir();
         let path = PathBuf::from(OsString::from_wide(&hit.path_wide));
-        let mut item =
-            Item::new(Kind::Path { path, id: Some(hit.id), is_dir }, hit.name(), hit.parent());
+        let mut item = Item::new(Kind::Path { path, id: Some(hit.id), is_dir }, hit.name(), hit.parent());
         item.hits = matcher::highlight(hit.name(), terms);
         if hit.flags & flags::OFFLINE != 0 {
             item.badge = "Online only";
@@ -158,9 +157,10 @@ impl Item {
 
 pub fn app_id(app: &AppEntry) -> StableId {
     // FNV-1a: must stay the same between versions, it is stored in the history.
-    let hash = app.id.bytes().fold(0xCBF2_9CE4_8422_2325u64, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3)
-    });
+    let hash = app
+        .id
+        .bytes()
+        .fold(0xCBF2_9CE4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01B3));
     StableId { volume: APP_VOLUME, file: hash }
 }
 

@@ -341,7 +341,9 @@ mod tests {
 
     #[test]
     fn only_web_addresses_open() {
-        for bad in ["file:///C:/x", "ms-settings:about", "C:\\x.exe", "https://a b", "http://a\"b", "", "http"] {
+        for bad in
+            ["file:///C:/x", "ms-settings:about", "C:\\x.exe", "https://a b", "http://a\"b", "", "http"]
+        {
             assert!(matches!(open_url(bad), Err(ActionError::Refused(_))), "{bad}");
         }
     }

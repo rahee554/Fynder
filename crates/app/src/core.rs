@@ -5,7 +5,7 @@ use launcher_core::history::{self, History};
 use launcher_core::settings::{Settings, VolumeSetting};
 use parking_lot::{Mutex, RwLock};
 use search_core::{matcher, text, StableId};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use windows_platform::explorer::ExplorerService;
 use windows_platform::input::Controller;
+use windows_platform::ntfs::elevated::Session;
 use windows_platform::shell::apps::{self, AppEntry};
 use windows_platform::shell::icons::{IconCache, IconKey};
 use windows_platform::{fs, sys};
@@ -76,6 +77,8 @@ pub struct Core {
     mounted: Mutex<Vec<Mounted>>,
     /// Volumes whose results need an access check.
     strict: RwLock<HashSet<u64>>,
+    /// Number of the last full scan that was asked for, by volume.
+    scans: Mutex<HashMap<u64, u64>>,
     notify: Arc<dyn Fn(Notice) + Send + Sync>,
     stopping: AtomicBool,
 }
@@ -132,6 +135,7 @@ impl Core {
             apps: RwLock::default(),
             mounted: Mutex::default(),
             strict: RwLock::new(strict),
+            scans: Mutex::default(),
             notify,
             stopping: AtomicBool::new(false),
         }))
@@ -145,7 +149,10 @@ impl Core {
 
     /// Changes, validates and saves the settings and applies what the index needs. Returns the old
     /// and the new settings so that the caller can apply the rest.
-    pub fn change_settings(self: &Arc<Self>, change: impl FnOnce(&mut Settings)) -> (Arc<Settings>, Arc<Settings>) {
+    pub fn change_settings(
+        self: &Arc<Self>,
+        change: impl FnOnce(&mut Settings),
+    ) -> (Arc<Settings>, Arc<Settings>) {
         let (old, new) = {
             let mut guard = self.settings.write();
             let old = guard.clone();
@@ -263,9 +270,11 @@ impl Core {
     fn missing_folders(&self) -> bool {
         let settings = self.settings();
         let mounted = self.mounted.lock();
-        settings.index.extra_folders.iter().any(|f| {
-            !mounted.iter().any(|m| m.info.root.eq_ignore_ascii_case(f.trim_end_matches('\\')))
-        })
+        settings
+            .index
+            .extra_folders
+            .iter()
+            .any(|f| !mounted.iter().any(|m| m.info.root.eq_ignore_ascii_case(f.trim_end_matches('\\'))))
     }
 
     /// Brings the engine's volumes in line with the drives and the settings. Blocks on the disk.
@@ -308,8 +317,8 @@ impl Core {
             .map(|m| m.info.root.to_lowercase())
             .collect();
         for m in mounted.iter_mut() {
-            let covered = m.extra
-                && drives.iter().any(|d| m.info.root.to_lowercase().starts_with(&format!("{d}\\")));
+            let covered =
+                m.extra && drives.iter().any(|d| m.info.root.to_lowercase().starts_with(&format!("{d}\\")));
             let wanted = !covered && Core::wants(&settings, &m.info, m.extra);
             match (wanted, m.slot) {
                 (true, None) => {
@@ -317,7 +326,8 @@ impl Core {
                     match self.engine.add_volume(provider) {
                         Ok(slot) => {
                             m.slot = Some(slot);
-                            let paused = settings.index.volumes.iter().any(|v| v.key == m.info.key && v.paused);
+                            let paused =
+                                settings.index.volumes.iter().any(|v| v.key == m.info.key && v.paused);
                             if paused {
                                 self.engine.pause(slot);
                             }
@@ -375,12 +385,84 @@ impl Core {
         }
     }
 
-    /// A scan with the user's own rights; drops the access checks of an earlier elevated scan.
+    fn next_scan(&self, key: u64) -> u64 {
+        let mut scans = self.scans.lock();
+        let n = scans.entry(key).or_default();
+        *n += 1;
+        *n
+    }
+
+    /// A scan with the user's own rights. Once it is complete, the access checks that an earlier
+    /// turbo scan made necessary end.
     pub fn rebuild(self: &Arc<Self>, key: u64) {
-        let slot = self.mounted.lock().iter().find(|m| m.info.key == key).and_then(|m| m.slot);
-        if let Some(slot) = slot {
-            self.engine.rebuild(slot);
+        let Some(slot) = self.volumes().iter().find(|m| m.info.key == key).and_then(|m| m.slot) else {
+            return;
+        };
+        let number = self.next_scan(key);
+        let last = move |core: &Core| core.engine.status().into_iter().find(|v| v.slot == slot);
+        let before = last(self).and_then(|v| v.last_scan);
+        self.engine.rebuild(slot);
+        if !self.is_strict(key) {
+            return;
         }
+        let core = self.clone();
+        self.run("rebuild", move || loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let current = core.scans.lock().get(&key) == Some(&number);
+            let Some(v) = last(&core).filter(|v| current && v.info.key == key) else { return };
+            match v.state {
+                _ if core.stopping.load(Relaxed) => return,
+                VolumeState::Ready if v.last_scan != before => {
+                    return core.change_volume(key, |v| v.elevated_scan = false);
+                }
+                VolumeState::Failed(_) => return,
+                _ => {}
+            }
+        });
+    }
+
+    /// Drives that a turbo scan can read: key, slot and letter.
+    fn turbo_drives(&self) -> Vec<(u64, u16, char)> {
+        let ntfs = |v: &VolumeInfo| {
+            v.is_drive() && !v.network && !v.removable && v.file_system.eq_ignore_ascii_case("NTFS")
+        };
+        self.volumes()
+            .iter()
+            .filter(|m| ntfs(&m.info))
+            .filter_map(|m| Some((m.info.key, m.slot?, m.info.root.chars().next()?)))
+            .collect()
+    }
+
+    pub fn can_turbo(&self) -> bool {
+        let scanning =
+            |slot| self.engine.status().iter().any(|v| v.slot == slot && v.state == VolumeState::Scanning);
+        let drives = self.turbo_drives();
+        !drives.is_empty() && !drives.iter().all(|d| self.is_strict(d.0) && scanning(d.1))
+    }
+
+    /// Reads the file tables of all local NTFS drives. Shows one UAC prompt, so only call it for a
+    /// click on the button. From then on names on these drives are checked before they are shown.
+    pub fn turbo_scan(self: &Arc<Self>) {
+        let core = self.clone();
+        self.run("turbo", move || {
+            let drives = core.turbo_drives();
+            let letters: Vec<char> = drives.iter().map(|d| d.2).collect();
+            let session = match Session::start(&letters) {
+                Ok(session) => Arc::new(session),
+                Err(e) if e.kind() == io::ErrorKind::PermissionDenied => return,
+                Err(e) => return core.tell("The turbo scan could not start", &e.to_string()),
+            };
+            for (key, slot, letter) in drives {
+                core.next_scan(key);
+                // First the checks, then the names that need them.
+                core.change_volume(key, |v| v.elevated_scan = true);
+                let session = session.clone();
+                core.engine.scan_with(
+                    slot,
+                    Box::new(move |sink, progress, cancel| session.scan(letter, sink, progress, cancel)),
+                );
+            }
+        });
     }
 
     pub fn rebuild_all(self: &Arc<Self>) {

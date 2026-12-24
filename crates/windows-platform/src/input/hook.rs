@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::service::{WM_APP_DOUBLE_CTRL, WM_APP_WATCH_MOUSE};
 use super::state::{DoubleCtrl, KeyEvent, Modifiers, TypeCapture, Verdict};
 use super::{window, InputConfig};
-use crate::events::{PlatformEvent, TypeTarget};
+use crate::events::{PlatformEvent, TypeHost, TypeTarget};
 
 /// Sends to the app without ever blocking the hook.
 #[derive(Clone)]
@@ -151,11 +151,11 @@ impl HookState {
         // SAFETY: no preconditions.
         let foreground = unsafe { GetForegroundWindow() };
         let host = &mut self.host;
-        let excluded = &self.config.excluded_apps;
+        let config = &self.config;
         let verdict = self.capture.key(
             &event,
             foreground.0 as isize,
-            || classify(foreground, host, excluded),
+            || classify(foreground, host, config),
             || translate(k, foreground, event.mods),
         );
         let message = match verdict {
@@ -173,12 +173,12 @@ impl HookState {
     }
 }
 
-fn classify(foreground: HWND, cache: &mut Option<(isize, bool)>, excluded: &[String]) -> Option<TypeTarget> {
+fn classify(foreground: HWND, cache: &mut Option<(isize, bool)>, config: &InputConfig) -> Option<TypeTarget> {
     let id = foreground.0 as isize;
     let allowed = match *cache {
         Some((hwnd, allowed)) if hwnd == id => allowed,
         _ => {
-            let allowed = is_host_class(foreground) && !is_excluded(foreground, excluded);
+            let allowed = is_host_class(foreground) && !is_excluded(foreground, &config.excluded_apps);
             *cache = Some((id, allowed));
             allowed
         }
@@ -187,7 +187,14 @@ fn classify(foreground: HWND, cache: &mut Option<(isize, bool)>, excluded: &[Str
         return None;
     }
     // The focus check is the cheap one and says no most often.
-    crate::explorer::focus::classify_foreground().filter(|_| !window::is_fullscreen_foreground())
+    crate::explorer::focus::classify_foreground().filter(|target| {
+        let wanted = match target.host {
+            TypeHost::Explorer => true,
+            TypeHost::Desktop => config.desktop,
+            TypeHost::FileDialog => config.dialogs,
+        };
+        wanted && !window::is_fullscreen_foreground()
+    })
 }
 
 pub(super) fn class_name(hwnd: HWND, buffer: &mut [u16; 64]) -> &[u16] {

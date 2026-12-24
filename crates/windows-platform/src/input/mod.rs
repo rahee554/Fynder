@@ -20,7 +20,12 @@ pub struct InputConfig {
     pub double_ctrl: bool,
     /// Longest pause between the two taps.
     pub double_ctrl_gap_ms: u32,
+    /// Typing in the file list of an Explorer window starts a search.
     pub type_to_search: bool,
+    /// The same on the desktop.
+    pub desktop: bool,
+    /// The same in open and save dialogs.
+    pub dialogs: bool,
     /// Executable names (`game.exe`, any case) for which double Ctrl and type-to-search are off.
     pub excluded_apps: Vec<String>,
     pub tray_visible: bool,
@@ -32,6 +37,8 @@ impl Default for InputConfig {
             double_ctrl: true,
             double_ctrl_gap_ms: 350,
             type_to_search: true,
+            desktop: true,
+            dialogs: true,
             excluded_apps: Vec::new(),
             tray_visible: true,
         }

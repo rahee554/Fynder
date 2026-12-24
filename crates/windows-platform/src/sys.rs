@@ -60,11 +60,11 @@ pub fn local_time(unix: i64) -> Option<LocalTime> {
 pub fn utc_offset(unix: i64) -> i32 {
     let Some(l) = local_time(unix) else { return 0 };
     // Days since 1970-03-01 based civil calendar arithmetic (Howard Hinnant).
-    let (y, m) = if l.month > 2 { (i64::from(l.year), l.month) } else { (i64::from(l.year) - 1, l.month + 12) };
-    let days = 365 * y + y / 4 - y / 100 + y / 400 + (153 * (i64::from(m) - 3) + 2) / 5 + i64::from(l.day)
-        - 719_469;
-    let local =
-        days * 86_400 + i64::from(l.hour) * 3600 + i64::from(l.minute) * 60 + i64::from(l.second);
+    let (y, m) =
+        if l.month > 2 { (i64::from(l.year), l.month) } else { (i64::from(l.year) - 1, l.month + 12) };
+    let days =
+        365 * y + y / 4 - y / 100 + y / 400 + (153 * (i64::from(m) - 3) + 2) / 5 + i64::from(l.day) - 719_469;
+    let local = days * 86_400 + i64::from(l.hour) * 3600 + i64::from(l.minute) * 60 + i64::from(l.second);
     i32::try_from(local - unix).unwrap_or(0)
 }
 

@@ -189,9 +189,7 @@ pub fn options(core: &Core, settings: &Settings, query: &Query, typed: &str, lim
 /// administrator rights.
 fn visible(core: &Core, hits: Vec<Hit>, cancel: &CancelToken) -> Vec<Hit> {
     hits.into_iter()
-        .filter(|h| {
-            !core.is_strict(h.id.volume) || (!cancel.is_cancelled() && core.access.check(h.parent()))
-        })
+        .filter(|h| !core.is_strict(h.id.volume) || (!cancel.is_cancelled() && core.access.check(h.parent())))
         .collect()
 }
 
@@ -200,7 +198,14 @@ struct Files {
     status: ScopeStatus,
 }
 
-fn files(core: &Core, settings: &Settings, query: &Query, typed: &str, limit: usize, cancel: &CancelToken) -> Files {
+fn files(
+    core: &Core,
+    settings: &Settings,
+    query: &Query,
+    typed: &str,
+    limit: usize,
+    cancel: &CancelToken,
+) -> Files {
     let browsing = query.terms.is_empty()
         && query.negatives.is_empty()
         && query.filters.is_empty()
@@ -231,12 +236,14 @@ fn nothing(query: &Query, status: ScopeStatus, scanning: bool) -> Message {
         Scope::Global => "This place".into(),
     };
     match status {
-        ScopeStatus::NotIndexed => {
-            message(format!("{place} is not in the index"), "Drives and folders are on the Indexing page of the settings.")
-        }
-        _ if scanning || status == ScopeStatus::Incomplete => {
-            message("Nothing yet", "The index is still being built. Results appear as soon as they are known.")
-        }
+        ScopeStatus::NotIndexed => message(
+            format!("{place} is not in the index"),
+            "Drives and folders are on the Indexing page of the settings.",
+        ),
+        _ if scanning || status == ScopeStatus::Incomplete => message(
+            "Nothing yet",
+            "The index is still being built. Results appear as soon as they are known.",
+        ),
         _ => message("No matches", "Try fewer letters, or check the spelling."),
     }
 }
@@ -262,7 +269,9 @@ pub fn builtin(id: CommandId, argument: Option<String>, folder: Option<&str>) ->
     let (name, detail) = match (id, &argument) {
         (CommandId::Mkdir, Some(name)) => (format!("Create folder “{name}”"), format!("In {place}")),
         (CommandId::Touch, Some(name)) => (format!("Create file “{name}”"), format!("In {place}")),
-        (CommandId::Mkdir | CommandId::Touch, None) => (title.to_string(), "Type a name after the command".into()),
+        (CommandId::Mkdir | CommandId::Touch, None) => {
+            (title.to_string(), "Type a name after the command".into())
+        }
         (CommandId::Cmd | CommandId::PowerShell | CommandId::Terminal, _) => {
             (title.to_string(), folder.map_or("Command".into(), |f| format!("In {f}")))
         }
@@ -283,7 +292,11 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
     let disabled = s.disabled_commands();
     let calc = (s.search.calculator && r.scope.is_none()).then(|| calc::evaluate(typed)).flatten().map(|c| {
         let detail = "Enter copies the result";
-        source_item(Source::Calc, 0, Item::new(Kind::Calc { copy: c.copy_text }, format!("= {}", c.display), detail))
+        source_item(
+            Source::Calc,
+            0,
+            Item::new(Kind::Calc { copy: c.copy_text }, format!("= {}", c.display), detail),
+        )
     });
     if r.scope.is_none() {
         match commands::resolve_builtin(typed, in_folder, &disabled) {
@@ -339,13 +352,18 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
         for app in core.apps().iter() {
             if let Some(score) = Core::score_app(app, &needles) {
                 let boost = boosts.iter().find(|(id, _)| *id == app.id).map_or(0, |b| b.1);
-                others.push(source_item(Source::App, score + boost, Item::from_app(&app.entry, &query.terms)));
+                others.push(source_item(
+                    Source::App,
+                    score + boost,
+                    Item::from_app(&app.entry, &query.terms),
+                ));
             }
         }
     }
     if plain && named && !query.filters.app && typed.chars().count() >= 2 {
         for b in BUILTINS {
-            let usable = !b.takes_name && (in_folder || b.scope == CommandScope::Any) && !disabled.contains(&b.id);
+            let usable =
+                !b.takes_name && (in_folder || b.scope == CommandScope::Any) && !disabled.contains(&b.id);
             if !usable {
                 continue;
             }
@@ -380,10 +398,16 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
         }
         // Offer to look elsewhere instead of a dead end.
         if plain && named {
-            if let Some(engine) = s.web.iter().find(|k| k.enabled && !k.url_template.is_empty() && k.is_usable()) {
+            if let Some(engine) =
+                s.web.iter().find(|k| k.enabled && !k.url_template.is_empty() && k.is_usable())
+            {
                 let url = web::fill_template(&engine.url_template, typed);
                 let name = format!("Search {} for “{typed}”", engine.name);
-                items.push(Item::new(Kind::Web { url }, name, "No matches on this PC. Opens in your browser"));
+                items.push(Item::new(
+                    Kind::Web { url },
+                    name,
+                    "No matches on this PC. Opens in your browser",
+                ));
             }
         }
     }

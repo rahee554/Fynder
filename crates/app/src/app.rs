@@ -1,0 +1,842 @@
+//! Lives on the UI thread: owns the windows and turns platform events into actions.
+use crossbeam_channel::Receiver;
+use launcher_core::commands::CommandId;
+use launcher_core::settings::{EnterOnFile, Settings, Theme as ThemeChoice};
+use slint::winit_030::winit::event::WindowEvent;
+use slint::winit_030::{EventResult, WinitWindowAccessor};
+use slint::{ComponentHandle, Global, PhysicalPosition, Timer, TimerMode};
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::Arc;
+use std::time::Duration;
+use windows_platform::events::{CapturedKey, PlatformEvent, RawHwnd, TrayCommand, TypeHost, TypeTarget};
+use windows_platform::explorer::dialogs;
+use windows_platform::input::{window, HotkeySpec, InputConfig, TrayStatus};
+use windows_platform::sys;
+
+use crate::core::{Core, Notice, Summary};
+use crate::deep::Deep;
+use crate::format;
+use crate::item::{Item, Kind};
+use crate::overlay::{Mode, Overlay, Panel};
+use crate::preview;
+use crate::search::{Reply, Searcher, Surface};
+use crate::settings_ui::SettingsUi;
+use crate::widget::Widget;
+use crate::{ContrastColors, ExplorerBar, LauncherWindow, Theme};
+
+/// Accents offered on the Appearance page, in the order of the settings window.
+pub const ACCENTS: [(u8, u8, u8); 6] = [
+    (0x34, 0x78, 0xD4),
+    (0x0F, 0x7B, 0x8A),
+    (0x2E, 0x85, 0x40),
+    (0xB3, 0x54, 0x1E),
+    (0xB8, 0x33, 0x6A),
+    (0x6B, 0x5B, 0xD2),
+];
+
+const HOTKEY_LAUNCHER: u32 = 1;
+const HOTKEY_DEEP: u32 = 2;
+const HOTKEY_FOLDER: u32 = 3;
+const HOTKEY_QUICK_SWITCH: u32 = 4;
+/// Gap between the Explorer bar and the edges of its window, in logical pixels.
+const BAR_MARGIN: i32 = 10;
+
+thread_local! {
+    static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
+}
+
+/// Runs on the UI thread, soon. Dropped when the app is shutting down.
+pub fn on_ui(f: impl FnOnce(&Rc<App>) + Send + 'static) {
+    // Fails only when the event loop has ended.
+    let _ = slint::invoke_from_event_loop(move || {
+        let app = APP.with(|a| a.borrow().clone());
+        if let Some(app) = app {
+            f(&app);
+        }
+    });
+}
+
+pub struct App {
+    pub core: Arc<Core>,
+    pub searcher: Searcher,
+    pub launcher: Overlay<LauncherWindow>,
+    pub bar: Overlay<ExplorerBar>,
+    pub deep: RefCell<Option<Rc<Deep>>>,
+    pub settings: RefCell<Option<Rc<SettingsUi>>>,
+    widget: RefCell<Option<Widget>>,
+    events: Receiver<PlatformEvent>,
+    number: Cell<u64>,
+    summary: RefCell<Summary>,
+    trim: Timer,
+    /// Watches an open or save dialog for as long as it is in front.
+    dialog_timer: Timer,
+    dialog: Cell<RawHwnd>,
+    /// Dialogs that were already sent to the Explorer folder once.
+    followed: RefCell<Vec<RawHwnd>>,
+    /// Which hotkeys Windows refused, by id.
+    refused: RefCell<Vec<u32>>,
+}
+
+/// Looks of all windows, from the settings and Windows.
+pub struct Look {
+    dark: bool,
+    accent: slint::Color,
+    scale: f32,
+    contrast: Option<ContrastColors>,
+}
+
+fn rgb((r, g, b): (u8, u8, u8)) -> slint::Color {
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
+impl Look {
+    pub fn current(s: &Settings) -> Look {
+        let contrast = sys::contrast_theme().map(|c| ContrastColors {
+            window: rgb(c.window),
+            text: rgb(c.text),
+            highlight: rgb(c.highlight),
+            highlight_text: rgb(c.highlight_text),
+            hotlight: rgb(c.hotlight),
+        });
+        let accent = match s.appearance.accent {
+            Some(c) => (c.r, c.g, c.b),
+            None => window::system_accent().unwrap_or(ACCENTS[0]),
+        };
+        Look {
+            dark: match s.appearance.theme {
+                ThemeChoice::Light => false,
+                ThemeChoice::Dark => true,
+                ThemeChoice::System => window::system_dark_mode(),
+            },
+            accent: rgb(accent),
+            scale: s.appearance.font_scale,
+            contrast,
+        }
+    }
+
+    pub fn apply<'a, W>(&self, w: &'a W)
+    where
+        W: ComponentHandle,
+        Theme<'a>: Global<'a, W>,
+    {
+        let theme = w.global::<Theme>();
+        theme.set_dark(self.dark);
+        theme.set_accent(self.accent);
+        theme.set_font_scale(self.scale);
+        theme.set_high_contrast(self.contrast.is_some());
+        if let Some(c) = &self.contrast {
+            theme.set_contrast(c.clone());
+        }
+    }
+}
+
+pub fn input_config(s: &Settings) -> InputConfig {
+    let mut excluded = s.hotkeys.excluded_apps.clone();
+    excluded.extend(s.explorer.excluded_apps.iter().cloned());
+    InputConfig {
+        double_ctrl: s.hotkeys.double_ctrl,
+        type_to_search: s.explorer.type_to_search,
+        desktop: s.explorer.desktop,
+        dialogs: s.explorer.dialogs,
+        excluded_apps: excluded,
+        tray_visible: s.general.show_tray,
+        ..Default::default()
+    }
+}
+
+fn wire<W: Panel>(app: &Rc<App>, o: &Overlay<W>) {
+    let weak = Rc::downgrade(app);
+    o.window.window().on_winit_window_event(move |_, event| {
+        if let (WindowEvent::Focused(false), Some(app)) = (event, weak.upgrade()) {
+            app.blurred(W::overlay(&app));
+        }
+        EventResult::Propagate
+    });
+}
+
+macro_rules! callbacks {
+    ($app:expr, $field:ident) => {{
+        let weak = Rc::downgrade($app);
+        let with = move |f: &dyn Fn(&Rc<App>)| {
+            if let Some(app) = weak.upgrade() {
+                f(&app)
+            }
+        };
+        let w = &$app.$field.window;
+        let call = with.clone();
+        w.on_query_changed(move |t| call(&|a| a.edited(&a.$field, &t)));
+        let call = with.clone();
+        w.on_activate(move |i, m| call(&|a| a.activate(&a.$field, i.max(0) as usize, m.clone())));
+        let call = with.clone();
+        w.on_actions_requested(move |i| call(&|a| a.fill_actions(&a.$field, i.max(0) as usize)));
+        let call = with.clone();
+        w.on_action_chosen(move |i, id| call(&|a| a.choose(&a.$field, i.max(0) as usize, &id)));
+        let call = with.clone();
+        w.on_complete(move |i| call(&|a| a.complete(&a.$field, i.max(0) as usize)));
+        let call = with.clone();
+        w.on_dismissed(move || call(&|a| a.dismiss(&a.$field, true)));
+        with
+    }};
+}
+
+impl App {
+    /// Creates the windows. They appear when something calls for them.
+    pub fn start(
+        core: Arc<Core>,
+        events: Receiver<PlatformEvent>,
+    ) -> Result<Rc<App>, Box<dyn std::error::Error>> {
+        let searcher = Searcher::new(core.clone(), |reply: Reply| {
+            on_ui(move |app| match reply.surface {
+                Surface::Launcher => app.answered(&app.launcher, reply),
+                Surface::Bar => app.answered(&app.bar, reply),
+            })
+        })?;
+        let app = Rc::new(App {
+            core,
+            searcher,
+            launcher: Overlay::new(LauncherWindow::new()?),
+            bar: Overlay::new(ExplorerBar::new()?),
+            deep: RefCell::default(),
+            settings: RefCell::default(),
+            widget: RefCell::default(),
+            events,
+            number: Cell::new(0),
+            summary: RefCell::default(),
+            trim: Timer::default(),
+            dialog_timer: Timer::default(),
+            dialog: Cell::new(0),
+            followed: RefCell::default(),
+            refused: RefCell::default(),
+        });
+        APP.with(|a| *a.borrow_mut() = Some(app.clone()));
+
+        let with = callbacks!(&app, launcher);
+        let l = &app.launcher.window;
+        let call = with.clone();
+        l.on_scope_removed(move || call(&|a| a.remove_scope()));
+        let call = with.clone();
+        l.on_open_settings(move || {
+            call(&|a| {
+                a.dismiss(&a.launcher, false);
+                a.open_settings(0);
+            })
+        });
+        let call = with.clone();
+        l.on_open_deep_search(move || call(&|a| a.launcher_to_deep()));
+        l.on_preview_requested(move |i| with(&|a| a.preview_row(i.max(0) as usize)));
+        let with = callbacks!(&app, bar);
+        app.bar.window.on_wanted_height_changed(move |_| with(&|a| a.place_bar()));
+
+        app.restyle();
+        app.refresh_summary();
+        let weak = Rc::downgrade(&app);
+        slint::spawn_local(async move {
+            if let Err(e) = attach(weak).await {
+                eprintln!("the search windows could not be prepared: {e}");
+            }
+        })?;
+        Ok(app)
+    }
+
+    /// Ends the event loop.
+    pub fn quit(&self) {
+        // Fails only when it has already ended.
+        let _ = slint::quit_event_loop();
+    }
+
+    /// Breaks the reference cycle and closes the windows.
+    pub fn forget() {
+        APP.with(|a| a.borrow_mut().take());
+    }
+
+    pub fn next_number(&self) -> u64 {
+        self.number.set(self.number.get() + 1);
+        self.number.get()
+    }
+
+    pub fn rows(&self, surface: Surface) -> usize {
+        let s = self.core.settings();
+        match surface {
+            Surface::Launcher => s.general.max_rows as usize,
+            Surface::Bar => s.explorer.max_rows as usize,
+        }
+    }
+
+    pub fn summary(&self) -> Summary {
+        self.summary.borrow().clone()
+    }
+
+    // ---- events -------------------------------------------------------------------------------
+
+    pub fn drain(&self) {
+        while let Ok(event) = self.events.try_recv() {
+            self.handle(event);
+        }
+    }
+
+    fn handle(&self, event: PlatformEvent) {
+        let settings = self.core.settings();
+        let busy = || settings.hotkeys.disable_in_fullscreen && window::is_fullscreen_foreground();
+        match event {
+            PlatformEvent::DoubleCtrl if !busy() => {
+                if !self.launcher.is_visible() {
+                    self.show_launcher("", None);
+                } else if settings.hotkeys.double_ctrl_again_deep {
+                    self.launcher_to_deep();
+                } else {
+                    self.dismiss(&self.launcher, true);
+                }
+            }
+            PlatformEvent::DoubleCtrl => {}
+            PlatformEvent::Hotkey(HOTKEY_QUICK_SWITCH) => self.quick_switch(),
+            PlatformEvent::Hotkey(_) if busy() => {}
+            PlatformEvent::Hotkey(HOTKEY_LAUNCHER) => {
+                if self.launcher.is_visible() {
+                    self.dismiss(&self.launcher, true);
+                } else {
+                    self.show_launcher("", None);
+                }
+            }
+            PlatformEvent::Hotkey(HOTKEY_DEEP) => self.open_deep("", None),
+            PlatformEvent::Hotkey(HOTKEY_FOLDER) => {
+                let core = self.core.clone();
+                self.core.run("folder", move || {
+                    let folder = core.explorer.last_active_folder().ok().flatten();
+                    on_ui(move |app| app.show_launcher("", folder));
+                });
+            }
+            PlatformEvent::Hotkey(_) => {}
+            PlatformEvent::TypeStart { text, target } => self.type_start(&text, target),
+            PlatformEvent::TypeMore { text } => {
+                let whole = format!("{}{text}", self.bar.window.text());
+                self.bar.window.set_text(&whole, false);
+                self.edited(&self.bar, &whole);
+            }
+            PlatformEvent::TypeKey(key) => self.type_key(key),
+            PlatformEvent::Tray(command) => self.tray(command),
+            PlatformEvent::SecondInstance(args) => self.arguments(&args),
+            PlatformEvent::SystemChanged => {
+                self.restyle();
+                self.place_widget();
+            }
+            PlatformEvent::FileDialogOpened { top } => self.dialog_opened(top),
+        }
+    }
+
+    pub fn notice(&self, notice: Notice) {
+        match notice {
+            Notice::Status | Notice::Volumes => {
+                self.refresh_summary();
+                if let Some(w) = self.settings_ui() {
+                    w.volumes_changed();
+                }
+            }
+            Notice::Changed => {
+                if let Some(w) = self.deep_ui() {
+                    w.index_changed();
+                }
+            }
+            Notice::Icon(key) => {
+                self.launcher.icon_ready(self, &key);
+                self.bar.icon_ready(self, &key);
+                if let Some(w) = self.deep_ui() {
+                    w.icon_ready(&key);
+                }
+            }
+        }
+    }
+
+    /// Command line of this or a second start.
+    pub fn arguments(&self, args: &[String]) {
+        match args.first().map(String::as_str) {
+            Some("--background") => {}
+            Some("--settings") => self.open_settings(0),
+            Some("--deep") => self.open_deep(&args[1..].join(" "), None),
+            Some("--quit") => self.quit(),
+            _ => self.show_launcher("", None),
+        }
+    }
+
+    fn tray(&self, command: TrayCommand) {
+        match command {
+            TrayCommand::Open => self.show_launcher("", None),
+            TrayCommand::DeepSearch => self.open_deep("", None),
+            TrayCommand::PauseIndexing => self.pause(true),
+            TrayCommand::ResumeIndexing => self.pause(false),
+            TrayCommand::ToggleWidget => {
+                self.change_settings(|s| s.widget.enabled = !s.widget.enabled);
+            }
+            TrayCommand::Settings => self.open_settings(0),
+            TrayCommand::Exit => self.quit(),
+        }
+    }
+
+    fn pause(&self, on: bool) {
+        let core = self.core.clone();
+        self.core.run("pause", move || core.pause_all(on));
+    }
+
+    /// Commands that concern this program. False: not one of them.
+    pub fn own_command(&self, id: CommandId) -> bool {
+        match id {
+            CommandId::Options => self.open_settings(0),
+            CommandId::RebuildIndex => self.core.rebuild_all(),
+            CommandId::PauseResumeIndexing => self.pause(!self.summary.borrow().paused),
+            CommandId::Exit => self.quit(),
+            _ => return false,
+        }
+        true
+    }
+
+    fn refresh_summary(&self) {
+        let next = self.core.summary();
+        if *self.summary.borrow() == next {
+            return;
+        }
+        if let Some(input) = self.core.input.get() {
+            let status = match (next.busy, next.paused) {
+                (true, _) => TrayStatus::Busy,
+                (_, true) => TrayStatus::Paused,
+                _ => TrayStatus::Idle,
+            };
+            input.set_tray_status(&format!("Fynder: {}", next.text), status);
+        }
+        *self.summary.borrow_mut() = next;
+        self.launcher.refresh_status(self);
+        self.bar.refresh_status(self);
+        if let Some(w) = self.deep_ui() {
+            w.status_changed();
+        }
+        if let Some(w) = self.settings_ui() {
+            w.status_changed();
+        }
+    }
+
+    // ---- settings -----------------------------------------------------------------------------
+
+    /// Changes and saves settings and applies them everywhere.
+    pub fn change_settings(&self, change: impl FnOnce(&mut Settings)) {
+        let (old, s) = self.core.change_settings(change);
+        if *old == *s {
+            return;
+        }
+        if let Some(input) = self.core.input.get() {
+            if input_config(&old) != input_config(&s) {
+                input.set_config(input_config(&s));
+                input.set_tray_visible(s.general.show_tray);
+            }
+        }
+        if old.hotkeys != s.hotkeys {
+            self.register_hotkeys();
+        }
+        if old.general.start_with_windows != s.general.start_with_windows {
+            if let Err(e) = window::set_autostart(s.general.start_with_windows) {
+                self.core.tell("Start with Windows could not be changed", &e.message());
+            }
+        }
+        self.restyle();
+        self.place_widget();
+    }
+
+    /// Quick Switch is only taken from other programs while a file dialog is in front.
+    pub fn register_hotkeys(&self) {
+        let Some(input) = self.core.input.get() else { return };
+        let s = self.core.settings();
+        let in_dialog = self.dialog.get() != 0;
+        let wanted = [
+            (HOTKEY_LAUNCHER, &s.hotkeys.launcher, true),
+            (HOTKEY_DEEP, &s.hotkeys.deep_search, true),
+            (HOTKEY_FOLDER, &s.hotkeys.search_folder, true),
+            (HOTKEY_QUICK_SWITCH, &s.hotkeys.quick_switch, in_dialog),
+        ];
+        let specs: Vec<HotkeySpec> = wanted
+            .iter()
+            .filter(|(_, keys, on)| *on && !keys.is_empty())
+            .filter_map(|(id, keys, _)| Some(HotkeySpec { id: *id, hotkey: keys.parse().ok()? }))
+            .collect();
+        let results = input.set_hotkeys(&specs);
+        let refused = specs.iter().zip(results).filter(|(_, r)| r.is_err()).map(|(s, _)| s.id).collect();
+        *self.refused.borrow_mut() = refused;
+    }
+
+    /// Whether another program holds the hotkey in this row of the settings page (0: launcher,
+    /// 1: deep search, 2: this folder, 3: Quick Switch).
+    pub fn hotkey_refused(&self, row: usize) -> bool {
+        self.refused.borrow().contains(&(row as u32 + 1))
+    }
+
+    /// Theme, accent and text size for every window.
+    pub fn restyle(&self) {
+        let s = self.core.settings();
+        let look = Look::current(&s);
+        look.apply(&self.launcher.window);
+        look.apply(&self.bar.window);
+        self.launcher.window.set_max_rows(s.general.max_rows as i32);
+        self.bar.window.set_max_rows(s.explorer.max_rows as i32);
+        self.bar.window.set_enter_selects(s.explorer.enter_on_file == EnterOnFile::Select);
+        for hwnd in [self.launcher.hwnd(), self.bar.hwnd()] {
+            if hwnd != 0 {
+                window::style_overlay(hwnd);
+            }
+        }
+        // Match colours are part of the rows.
+        self.launcher.redraw(self);
+        self.bar.redraw(self);
+        if let Some(w) = self.deep_ui() {
+            w.restyle(&look);
+        }
+        if let Some(w) = self.settings_ui() {
+            w.restyle(&look);
+        }
+        if let Some(w) = self.widget.borrow().as_ref() {
+            w.restyle(&look);
+        }
+    }
+
+    pub fn enter_selects(&self, item: &Item) -> bool {
+        matches!(item.kind, Kind::Path { is_dir: false, .. })
+            && self.core.settings().explorer.enter_on_file == EnterOnFile::Select
+    }
+
+    // ---- launcher -----------------------------------------------------------------------------
+
+    pub fn show_launcher(&self, text: &str, scope: Option<String>) {
+        let o = &self.launcher;
+        if o.hwnd() == 0 {
+            return;
+        }
+        self.dismiss(&self.bar, false);
+        let front = window::foreground();
+        if !o.is_visible() {
+            window::remember_foreground();
+            self.place_launcher();
+        }
+        {
+            let mut s = o.state.borrow_mut();
+            s.visible = true;
+            s.mode = Mode::Search;
+            s.scope = scope;
+            s.folder = None;
+            // Only used to learn which folder Explorer shows; other windows give none.
+            s.host = Some(TypeTarget { host: TypeHost::Explorer, top: front, list: 0 });
+        }
+        self.scope_changed(Surface::Launcher);
+        o.window.set_text(text, false);
+        o.window.ready();
+        window::set_cloaked(o.hwnd(), false);
+        window::activate(o.hwnd());
+        self.trim.stop();
+        self.ask(o);
+    }
+
+    fn place_launcher(&self) {
+        let Some(monitor) = window::monitor_rect_for_cursor() else { return };
+        let s = self.core.settings();
+        let theme = self.launcher.window.global::<Theme>();
+        let logical = |v: f32| monitor.scale(v.round() as i32);
+        let width = logical(640.0 * theme.get_font_scale());
+        let full = logical(
+            theme.get_query_height()
+                + theme.get_footer_height()
+                + theme.get_row() * s.general.max_rows as f32
+                + 16.0,
+        );
+        let work = monitor.work;
+        let (x, y) = match s.general.launcher_position {
+            Some(p) => (
+                work.left + ((work.right - work.left - width) as f32 * p.x) as i32,
+                work.top + ((work.bottom - work.top - full).max(0) as f32 * p.y) as i32,
+            ),
+            None => window::place_center_top(work, width, full),
+        };
+        self.launcher.window.window().set_position(PhysicalPosition::new(x, y));
+    }
+
+    fn remove_scope(&self) {
+        self.set_scope(&self.launcher, None);
+        self.ask(&self.launcher);
+    }
+
+    /// The search goes on in the big window.
+    fn launcher_to_deep(&self) {
+        let (text, scope) = {
+            let s = self.launcher.state.borrow();
+            let text = match s.mode {
+                Mode::Search => self.launcher.window.text(),
+                Mode::Rename { .. } => Default::default(),
+            };
+            (text, s.scope.clone())
+        };
+        self.dismiss(&self.launcher, false);
+        self.open_deep(&text, scope);
+    }
+
+    pub fn scope_changed(&self, surface: Surface) {
+        match surface {
+            Surface::Launcher => {
+                let scope = self.launcher.state.borrow().scope.clone().unwrap_or_default();
+                self.launcher.window.set_scope(format::folder_name(&scope).into());
+            }
+            Surface::Bar => self.bar_folder_changed(),
+        }
+    }
+
+    fn preview_row(&self, index: usize) {
+        let item = self.launcher.state.borrow().items.get(index).cloned();
+        let Some(item) = item else { return };
+        self.launcher.window.set_preview(preview::placeholder(&item.name, &item.detail));
+        let Some(path) = item.path().cloned() else { return };
+        let number = self.launcher.state.borrow().shown;
+        preview::load(&self.core, path, move |app, preview| {
+            let o = &app.launcher;
+            // Only if the same row is still selected.
+            if o.state.borrow().shown == number && o.window.selection() == index {
+                o.window.set_preview(preview);
+            }
+        });
+    }
+
+    // ---- Explorer bar -------------------------------------------------------------------------
+
+    fn type_start(&self, text: &str, target: TypeTarget) {
+        let o = &self.bar;
+        self.dismiss(&self.launcher, false);
+        window::remember_foreground();
+        {
+            let mut s = o.state.borrow_mut();
+            s.visible = true;
+            s.mode = Mode::Search;
+            s.host = Some(target);
+            s.folder = None;
+            s.scope = None;
+            s.items.clear();
+        }
+        o.redraw(self);
+        o.window.set_folder(Default::default());
+        o.window.set_text(text, false);
+        o.window.ready();
+        let Some(monitor) = window::monitor_rect_for_window(target.top) else { return };
+        let (w, h) = self.bar_size(monitor.dpi);
+        if let Some((x, y)) = window::place_bottom_right_of(target.top, w, h, monitor.scale(BAR_MARGIN)) {
+            o.state.borrow_mut().anchor = (x + w, y + h);
+        }
+        self.place_bar();
+        window::set_cloaked(o.hwnd(), false);
+        window::activate(o.hwnd());
+        self.trim.stop();
+        self.ask(o);
+        // Keys that were typed meanwhile are in the queue. They come before the keys that the
+        // window gets on its own from now on.
+        if let Some(input) = self.core.input.get() {
+            input.end_capture();
+        }
+    }
+
+    fn type_key(&self, key: CapturedKey) {
+        let o = &self.bar;
+        match key {
+            CapturedKey::Backspace => {
+                let mut text = String::from(o.window.text());
+                text.pop();
+                if text.is_empty() {
+                    return self.dismiss(o, true);
+                }
+                o.window.set_text(&text, false);
+                self.edited(o, &text);
+            }
+            CapturedKey::Escape => self.dismiss(o, true),
+            CapturedKey::Enter => self.activate(o, 0, Default::default()),
+        }
+    }
+
+    fn bar_size(&self, dpi: u32) -> (i32, i32) {
+        let w = &self.bar.window;
+        let scale = dpi as f32 / 96.0;
+        let width = 440.0 * w.global::<Theme>().get_font_scale();
+        ((width * scale).round() as i32, (w.get_wanted_height() * scale).round() as i32)
+    }
+
+    /// Follows the wanted height; the bottom-right corner stays where it is.
+    fn place_bar(&self) {
+        let (right, bottom) = self.bar.state.borrow().anchor;
+        if !self.bar.is_visible() || (right, bottom) == (0, 0) {
+            return;
+        }
+        let top = self.bar.state.borrow().host.map_or(0, |h| h.top);
+        let dpi = window::monitor_rect_for_window(top).map_or(96, |m| m.dpi);
+        let (w, h) = self.bar_size(dpi);
+        sys::place_window(self.bar.hwnd(), right - w, bottom - h, w, h);
+    }
+
+    /// The bar says which folder it searches first.
+    pub fn bar_folder_changed(&self) {
+        let s = self.bar.state.borrow();
+        let folder = s.scope.as_deref().or(s.folder.as_deref()).unwrap_or_default();
+        self.bar.window.set_folder(format::folder_name(folder).into());
+    }
+
+    // ---- hiding -------------------------------------------------------------------------------
+
+    fn blurred<W: Panel>(&self, o: &Overlay<W>) {
+        let keep = {
+            let s = o.state.borrow();
+            !s.visible || s.hold
+        };
+        if keep || (W::SURFACE == Surface::Launcher && !self.core.settings().general.close_on_blur) {
+            return;
+        }
+        // While the window is being shown Windows may report a loss that is over at once.
+        Timer::single_shot(Duration::from_millis(60), || {
+            on_ui(|app| {
+                let o = W::overlay(app);
+                let hold = o.state.borrow().hold;
+                if o.is_visible() && !hold && window::foreground() != o.hwnd() {
+                    app.dismiss(o, false);
+                }
+            })
+        });
+    }
+
+    /// Gives memory back once nothing has been on screen for a while.
+    pub fn after_hide(&self) {
+        self.trim.start(TimerMode::SingleShot, Duration::from_secs(8), || {
+            on_ui(|app| {
+                let open = app.launcher.is_visible()
+                    || app.bar.is_visible()
+                    || app.deep_ui().is_some_and(|w| w.is_open())
+                    || app.settings_ui().is_some_and(|w| w.is_open());
+                if !open {
+                    window::trim_working_set();
+                }
+            })
+        });
+    }
+
+    // ---- other windows ------------------------------------------------------------------------
+
+    pub fn deep_ui(&self) -> Option<Rc<Deep>> {
+        self.deep.borrow().clone()
+    }
+
+    pub fn settings_ui(&self) -> Option<Rc<SettingsUi>> {
+        self.settings.borrow().clone()
+    }
+
+    pub fn open_deep(&self, text: &str, scope: Option<String>) {
+        if self.deep.borrow().is_none() {
+            match Deep::new(self.core.clone()) {
+                Ok(w) => *self.deep.borrow_mut() = Some(w),
+                Err(e) => return self.core.tell("The search window could not be opened", &e.to_string()),
+            }
+        }
+        if let Some(w) = self.deep_ui() {
+            w.restyle(&Look::current(&self.core.settings()));
+            w.open(text, scope);
+        }
+    }
+
+    pub fn open_settings(&self, page: i32) {
+        if self.settings.borrow().is_none() {
+            match SettingsUi::new(self.core.clone()) {
+                Ok(w) => *self.settings.borrow_mut() = Some(w),
+                Err(e) => return self.core.tell("The settings could not be opened", &e.to_string()),
+            }
+        }
+        if let Some(w) = self.settings_ui() {
+            w.restyle(&Look::current(&self.core.settings()));
+            w.open(page);
+        }
+    }
+
+    /// Shows, moves or removes the desktop search box to match the settings.
+    fn place_widget(&self) {
+        let wanted = self.core.settings().widget.enabled;
+        if !wanted {
+            self.widget.borrow_mut().take();
+            return;
+        }
+        if self.widget.borrow().is_none() {
+            match Widget::new(self.core.clone()) {
+                Ok(w) => *self.widget.borrow_mut() = Some(w),
+                Err(e) => self.core.tell("The desktop search box could not be shown", &e.to_string()),
+            }
+        }
+        if let Some(w) = self.widget.borrow().as_ref() {
+            w.restyle(&Look::current(&self.core.settings()));
+        }
+    }
+
+    // ---- open and save dialogs ----------------------------------------------------------------
+
+    fn dialog_opened(&self, top: RawHwnd) {
+        self.dialog.set(top);
+        self.register_hotkeys();
+        // No event says that a dialog lost the foreground, so look while one is there.
+        self.dialog_timer.start(TimerMode::Repeated, Duration::from_millis(300), || {
+            on_ui(|app| {
+                if window::foreground() != app.dialog.get() {
+                    app.dialog_timer.stop();
+                    app.dialog.set(0);
+                    app.register_hotkeys();
+                }
+            })
+        });
+        let mut followed = self.followed.borrow_mut();
+        followed.retain(|h| sys::window_exists(*h));
+        if self.core.settings().explorer.auto_quick_switch && !followed.contains(&top) {
+            followed.push(top);
+            drop(followed);
+            self.follow_explorer(top);
+        }
+    }
+
+    fn quick_switch(&self) {
+        let top = window::foreground();
+        if dialogs::is_file_dialog(top) {
+            self.follow_explorer(top);
+        }
+    }
+
+    fn follow_explorer(&self, dialog: RawHwnd) {
+        let core = self.core.clone();
+        self.core.run("dialog", move || {
+            let result = match core.explorer.last_active_folder() {
+                Ok(Some(folder)) => core.explorer.navigate_dialog(dialog, &folder),
+                Ok(None) => return,
+                Err(e) => Err(e),
+            };
+            if let Err(e) = result {
+                core.tell("The dialog could not be moved to the Explorer folder", &e.to_string());
+            }
+        });
+    }
+}
+
+/// Waits for the native windows and prepares them.
+async fn attach(app: Weak<App>) -> Result<(), slint::PlatformError> {
+    let Some(app) = app.upgrade() else { return Ok(()) };
+    app.launcher.window.window().winit_window().await?;
+    app.launcher.attach()?;
+    wire(&app, &app.launcher);
+    app.bar.window.window().winit_window().await?;
+    app.bar.attach()?;
+    wire(&app, &app.bar);
+    app.register_hotkeys();
+    app.place_widget();
+    app.drain();
+    READY.store(true, Relaxed);
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    app.arguments(&args);
+    Ok(())
+}
+
+static READY: AtomicBool = AtomicBool::new(false);
+
+/// Called by the input thread, sometimes inside the keyboard hook: only signals.
+pub fn wake() {
+    if READY.load(Relaxed) {
+        on_ui(|app| app.drain());
+    }
+}

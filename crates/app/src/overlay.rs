@@ -1,0 +1,588 @@
+//! The behaviour that the launcher and the Explorer bar share: showing results, keys that arrive
+//! before the results do, actions, confirmations and renaming.
+use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use slint::winit_030::WinitWindowAccessor;
+use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+use windows_platform::events::{RawHwnd, TypeTarget};
+use windows_platform::input::window;
+use windows_platform::shell::actions::{execute, Action};
+use windows_platform::shell::context_menu::{self, MenuOutcome};
+use windows_platform::shell::icons::{IconKey, IconPixels};
+
+use crate::app::{on_ui, App};
+use crate::exec::{self, Context, Open};
+use crate::item::{self, Item, Kind};
+use crate::search::{Message, Reply, Request, Surface};
+use crate::{
+    ActionItem, ExplorerBar, IconName, LauncherWindow, Modifiers, Notice, ResultRow, Status, StatusKind,
+    Theme,
+};
+
+/// The generated types have the same members but no common trait.
+pub trait Panel: ComponentHandle + 'static {
+    const SURFACE: Surface;
+    /// Size of the row icons in logical pixels.
+    const ICON: f32;
+    fn rows(&self, rows: ModelRc<ResultRow>);
+    fn updated(&self, select: i32);
+    fn text(&self) -> SharedString;
+    fn set_text(&self, text: &str, select_all: bool);
+    fn selection(&self) -> usize;
+    fn offer(&self, title: &str, items: Vec<ActionItem>);
+    fn open_offer(&self);
+    fn close_offer(&self);
+    fn say(&self, notice: Notice, status: Status);
+    fn accent(&self) -> slint::Color;
+    fn font_scale(&self) -> f32;
+    fn ready(&self);
+    fn overlay(app: &App) -> &Overlay<Self>
+    where
+        Self: Sized;
+}
+
+macro_rules! panel {
+    ($window:ty, $surface:expr, $field:ident, $icon:expr) => {
+        impl Panel for $window {
+            const SURFACE: Surface = $surface;
+            const ICON: f32 = $icon;
+            fn rows(&self, rows: ModelRc<ResultRow>) {
+                self.set_rows(rows);
+            }
+            fn updated(&self, select: i32) {
+                self.invoke_results_updated(select);
+            }
+            fn text(&self) -> SharedString {
+                self.get_query()
+            }
+            fn set_text(&self, text: &str, select_all: bool) {
+                self.invoke_set_query(text.into(), select_all);
+            }
+            fn selection(&self) -> usize {
+                self.get_selected().max(0) as usize
+            }
+            fn offer(&self, title: &str, items: Vec<ActionItem>) {
+                self.set_actions_title(title.into());
+                self.set_actions(ModelRc::new(VecModel::from(items)));
+            }
+            fn open_offer(&self) {
+                self.invoke_show_actions();
+            }
+            fn close_offer(&self) {
+                self.set_actions_open(false);
+            }
+            fn say(&self, notice: Notice, status: Status) {
+                self.set_notice(notice);
+                self.set_status(status);
+            }
+            fn accent(&self) -> slint::Color {
+                self.global::<Theme>().get_text_accent()
+            }
+            fn font_scale(&self) -> f32 {
+                self.global::<Theme>().get_font_scale()
+            }
+            fn ready(&self) {
+                self.invoke_prepare();
+            }
+            fn overlay(app: &App) -> &Overlay<Self> {
+                &app.$field
+            }
+        }
+    };
+}
+panel!(LauncherWindow, Surface::Launcher, launcher, 32.0);
+panel!(ExplorerBar, Surface::Bar, bar, 16.0);
+
+/// What the text field means at the moment.
+#[derive(Clone, Default)]
+pub enum Mode {
+    #[default]
+    Search,
+    /// The field holds a new name. `query` comes back afterwards.
+    Rename { item: Box<Item>, query: String },
+}
+
+#[derive(Default)]
+pub struct State {
+    pub visible: bool,
+    pub items: Vec<Item>,
+    /// Number of the last request and of the one on screen.
+    pub asked: u64,
+    pub shown: u64,
+    /// Enter pressed before the results of the current text were there.
+    pub waiting: Option<Modifiers>,
+    pub mode: Mode,
+    pub scope: Option<String>,
+    pub host: Option<TypeTarget>,
+    pub folder: Option<String>,
+    /// Waiting for "Cancel" or the dangerous button.
+    pub confirm: Option<(Item, String)>,
+    pub message: Message,
+    /// A window of ours or the shell's is open on top: losing the focus does not close this one.
+    pub hold: bool,
+    /// Bottom-right corner of the Explorer bar in physical pixels.
+    pub anchor: (i32, i32),
+}
+
+pub struct Overlay<W> {
+    pub window: W,
+    pub state: RefCell<State>,
+    model: Rc<VecModel<ResultRow>>,
+    hwnd: Cell<RawHwnd>,
+}
+
+pub fn to_image(icon: &IconPixels) -> Image {
+    let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(&icon.rgba, icon.width, icon.height);
+    Image::from_rgba8_premultiplied(buffer)
+}
+
+pub fn hwnd_of(w: &slint::Window) -> RawHwnd {
+    w.with_winit_window(|w| match w.window_handle().map(|h| h.as_raw()) {
+        Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(),
+        _ => 0,
+    })
+    .unwrap_or(0)
+}
+
+impl<W: Panel> Overlay<W> {
+    pub fn new(window: W) -> Self {
+        let model = Rc::new(VecModel::default());
+        window.rows(model.clone().into());
+        Overlay { window, state: RefCell::default(), model, hwnd: Cell::new(0) }
+    }
+
+    pub fn hwnd(&self) -> RawHwnd {
+        self.hwnd.get()
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.state.borrow().visible
+    }
+
+    /// The native window exists: keep it on screen but invisible, so that it appears at once later.
+    pub fn attach(&self) -> Result<(), slint::PlatformError> {
+        let hwnd = hwnd_of(self.window.window());
+        self.hwnd.set(hwnd);
+        window::style_overlay(hwnd);
+        window::set_cloaked(hwnd, true);
+        self.window.show()?;
+        window::style_overlay(hwnd);
+        Ok(())
+    }
+
+    pub fn context(&self) -> Context {
+        let s = self.state.borrow();
+        Context {
+            // Results of the launcher open on their own, those of the bar in the window below it.
+            host: s.host.filter(|_| W::SURFACE == Surface::Bar),
+            folder: s.scope.clone().or(s.folder.clone()),
+            query: self.window.text().into(),
+        }
+    }
+
+    /// Physical pixels. The renderer does not smooth, so icons are made in exactly this size.
+    fn icon_size(&self) -> u32 {
+        (W::ICON * self.window.window().scale_factor() * self.window.font_scale()).round() as u32
+    }
+
+    fn item(&self, index: usize) -> Option<Item> {
+        self.state.borrow().items.get(index).cloned()
+    }
+
+    /// Draws the current items again, for another theme or more icons.
+    pub fn redraw(&self, app: &App) {
+        let size = self.icon_size();
+        let rows = {
+            let state = self.state.borrow();
+            item::rows(&state.items, self.window.accent(), |item| {
+                let icon = item.icon_key(size).and_then(|key| app.core.icons.request(&key));
+                icon.map(|i| to_image(&i)).unwrap_or_default()
+            })
+        };
+        self.model.set_vec(rows);
+    }
+
+    pub fn icon_ready(&self, app: &App, key: &IconKey) {
+        let size = self.icon_size();
+        let state = self.state.borrow();
+        let mut image = None;
+        for (i, item) in state.items.iter().enumerate() {
+            if item.icon_key(size).as_ref() != Some(key) {
+                continue;
+            }
+            if image.is_none() {
+                image = app.core.icons.request(key).map(|i| to_image(&i));
+            }
+            if let (Some(image), Some(mut row)) = (&image, self.model.row_data(i)) {
+                row.icon = image.clone();
+                self.model.set_row_data(i, row);
+            }
+        }
+    }
+
+    /// Footer and empty state from the last message and the index.
+    pub fn refresh_status(&self, app: &App) {
+        let summary = app.summary();
+        let state = self.state.borrow();
+        let m = &state.message;
+        let (kind, text) = match (m.warning, summary.busy) {
+            (true, _) => (StatusKind::Warning, m.title.clone()),
+            (_, true) => (StatusKind::Busy, summary.text),
+            _ if summary.warning => (StatusKind::Warning, summary.text),
+            _ => (StatusKind::Ready, summary.text),
+        };
+        let notice = Notice {
+            icon: if m.warning { IconName::Warning } else { IconName::Search },
+            title: m.title.as_str().into(),
+            detail: m.detail.as_str().into(),
+        };
+        self.window.say(notice, Status { kind, text: text.into(), progress: summary.progress });
+    }
+}
+
+impl App {
+    /// The user changed the text.
+    pub fn edited<W: Panel>(&self, o: &Overlay<W>, text: &str) {
+        let mode = {
+            let mut s = o.state.borrow_mut();
+            s.waiting = None;
+            s.confirm = None;
+            s.mode.clone()
+        };
+        match mode {
+            Mode::Search => self.ask(o),
+            Mode::Rename { .. } if text.is_empty() => self.leave_rename(o),
+            Mode::Rename { item, .. } => {
+                let row =
+                    Item::new(Kind::Prompt, format!("Rename to “{text}”"), format!("Now “{}”", item.name));
+                self.show_items(o, vec![row], Message::default(), 0);
+            }
+        }
+    }
+
+    /// Searches for what is in the text field.
+    pub fn ask<W: Panel>(&self, o: &Overlay<W>) {
+        let request = {
+            let mut s = o.state.borrow_mut();
+            s.asked = self.next_number();
+            Request {
+                surface: W::SURFACE,
+                seq: s.asked,
+                text: o.window.text().into(),
+                scope: s.scope.clone(),
+                host: s.host,
+                folder: s.folder.clone(),
+                rows: self.rows(W::SURFACE),
+            }
+        };
+        self.searcher.submit(request);
+    }
+
+    pub fn answered<W: Panel>(&self, o: &Overlay<W>, reply: Reply) {
+        let (select, waiting) = {
+            let mut s = o.state.borrow_mut();
+            if reply.seq != s.asked || !matches!(s.mode, Mode::Search) {
+                return;
+            }
+            s.shown = reply.seq;
+            s.folder = reply.folder;
+            (0, s.waiting.take())
+        };
+        self.show_items(o, reply.items, reply.message, select);
+        if W::SURFACE == Surface::Bar {
+            self.bar_folder_changed();
+        }
+        if let Some(modifiers) = waiting {
+            self.activate(o, 0, modifiers);
+        }
+    }
+
+    fn show_items<W: Panel>(&self, o: &Overlay<W>, items: Vec<Item>, message: Message, select: usize) {
+        {
+            let mut s = o.state.borrow_mut();
+            (s.items, s.message) = (items, message);
+        }
+        o.redraw(self);
+        o.window.updated(select as i32);
+        o.refresh_status(self);
+    }
+
+    /// Enter, a click or Ctrl+1..9.
+    pub fn activate<W: Panel>(&self, o: &Overlay<W>, index: usize, mods: Modifiers) {
+        {
+            let mut s = o.state.borrow_mut();
+            // The rows still belong to the text before the last key. The first one is only what the
+            // user means if it was chosen on purpose, so wait for the new rows.
+            if matches!(s.mode, Mode::Search) && s.shown != s.asked && index == 0 {
+                s.waiting = Some(mods);
+                return;
+            }
+        }
+        let Some(item) = o.item(index) else { return };
+        if matches!(item.kind, Kind::Prompt) {
+            return self.finish_rename(o);
+        }
+        if let Some((title, label)) = exec::needs_confirmation(&item) {
+            return self.confirm(o, title, label, IconName::Warning, item, "open");
+        }
+        let swap = W::SURFACE == Surface::Bar && self.enter_selects(&item);
+        let how = match (mods.ctrl, mods.shift) {
+            (true, true) => Open::Admin,
+            (ctrl, _) if ctrl != swap => Open::Reveal,
+            _ => Open::Default,
+        };
+        self.open_item(o, item, how);
+    }
+
+    fn open_item<W: Panel>(&self, o: &Overlay<W>, item: Item, how: Open) {
+        if let Kind::Builtin { id, .. } = &item.kind {
+            if self.own_command(*id) {
+                return self.dismiss(o, true);
+            }
+        }
+        let context = o.context();
+        self.hide(o);
+        let core = self.core.clone();
+        let restore = o.hwnd();
+        self.core.run("open", move || {
+            match exec::open(&core, &item, &context, how) {
+                Ok(()) => core.record_open(&item, &context.query),
+                Err(why) => core.tell(&format!("“{}” could not be opened", item.name), &why),
+            }
+            // Whatever was started had its chance to come to the front. The hidden window must not
+            // keep the keyboard.
+            std::thread::sleep(Duration::from_millis(400));
+            if window::foreground() == restore {
+                window::restore_foreground();
+            }
+        });
+    }
+
+    fn confirm<W: Panel>(
+        &self,
+        o: &Overlay<W>,
+        title: &str,
+        label: &str,
+        icon: IconName,
+        item: Item,
+        id: &str,
+    ) {
+        o.state.borrow_mut().confirm = Some((item, id.to_string()));
+        o.window.offer(title, exec::confirmation(label, icon));
+        o.window.open_offer();
+    }
+
+    /// The action panel opens for this row.
+    pub fn fill_actions<W: Panel>(&self, o: &Overlay<W>, index: usize) {
+        o.state.borrow_mut().confirm = None;
+        let Some(item) = o.item(index) else { return };
+        o.window.offer("", exec::choices(&self.core, &item, &o.context()));
+    }
+
+    /// An entry of the action panel.
+    pub fn choose<W: Panel>(&self, o: &Overlay<W>, index: usize, id: &str) {
+        let confirmed = o.state.borrow_mut().confirm.take();
+        let (item, id, sure) = match (confirmed, id) {
+            (Some(_), "cancel") => return,
+            (Some((item, id)), "confirm") => (item, id, true),
+            _ => match o.item(index) {
+                Some(item) => (item, id.to_string(), false),
+                None => return,
+            },
+        };
+        match id.as_str() {
+            "open" if sure => self.open_item(o, item, Open::Default),
+            "open" => match exec::needs_confirmation(&item) {
+                Some((title, label)) => self.confirm(o, title, label, IconName::Warning, item, "open"),
+                None => self.open_item(o, item, Open::Default),
+            },
+            "reveal" => self.open_item(o, item, Open::Reveal),
+            "admin" => self.open_item(o, item, Open::Admin),
+            "scope" => self.enter_folder(o, &item),
+            "rename" => self.start_rename(o, item),
+            "favorite" => {
+                self.core.set_favorite(&item, !self.core.is_favorite(&item));
+                self.ask(o);
+            }
+            "recycle" if !sure => {
+                let title = format!("Move “{}” to the Recycle Bin?", item.name);
+                self.confirm(o, &title, "Move to Recycle Bin", IconName::Trash, item, "recycle");
+            }
+            "menu" => self.windows_menu(o, item),
+            "copy-path" if matches!(item.kind, Kind::Web { .. }) => {
+                if let Kind::Web { url } = &item.kind {
+                    if let Err(e) = windows_platform::shell::actions::copy_text(url, 0) {
+                        self.core.tell("The address could not be copied", &e.to_string());
+                    }
+                }
+                self.dismiss(o, true);
+            }
+            other => self.run_action(o, item, other, sure),
+        }
+    }
+
+    fn run_action<W: Panel>(&self, o: &Overlay<W>, item: Item, id: &str, sure: bool) {
+        let custom = id.strip_prefix("custom:").and_then(|n| n.parse::<usize>().ok());
+        if let Some(action) = custom.and_then(|n| self.core.settings().actions.get(n).cloned()) {
+            if action.admin && !sure {
+                let title = format!("Run “{}” as administrator?", action.title);
+                return self.confirm(o, &title, "Run as administrator", IconName::Shield, item, id);
+            }
+            let context = o.context();
+            self.dismiss(o, true);
+            let core = self.core.clone();
+            return self.core.run("action", move || {
+                if let Err(why) = exec::run_custom(&action, &item, &context) {
+                    core.tell(&format!("“{}” could not be run", action.title), &why);
+                }
+            });
+        }
+        let (Some(action), Some(target)) = (exec::shell_action(id), item.target()) else { return };
+        // The list stays open for the next step only where the item itself changed.
+        let stay = action == Action::Recycle;
+        if !stay {
+            self.dismiss(o, !matches!(action, Action::OpenWith | Action::Properties | Action::OpenTerminal));
+        }
+        let core = self.core.clone();
+        self.core.run("action", move || {
+            if let Err(e) = execute(&action, &[target], 0) {
+                core.tell(&format!("“{}”: that did not work", item.name), &e.to_string());
+            }
+            if stay {
+                // The journal reports the change within a fraction of a second.
+                std::thread::sleep(Duration::from_millis(250));
+                on_ui(|app| app.ask(W::overlay(app)));
+            }
+        });
+    }
+
+    fn windows_menu<W: Panel>(&self, o: &Overlay<W>, item: Item) {
+        let (Some(path), Some(point)) = (item.path().cloned(), window::cursor()) else { return };
+        o.state.borrow_mut().hold = true;
+        let owner = o.hwnd();
+        let core = self.core.clone();
+        self.core.run("menu", move || {
+            let outcome = context_menu::show(&[path], point, owner, false);
+            if let Err(e) = &outcome {
+                core.tell("The Windows menu could not be shown", &e.to_string());
+            }
+            on_ui(move |app| {
+                let o = W::overlay(app);
+                o.state.borrow_mut().hold = false;
+                match outcome {
+                    Ok(MenuOutcome::Rename) => app.start_rename(o, item),
+                    Ok(MenuOutcome::Invoked) => app.dismiss(o, false),
+                    _ => {
+                        window::activate(o.hwnd());
+                    }
+                }
+            });
+        });
+    }
+
+    // ---- renaming -----------------------------------------------------------------------------
+
+    fn start_rename<W: Panel>(&self, o: &Overlay<W>, item: Item) {
+        window::activate(o.hwnd());
+        let name = item.name.clone();
+        let query = o.window.text().into();
+        o.state.borrow_mut().mode = Mode::Rename { item: Box::new(item), query };
+        o.window.set_text(&name, true);
+        self.edited(o, &name);
+    }
+
+    fn leave_rename<W: Panel>(&self, o: &Overlay<W>) {
+        let mode = std::mem::take(&mut o.state.borrow_mut().mode);
+        if let Mode::Rename { query, .. } = mode {
+            o.window.set_text(&query, false);
+            self.ask(o);
+        }
+    }
+
+    fn finish_rename<W: Panel>(&self, o: &Overlay<W>) {
+        let Mode::Rename { item, .. } = o.state.borrow().mode.clone() else { return };
+        let new_name = String::from(o.window.text());
+        let Some(target) = item.target().filter(|_| new_name != item.name) else {
+            return self.leave_rename(o);
+        };
+        self.core.run("rename", move || {
+            let result = execute(&Action::Rename { new_name }, &[target], 0);
+            std::thread::sleep(Duration::from_millis(250));
+            on_ui(move |app| {
+                let o = W::overlay(app);
+                match result {
+                    Ok(_) => app.leave_rename(o),
+                    // Stay, so that the name can be corrected.
+                    Err(e) => {
+                        o.state.borrow_mut().message =
+                            Message { title: e.to_string(), detail: String::new(), warning: true };
+                        o.refresh_status(app);
+                    }
+                }
+            });
+        });
+    }
+
+    // ---- scope --------------------------------------------------------------------------------
+
+    /// Tab: goes into a folder, or completes the text.
+    pub fn complete<W: Panel>(&self, o: &Overlay<W>, index: usize) {
+        let Some(item) = o.item(index) else { return };
+        if item.is_dir() {
+            return self.enter_folder(o, &item);
+        }
+        let text = match &item.kind {
+            Kind::Builtin { id, .. } => {
+                let keyword = launcher_core::commands::BUILTINS.iter().find(|b| b.id == *id);
+                keyword.map(|b| format!("{} ", b.keywords[0]))
+            }
+            Kind::User { command, .. } => Some(format!("{} ", command.keyword)),
+            Kind::Calc { copy } => Some(copy.clone()),
+            Kind::Path { .. } | Kind::App(_) => Some(item.name.clone()),
+            Kind::Web { .. } | Kind::Prompt => None,
+        };
+        if let Some(text) = text {
+            o.window.set_text(&text, false);
+            self.ask(o);
+        }
+    }
+
+    fn enter_folder<W: Panel>(&self, o: &Overlay<W>, item: &Item) {
+        let Some(path) = item.path().and_then(|p| p.to_str()) else { return };
+        self.set_scope(o, Some(path.to_string()));
+        o.window.set_text("", false);
+        self.ask(o);
+    }
+
+    pub fn set_scope<W: Panel>(&self, o: &Overlay<W>, scope: Option<String>) {
+        o.state.borrow_mut().scope = scope;
+        self.scope_changed(W::SURFACE);
+    }
+
+    // ---- visibility ---------------------------------------------------------------------------
+
+    /// Makes the window invisible. The keyboard stays where it is.
+    pub fn hide<W: Panel>(&self, o: &Overlay<W>) {
+        {
+            let mut s = o.state.borrow_mut();
+            if !s.visible {
+                return;
+            }
+            let (anchor, asked) = (s.anchor, s.asked);
+            *s = State { anchor, asked, ..Default::default() };
+        }
+        window::set_cloaked(o.hwnd(), true);
+        o.window.close_offer();
+        self.after_hide();
+    }
+
+    /// Hides the window. `restore`: the window that was in front before gets the keyboard back.
+    pub fn dismiss<W: Panel>(&self, o: &Overlay<W>, restore: bool) {
+        self.hide(o);
+        if restore {
+            window::restore_foreground();
+        }
+    }
+}

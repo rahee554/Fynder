@@ -224,6 +224,20 @@ pub fn activate(hwnd: RawHwnd) -> bool {
     }
 }
 
+/// Mouse position in physical pixels.
+pub fn cursor() -> Option<(i32, i32)> {
+    let mut point = POINT::default();
+    // SAFETY: out parameter is a local.
+    unsafe { GetCursorPos(&mut point) }.ok()?;
+    Some((point.x, point.y))
+}
+
+/// The window that has the keyboard, 0 if none.
+pub fn foreground() -> RawHwnd {
+    // SAFETY: plain query.
+    unsafe { GetForegroundWindow() }.0 as isize
+}
+
 static PREVIOUS: AtomicIsize = AtomicIsize::new(0);
 
 /// Call before showing the launcher. A foreground window of our own process is not recorded.

@@ -1,0 +1,346 @@
+//! What can be done with a result, and doing it. Everything that touches the shell runs on worker
+//! threads; paths are passed as typed values, never through a command line built from text.
+use launcher_core::commands::CommandId;
+use launcher_core::settings::{ActionScope, CustomAction as StoredAction};
+use std::path::{Path, PathBuf};
+use windows_platform::events::{TypeHost, TypeTarget};
+use windows_platform::shell::actions::{self, Action, Outcome, Target};
+use windows_platform::shell::apps;
+use windows_platform::shell::cmdline::{CustomAction, CustomContext};
+use windows_platform::shell::commands::{self as system, SystemProgram};
+
+use crate::core::Core;
+use crate::item::{Item, Kind};
+use crate::{ActionItem, IconName};
+
+/// Where an action was started from.
+#[derive(Clone, Debug, Default)]
+pub struct Context {
+    /// The Explorer window or dialog the bar belongs to; results open in place there.
+    pub host: Option<TypeTarget>,
+    pub folder: Option<String>,
+    pub query: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Open {
+    Default,
+    /// Show the item in its folder.
+    Reveal,
+    Admin,
+}
+
+pub type Result = std::result::Result<(), String>;
+
+fn text(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn entry(id: &str, label: &str, icon: IconName, shortcut: &str) -> ActionItem {
+    ActionItem {
+        id: id.into(),
+        label: label.into(),
+        icon,
+        shortcut: shortcut.into(),
+        divider: false,
+        danger: false,
+    }
+}
+
+fn elevatable(path: &Path) -> bool {
+    path.extension().is_some_and(|e| {
+        ["exe", "msi", "bat", "cmd", "lnk", "msc", "ps1"].iter().any(|x| e.eq_ignore_ascii_case(x))
+    })
+}
+
+/// The actions of a result, the default one first.
+pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
+    use IconName as I;
+    let star = if core.is_favorite(item) { "Remove from favorites" } else { "Add to favorites" };
+    let mut out = Vec::new();
+    match &item.kind {
+        Kind::Path { path, is_dir, .. } => {
+            let place = context.host.map(|h| h.host);
+            let open = match (place, is_dir) {
+                (Some(TypeHost::FileDialog), false) => "Choose in the dialog",
+                (Some(TypeHost::Explorer | TypeHost::FileDialog), true) => "Go to this folder",
+                _ => "Open",
+            };
+            out.push(entry("open", open, I::Open, "Enter"));
+            out.push(entry("reveal", "Show in folder", I::Folder, "Ctrl+Enter"));
+            if *is_dir {
+                out.push(entry("scope", "Search in this folder", I::Search, "Tab"));
+            } else {
+                out.push(entry("open-with", "Open with", I::App, ""));
+            }
+            if elevatable(path) {
+                out.push(entry("admin", "Run as administrator", I::Shield, "Ctrl+Shift+Enter"));
+            }
+            out.push(entry("terminal", "Open terminal here", I::Terminal, ""));
+            let mut copy = entry("copy-path", "Copy path", I::Copy, "");
+            copy.divider = true;
+            out.push(copy);
+            out.push(entry("copy-name", "Copy name", I::Copy, ""));
+            out.push(entry("copy", if *is_dir { "Copy folder" } else { "Copy file" }, I::Copy, ""));
+            out.push(entry("cut", if *is_dir { "Cut folder" } else { "Cut file" }, I::Cut, ""));
+            let mut favorite = entry("favorite", star, I::Star, "");
+            favorite.divider = true;
+            out.push(favorite);
+            for (i, a) in core.settings().actions.iter().enumerate() {
+                let fits = match a.scope {
+                    ActionScope::Any => true,
+                    ActionScope::Files => !is_dir,
+                    ActionScope::Folders => *is_dir,
+                };
+                if a.enabled && fits {
+                    out.push(entry(&format!("custom:{i}"), &a.title, I::Terminal, ""));
+                }
+            }
+            out.push(entry("properties", "Properties", I::Info, ""));
+            out.push(entry("menu", "Windows menu", I::Plus, ""));
+            let mut rename = entry("rename", "Rename", I::Grip, "");
+            rename.divider = true;
+            out.push(rename);
+            let mut delete = entry("recycle", "Move to Recycle Bin", I::Trash, "");
+            delete.danger = true;
+            out.push(delete);
+        }
+        Kind::App(app) => {
+            out.push(entry("open", "Open", I::Open, "Enter"));
+            out.push(entry("admin", "Run as administrator", I::Shield, "Ctrl+Shift+Enter"));
+            if app.target.is_some() || app.path.is_some() {
+                out.push(entry("reveal", "Show in folder", I::Folder, "Ctrl+Enter"));
+            }
+            out.push(entry("favorite", star, I::Star, ""));
+        }
+        Kind::Web { .. } => {
+            out.push(entry("open", "Open in browser", I::Globe, "Enter"));
+            out.push(entry("copy-path", "Copy address", I::Copy, ""));
+        }
+        Kind::Calc { .. } => out.push(entry("open", "Copy result", I::Copy, "Enter")),
+        Kind::Builtin { .. } | Kind::User { .. } => out.push(entry("open", "Run", I::Terminal, "Enter")),
+        Kind::Prompt => {}
+    }
+    out
+}
+
+/// "Cancel" comes first, so that a second Enter by accident does nothing.
+pub fn confirmation(label: &str, icon: IconName) -> Vec<ActionItem> {
+    let mut go = entry("confirm", label, icon, "");
+    go.danger = true;
+    vec![entry("cancel", "Cancel", IconName::Close, "Esc"), go]
+}
+
+/// Question and button for items that must not run on a single Enter.
+pub fn needs_confirmation(item: &Item) -> Option<(&'static str, &'static str)> {
+    match &item.kind {
+        Kind::Builtin { id: CommandId::Shutdown, .. } => Some(("Shut down this PC?", "Shut down")),
+        Kind::Builtin { id: CommandId::Restart, .. } => Some(("Restart this PC?", "Restart")),
+        Kind::Builtin { id: CommandId::Signout, .. } => Some(("Sign out of Windows?", "Sign out")),
+        _ => None,
+    }
+}
+
+fn run(action: Action, target: &Target) -> std::result::Result<Outcome, String> {
+    actions::execute(&action, std::slice::from_ref(target), 0).map_err(text)
+}
+
+/// Opens a result. Blocks: worker threads only.
+pub fn open(core: &Core, item: &Item, context: &Context, how: Open) -> Result {
+    match &item.kind {
+        Kind::Path { path, is_dir, .. } => open_path(core, path, *is_dir, context, how),
+        Kind::App(app) => match how {
+            Open::Default => apps::launch(app).map_err(text),
+            Open::Admin => apps::launch_as_admin(app).map_err(text),
+            Open::Reveal => {
+                let file = app.path.clone().or(app.target.clone());
+                let file = file.ok_or("Windows does not say where this app is")?;
+                core.explorer.reveal(&file).map_err(text)
+            }
+        },
+        Kind::Web { url } => system::open_url(url).map_err(text),
+        Kind::Calc { copy } => actions::copy_text(copy, 0).map_err(text),
+        Kind::User { command, argument } => {
+            let (program, args) = split_program(&command.template);
+            let action = CustomAction {
+                title: command.title.clone(),
+                program,
+                args_template: args,
+                working_dir: context.folder.clone(),
+                run_as_admin: false,
+                hidden: false,
+            };
+            custom(action, &[], context, argument.clone().unwrap_or_default())
+        }
+        Kind::Builtin { id, argument } => builtin(core, *id, argument.as_deref(), context),
+        Kind::Prompt => Ok(()),
+    }
+}
+
+fn open_path(core: &Core, path: &Path, is_dir: bool, context: &Context, how: Open) -> Result {
+    let target = Target::new(path, is_dir);
+    // Explorer is told by name, so names that are not valid Unicode take the general way.
+    let name = path.to_str();
+    match (context.host, name, how) {
+        (Some(h), Some(name), Open::Default | Open::Reveal) if h.host == TypeHost::FileDialog => {
+            let done = if is_dir && how == Open::Default {
+                core.explorer.navigate_dialog(h.top, name)
+            } else {
+                core.explorer.pick_file(h.top, name)
+            };
+            done.map_err(text)
+        }
+        (Some(h), Some(name), Open::Default) if h.host == TypeHost::Explorer && is_dir => {
+            match core.explorer.navigate(h.top, name) {
+                Ok(_) => Ok(()),
+                Err(_) => run(Action::Open, &target).map(|_| ()),
+            }
+        }
+        (Some(h), Some(name), Open::Reveal) if h.host == TypeHost::Explorer => {
+            match core.explorer.select(h.top, name) {
+                Ok(()) => Ok(()),
+                Err(_) => run(Action::Reveal, &target).map(|_| ()),
+            }
+        }
+        (_, Some(name), Open::Reveal) => match core.explorer.reveal(name) {
+            Ok(()) => Ok(()),
+            Err(_) => run(Action::Reveal, &target).map(|_| ()),
+        },
+        (_, None, Open::Reveal) => run(Action::Reveal, &target).map(|_| ()),
+        (_, _, Open::Admin) => run(Action::OpenAsAdmin, &target).map(|_| ()),
+        (_, _, Open::Default) => run(Action::Open, &target).map(|_| ()),
+    }
+}
+
+/// `"C:\My Tools\x.exe" -a {query}` gives the program and the rest.
+fn split_program(template: &str) -> (String, String) {
+    let t = template.trim();
+    if let Some(rest) = t.strip_prefix('"') {
+        if let Some(end) = rest.find('"') {
+            return (rest[..end].to_string(), rest[end + 1..].trim().to_string());
+        }
+    }
+    match t.find(char::is_whitespace) {
+        Some(i) => (t[..i].to_string(), t[i..].trim().to_string()),
+        None => (t.to_string(), String::new()),
+    }
+}
+
+fn custom(action: CustomAction, targets: &[Target], context: &Context, query: String) -> Result {
+    let context = CustomContext { query, current_folder: context.folder.as_ref().map(PathBuf::from) };
+    actions::execute(&Action::RunCustom { action, context }, targets, 0).map(|_| ()).map_err(text)
+}
+
+pub fn run_custom(stored: &StoredAction, item: &Item, context: &Context) -> Result {
+    let action = CustomAction {
+        title: stored.title.clone(),
+        program: stored.program.clone(),
+        args_template: stored.args.clone(),
+        working_dir: None,
+        run_as_admin: stored.admin,
+        hidden: stored.hidden,
+    };
+    custom(action, item.target().as_slice(), context, context.query.clone())
+}
+
+/// The shell action behind an entry of `choices`.
+pub fn shell_action(id: &str) -> Option<Action> {
+    Some(match id {
+        "open-with" => Action::OpenWith,
+        "copy-path" => Action::CopyPath,
+        "copy-name" => Action::CopyName,
+        "copy" => Action::CopyFiles,
+        "cut" => Action::CutFiles,
+        "recycle" => Action::Recycle,
+        "properties" => Action::Properties,
+        "terminal" => Action::OpenTerminal,
+        _ => return None,
+    })
+}
+
+/// Commands without a window of our own; the app handles the others before it gets here.
+fn builtin(core: &Core, id: CommandId, argument: Option<&str>, context: &Context) -> Result {
+    let folder = context.folder.as_deref();
+    let dir = folder.map(Path::new);
+    match id {
+        CommandId::ParentFolder => {
+            let folder = folder.ok_or("No folder is open")?;
+            let parent = Path::new(folder).parent().ok_or("This is the top folder")?.to_path_buf();
+            open_path(core, &parent, true, context, Open::Default)
+        }
+        CommandId::Mkdir | CommandId::Touch => {
+            let folder = folder.ok_or("No folder is open")?;
+            let name = argument.ok_or("Type a name after the command")?.to_string();
+            let action =
+                if id == CommandId::Mkdir { Action::NewFolder { name } } else { Action::NewFile { name } };
+            let made = run(action, &Target::new(folder, true))?;
+            if let (Outcome::Created(paths), Some(h)) = (made, context.host) {
+                if let Some(path) = paths.first().and_then(|p| p.to_str()) {
+                    // The file is there either way; a window that does not follow is no failure.
+                    let _ = core.explorer.select(h.top, path);
+                }
+            }
+            Ok(())
+        }
+        CommandId::Cmd => system::start(SystemProgram::Cmd, dir, false).map_err(text),
+        CommandId::CmdAdmin => system::start(SystemProgram::Cmd, dir, true).map_err(text),
+        CommandId::PowerShell => system::start(SystemProgram::PowerShell, dir, false).map_err(text),
+        CommandId::PowerShellAdmin => system::start(SystemProgram::PowerShell, dir, true).map_err(text),
+        CommandId::Terminal => {
+            let home = std::env::var("USERPROFILE").unwrap_or_else(|_| r"C:\".into());
+            run(Action::OpenTerminal, &Target::new(folder.unwrap_or(&home), true)).map(|_| ())
+        }
+        CommandId::Lock => system::lock().map_err(text),
+        CommandId::Sleep => system::sleep().map_err(text),
+        CommandId::Shutdown => system::shutdown().map_err(text),
+        CommandId::Restart => system::restart().map_err(text),
+        CommandId::Signout => system::sign_out().map_err(text),
+        CommandId::Uninstall => system::open_settings("appsfeatures").map_err(text),
+        CommandId::Connections => system::open_control_panel("Network Connections").map_err(text),
+        CommandId::Hosts => system::start(SystemProgram::Hosts, None, true).map_err(text),
+        CommandId::TaskManager => system::start(SystemProgram::TaskManager, None, false).map_err(text),
+        CommandId::Control => system::open_control_panel("Control Panel").map_err(text),
+        CommandId::EnvVariables => system::start(SystemProgram::Environment, None, false).map_err(text),
+        CommandId::EmptyBin => system::empty_recycle_bin(0).map_err(text),
+        CommandId::ToggleHidden => system::toggle_hidden_files().map(|_| ()).map_err(text),
+        CommandId::ToggleExtensions => system::toggle_extensions().map(|_| ()).map_err(text),
+        CommandId::ReloadApps => {
+            core.reload_apps();
+            Ok(())
+        }
+        CommandId::Options | CommandId::RebuildIndex | CommandId::PauseResumeIndexing | CommandId::Exit => {
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn program_and_arguments() {
+        let split = |t| {
+            let (p, a) = split_program(t);
+            (p, a)
+        };
+        assert_eq!(split("code {query}"), ("code".into(), "{query}".into()));
+        assert_eq!(
+            split(r#""C:\My Tools\x.exe" -a "b c""#),
+            (r"C:\My Tools\x.exe".into(), r#"-a "b c""#.into())
+        );
+        assert_eq!(split("notepad"), ("notepad".into(), String::new()));
+        assert_eq!(split(r#""unclosed"#), (r#""unclosed"#.into(), String::new()));
+    }
+
+    #[test]
+    fn dangerous_commands_ask_and_cancel_comes_first() {
+        for id in [CommandId::Shutdown, CommandId::Restart, CommandId::Signout] {
+            let item = Item::new(Kind::Builtin { id, argument: None }, "x", "");
+            assert!(needs_confirmation(&item).is_some());
+        }
+        let items = confirmation("Delete", IconName::Trash);
+        assert_eq!(items[0].id, "cancel");
+        assert!(items[1].danger);
+    }
+}
