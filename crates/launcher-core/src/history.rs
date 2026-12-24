@@ -1,0 +1,262 @@
+//! Usage history and bounded launcher query history, stored in one file. Owner: SF-12.
+//!
+//! Privacy: when history is off nothing is recorded, existing history is cleared and personalization
+//! stops. Favorites are kept (see `search_core::usage`). Saves are debounced by the caller.
+//! Queries are recorded only when the user submits them, never per keystroke.
+
+use crate::persist::{self, LoadNote, Raw};
+use search_core::text::fold;
+use search_core::usage::UsageStore;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::io;
+use std::path::Path;
+
+pub const CURRENT_VERSION: u32 = 1;
+/// Largest history file read by `load_history`.
+pub const MAX_FILE_BYTES: u64 = 16 << 20;
+/// Most recent submitted queries kept.
+pub const MAX_QUERIES: usize = 50;
+pub const MAX_QUERY_CHARS: usize = 256;
+
+/// Recently submitted queries, most recent first, folded and unique.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QueryHistory {
+    queries: Vec<String>,
+}
+
+impl QueryHistory {
+    /// Records a submitted query. Does nothing when `enabled` is false, or when the text is blank,
+    /// too long or contains control characters.
+    pub fn record(&mut self, query: &str, enabled: bool) {
+        if !enabled {
+            return;
+        }
+        let trimmed = query.trim();
+        if trimmed.is_empty()
+            || trimmed.chars().count() > MAX_QUERY_CHARS
+            || trimmed.chars().any(char::is_control)
+        {
+            return;
+        }
+        let folded = fold(trimmed);
+        self.queries.retain(|q| *q != folded);
+        self.queries.insert(0, folded);
+        self.queries.truncate(MAX_QUERIES);
+    }
+
+    /// The `limit` most recent queries.
+    pub fn recent(&self, limit: usize) -> &[String] {
+        &self.queries[..limit.min(self.queries.len())]
+    }
+
+    pub fn clear(&mut self) {
+        self.queries.clear();
+    }
+
+    fn sanitize(&mut self) {
+        let mut cleaned: Vec<String> = Vec::with_capacity(self.queries.len().min(MAX_QUERIES));
+        for q in self.queries.drain(..) {
+            let t = q.trim();
+            if t.is_empty() || t.chars().count() > MAX_QUERY_CHARS || t.chars().any(char::is_control) {
+                continue;
+            }
+            let folded = fold(t);
+            if !cleaned.contains(&folded) {
+                cleaned.push(folded);
+            }
+            if cleaned.len() == MAX_QUERIES {
+                break;
+            }
+        }
+        self.queries = cleaned;
+    }
+}
+
+/// Everything the launcher remembers about the user, in one file.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct History {
+    pub version: u32,
+    pub usage: UsageStore,
+    pub queries: QueryHistory,
+}
+
+/// Applies the privacy switch. When off, usage stops recording and all history is cleared;
+/// favorites stay. Call this whenever the setting changes.
+pub fn apply_privacy(history: &mut History, enabled: bool) {
+    history.usage.enabled = enabled;
+    if !enabled {
+        clear_history(history);
+    }
+}
+
+/// The "clear history" action: drops usage history and queries, keeps favorites.
+pub fn clear_history(history: &mut History) {
+    history.usage.clear_history();
+    history.queries.clear();
+}
+
+/// Reads the history file. Unusable files are moved aside as `history.corrupt-<n>.json`. The
+/// privacy switch is applied to the result, so a file written while history was on never records
+/// again while the switch is off.
+pub fn load_history(path: &Path, history_enabled: bool) -> (History, LoadNote) {
+    let (mut history, note) = match persist::read_object(path, MAX_FILE_BYTES) {
+        Raw::Missing => (History::default(), LoadNote::Missing),
+        Raw::Unreadable(reason) => (History::default(), LoadNote::Unreadable { reason }),
+        Raw::Invalid(reason) => (History::default(), persist::corrupt(path, reason)),
+        Raw::Value(map) => {
+            let from_version = map
+                .get("version")
+                .and_then(Value::as_u64)
+                .map_or(0, |v| u32::try_from(v).unwrap_or(u32::MAX));
+            match serde_json::from_value::<History>(Value::Object(map)) {
+                Ok(history) => {
+                    (history, LoadNote::Loaded { from_version, migrated: from_version < CURRENT_VERSION })
+                }
+                Err(e) => (
+                    History::default(),
+                    persist::corrupt(path, format!("history does not match the schema: {e}")),
+                ),
+            }
+        }
+    };
+    history.version = CURRENT_VERSION;
+    history.queries.sanitize();
+    apply_privacy(&mut history, history_enabled);
+    (history, note)
+}
+
+/// Writes the history atomically. The caller decides when (debounce) and applies privacy first.
+pub fn save_history(path: &Path, history: &History) -> io::Result<()> {
+    let mut copy = history.clone();
+    copy.version = CURRENT_VERSION;
+    copy.queries.sanitize();
+    persist::save_json(path, &copy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::persist::testutil::TempDir;
+    use std::fs;
+
+    #[test]
+    fn query_history_is_off_when_history_is_off() {
+        let mut q = QueryHistory::default();
+        q.record("rust", false);
+        assert!(q.recent(10).is_empty());
+        q.record("rust", true);
+        assert_eq!(q.recent(10), ["rust"]);
+    }
+
+    #[test]
+    fn query_history_dedupes_folds_and_orders() {
+        let mut q = QueryHistory::default();
+        q.record("Alpha", true);
+        q.record("beta", true);
+        q.record("  ALPHA  ", true);
+        assert_eq!(q.recent(10), ["alpha", "beta"]);
+        assert_eq!(q.recent(1), ["alpha"]);
+        assert_eq!(q.recent(99).len(), 2);
+    }
+
+    #[test]
+    fn query_history_is_bounded_and_rejects_hostile_text() {
+        let mut q = QueryHistory::default();
+        for i in 0..(MAX_QUERIES + 30) {
+            q.record(&format!("query {i}"), true);
+        }
+        assert_eq!(q.recent(1000).len(), MAX_QUERIES);
+        assert_eq!(q.recent(1)[0], format!("query {}", MAX_QUERIES + 29));
+        q.record("   ", true);
+        q.record(&"x".repeat(MAX_QUERY_CHARS + 1), true);
+        q.record("line\nbreak", true);
+        assert_eq!(q.recent(1)[0], format!("query {}", MAX_QUERIES + 29));
+    }
+
+    #[test]
+    fn missing_file_gives_empty_history_with_privacy_applied() {
+        let dir = TempDir::new("history-missing");
+        let (h, note) = load_history(&dir.file("history.json"), true);
+        assert_eq!(note, LoadNote::Missing);
+        assert!(h.usage.enabled);
+        let (h, _) = load_history(&dir.file("history.json"), false);
+        assert!(!h.usage.enabled);
+    }
+
+    #[test]
+    fn privacy_off_clears_queries_on_load_and_on_apply() {
+        let dir = TempDir::new("history-privacy");
+        let path = dir.file("history.json");
+        fs::write(
+            &path,
+            br#"{"version":1,"usage":{"entries":[],"enabled":true},"queries":{"queries":["rust","go"]}}"#,
+        )
+        .unwrap();
+        let (h, note) = load_history(&path, false);
+        assert_eq!(note, LoadNote::Loaded { from_version: 1, migrated: false });
+        assert!(h.queries.recent(10).is_empty());
+        assert!(!h.usage.enabled);
+
+        let (mut h, _) = load_history(&path, true);
+        assert_eq!(h.queries.recent(10).len(), 2);
+        apply_privacy(&mut h, false);
+        assert!(h.queries.recent(10).is_empty());
+    }
+
+    #[test]
+    fn save_then_load_round_trips_queries() {
+        let dir = TempDir::new("history-roundtrip");
+        let path = dir.file("history.json");
+        let mut h = History::default();
+        apply_privacy(&mut h, true);
+        h.queries.record("calc", true);
+        h.queries.record("notes", true);
+        save_history(&path, &h).unwrap();
+        let (loaded, note) = load_history(&path, true);
+        assert_eq!(note, LoadNote::Loaded { from_version: 1, migrated: false });
+        assert_eq!(loaded.queries.recent(10), ["notes", "calc"]);
+        let files: Vec<String> = fs::read_dir(dir.dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(files, vec!["history.json".to_string()]);
+    }
+
+    #[test]
+    fn corrupt_history_is_moved_aside() {
+        let dir = TempDir::new("history-corrupt");
+        let path = dir.file("history.json");
+        fs::write(&path, b"not json").unwrap();
+        let (h, note) = load_history(&path, true);
+        assert!(h.queries.recent(10).is_empty());
+        let LoadNote::Corrupt { moved_to: Some(moved), .. } = note else { panic!("expected a moved file") };
+        assert_eq!(moved.file_name().unwrap(), "history.corrupt-1.json");
+        assert_eq!(fs::read(&moved).unwrap(), b"not json");
+    }
+
+    #[test]
+    fn schema_mismatch_is_corrupt_and_queries_are_cleaned() {
+        let dir = TempDir::new("history-schema");
+        let path = dir.file("history.json");
+        fs::write(&path, br#"{"queries":{"queries":"oops"}}"#).unwrap();
+        let (_, note) = load_history(&path, true);
+        assert!(matches!(note, LoadNote::Corrupt { .. }));
+
+        fs::write(&path, br#"{"version":1,"usage":{"entries":[],"enabled":true},"queries":{"queries":["A","a"," ","x\u0007"]}}"#).unwrap();
+        let (h, _) = load_history(&path, true);
+        assert_eq!(h.queries.recent(10), ["a"]);
+    }
+
+    #[test]
+    fn version_zero_file_is_migrated() {
+        let dir = TempDir::new("history-v0");
+        let path = dir.file("history.json");
+        fs::write(&path, br#"{"usage":{"entries":[],"enabled":true}}"#).unwrap();
+        let (h, note) = load_history(&path, true);
+        assert_eq!(note, LoadNote::Loaded { from_version: 0, migrated: true });
+        assert_eq!(h.version, CURRENT_VERSION);
+    }
+}
