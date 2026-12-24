@@ -57,7 +57,7 @@ impl Demo {
         let rows = if query.trim().is_empty() {
             let mut rows: Vec<_> = TOUR.iter().map(|t| row(RowKind::Command, t.0, t.1, "", hit)).collect();
             rows.extend(files("", hit, 4));
-            sectioned(rows, &[("Look around", TOUR.len()), ("Recent", 4)])
+            sectioned(rows, &[("Look around", TOUR.len()), ("Recent files", 4)])
         } else {
             Self::matches(query, hit)
         };
@@ -74,7 +74,7 @@ impl Demo {
             r.path_tail = Default::default();
         }
         let rest = rows.len() - local;
-        self.bar.set_rows(model(sectioned(rows, &[("This folder", local), ("Everywhere", rest)])));
+        self.bar.set_rows(model(compact(sectioned(rows, &[("This folder", local), ("Other drives", rest)]))));
         self.bar.invoke_results_updated(0);
     }
 
@@ -336,5 +336,8 @@ fn main() -> Result<(), slint::PlatformError> {
     demo.apply_theme();
     demo.launcher.invoke_prepare();
     demo.launcher.show()?;
+    // Again with icons in the size of this monitor.
+    SCALE.set(demo.launcher.window().scale_factor());
+    demo.apply_theme();
     slint::run_event_loop_until_quit()
 }

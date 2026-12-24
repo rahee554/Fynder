@@ -90,8 +90,17 @@ pub fn find(name: &str, query: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// Stand-ins for shell icons, drawn at 64 px: a folder, or a sheet with a coloured label.
-pub fn icon(kind: RowKind, name: &str) -> Image {
+thread_local! {
+    /// Scale factor of the window the mock icons are drawn for.
+    pub static SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
+}
+
+/// Stand-ins for shell icons: a folder, an app tile, or a sheet with a coloured label. Drawn in the
+/// exact pixel size with 4x4 samples per pixel; `size` is in logical px.
+pub fn icon(kind: RowKind, name: &str, size: f32) -> Image {
+    if matches!(kind, RowKind::Command | RowKind::Web | RowKind::Calculator) {
+        return Image::default();
+    }
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
     let band: [u8; 3] = match ext.as_str() {
         "pdf" => [208, 60, 48],
@@ -103,39 +112,59 @@ pub fn icon(kind: RowKind, name: &str) -> Image {
         "zip" => [170, 134, 60],
         _ => [120, 132, 148],
     };
-    if matches!(kind, RowKind::Command | RowKind::Web | RowKind::Calculator) {
-        return Image::default();
-    }
-    let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(64, 64);
-    for (i, px) in buf.make_mut_slice().iter_mut().enumerate() {
-        let (x, y) = ((i % 64) as i32, (i / 64) as i32);
-        let inside = |x0: i32, y0: i32, x1: i32, y1: i32, r: i32| {
-            if x < x0 || x >= x1 || y < y0 || y >= y1 {
-                return false;
-            }
-            let dx = (x0 + r - x).max(x - (x1 - 1 - r)).max(0);
-            let dy = (y0 + r - y).max(y - (y1 - 1 - r)).max(0);
-            dx * dx + dy * dy <= r * r
+    let tile = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32)) % 4;
+    let sample = |x: f32, y: f32| -> Option<[u8; 3]> {
+        let inside = |x0: f32, y0: f32, x1: f32, y1: f32, r: f32| {
+            let dx = (x0 + r - x).max(x - (x1 - r)).max(0.0);
+            let dy = (y0 + r - y).max(y - (y1 - r)).max(0.0);
+            x >= x0 && x < x1 && y >= y0 && y < y1 && dx * dx + dy * dy <= r * r
         };
-        let c: Option<[u8; 3]> = match kind {
-            RowKind::Folder if inside(6, 20, 58, 52, 4) => Some([247, 205, 104]),
-            RowKind::Folder if inside(6, 12, 30, 30, 4) => Some([222, 168, 58]),
-            RowKind::App if inside(18, 18, 46, 46, 6) => Some([255, 255, 255]),
-            RowKind::App if inside(8, 8, 56, 56, 12) => {
-                let h = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
-                Some([[62, 118, 204], [38, 142, 130], [198, 88, 62], [118, 92, 196]][(h % 4) as usize])
+        match kind {
+            RowKind::Folder if inside(4.0, 20.0, 60.0, 54.0, 4.0) => Some([247, 205, 104]),
+            RowKind::Folder if inside(4.0, 12.0, 30.0, 30.0, 4.0) => Some([222, 168, 58]),
+            RowKind::App if inside(20.0, 20.0, 44.0, 44.0, 5.0) => Some([255, 255, 255]),
+            RowKind::App if inside(4.0, 4.0, 60.0, 60.0, 12.0) => {
+                Some([[62, 118, 204], [38, 142, 130], [198, 88, 62], [118, 92, 196]][tile as usize])
             }
-            RowKind::File if inside(14, 34, 50, 48, 0) => Some(band),
-            RowKind::File if inside(12, 5, 52, 59, 4) => {
-                Some(if inside(14, 7, 50, 57, 3) { [250, 251, 252] } else { [176, 184, 194] })
+            RowKind::File if inside(12.0, 32.0, 52.0, 48.0, 0.0) => Some(band),
+            RowKind::File if inside(12.0, 4.0, 52.0, 60.0, 4.0) => {
+                Some(if inside(14.0, 6.0, 50.0, 58.0, 2.0) { [250, 251, 252] } else { [150, 160, 172] })
             }
             _ => None,
-        };
-        if let Some([r, g, b]) = c {
-            *px = Rgba8Pixel { r, g, b, a: 255 };
+        }
+    };
+    let px = (size * SCALE.get()).round().max(1.0) as u32;
+    let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(px, px);
+    for (i, out) in buf.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % px) as f32, (i as u32 / px) as f32);
+        let mut sum = [0u32; 4];
+        for n in 0..16 {
+            let at = |p: f32, k: u32| (p + (k as f32 + 0.5) / 4.0) * 64.0 / px as f32;
+            if let Some(c) = sample(at(x, n % 4), at(y, n / 4)) {
+                for k in 0..3 {
+                    sum[k] += c[k] as u32;
+                }
+                sum[3] += 1;
+            }
+        }
+        if let Some(c) = std::num::NonZeroU32::new(sum[3]) {
+            *out = Rgba8Pixel {
+                r: (sum[0] / c) as u8,
+                g: (sum[1] / c) as u8,
+                b: (sum[2] / c) as u8,
+                a: (sum[3] * 255 / 16) as u8,
+            };
         }
     }
     Image::from_rgba8(buf)
+}
+
+/// Rows for the Explorer bar have 16 px icons.
+pub fn compact(mut rows: Vec<ResultRow>) -> Vec<ResultRow> {
+    for r in &mut rows {
+        r.icon = icon(r.kind, &r.name, 16.0);
+    }
+    rows
 }
 
 pub fn row(kind: RowKind, name: &str, folder: &str, query: &str, hit: Hit) -> ResultRow {
@@ -147,7 +176,7 @@ pub fn row(kind: RowKind, name: &str, folder: &str, query: &str, hit: Hit) -> Re
         name: name.into(),
         path_head: head.into(),
         path_tail: tail.into(),
-        icon: icon(kind, name),
+        icon: icon(kind, name, 32.0),
         ..Default::default()
     }
 }
@@ -211,10 +240,11 @@ pub fn suggestions(hit: Hit) -> Vec<ResultRow> {
             r(RowKind::File, "Quarterly report Q3.docx", r"D:\Clients\Northwind\Reports"),
             r(RowKind::File, "wireframes.fig", r"D:\Projects\tracker\design"),
             r(RowKind::Folder, "Downloads", r"C:\Users\sam"),
+            r(RowKind::Folder, "tracker", r"D:\Projects"),
             r(RowKind::App, "Visual Studio Code", "App"),
             r(RowKind::App, "Windows Terminal", "App"),
         ],
-        &[("Favorites", 2), ("Recent", 3), ("Apps", 2)],
+        &[("Favorites", 2), ("Recent files", 2), ("Recent folders", 2), ("Apps", 2)],
     )
 }
 
@@ -243,7 +273,7 @@ pub fn preview() -> Preview {
     let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(240, 300);
     for (i, px) in buf.make_mut_slice().iter_mut().enumerate() {
         let (x, y) = ((i % 240) as i32, (i / 240) as i32);
-        let line = (24..200).contains(&x) && y > 70 && y < 150 && y % 12 < 4 && x < 200 - (y * 37 % 60);
+        let line = (24..200).contains(&x) && y > 70 && y < 150 && y % 12 < 4 && x < 200 - (y / 12 * 37 % 60);
         let title = (24..150).contains(&x) && (28..40).contains(&y);
         let bar = y > 170
             && y < 270
@@ -284,7 +314,7 @@ pub fn busy() -> Status {
     Status { kind: StatusKind::Busy, text: "Indexing D: 412,880 items".into(), progress: 0.42 }
 }
 
-fn deep_row(n: usize, query: &str, hit: Hit, selected: bool) -> DeepRow {
+fn deep_row(n: usize, query: &str, hit: Hit, selected: bool, icons: &[Image]) -> DeepRow {
     let f = &FILES[n % FILES.len()];
     let name = if n < FILES.len() { f.1.to_string() } else { f.1.replacen('.', &format!(" {}.", n), 1) };
     let (head, tail) = split_path(f.2);
@@ -307,15 +337,12 @@ fn deep_row(n: usize, query: &str, hit: Hit, selected: bool) -> DeepRow {
         name: name.into(),
         folder_head: head.into(),
         folder_tail: tail.into(),
-        icon: ICONS.with(|c| c[n % FILES.len()].clone()),
+        icon: icons[n % FILES.len()].clone(),
         size: f.3.into(),
         modified: f.4.into(),
         r#type: kind.into(),
         selected,
     }
-}
-thread_local! {
-    static ICONS: Vec<Image> = FILES.iter().map(|f| icon(f.0, f.1)).collect();
 }
 
 /// Builds rows on demand, as the real table model will.
@@ -323,6 +350,7 @@ pub struct LazyRows {
     pub count: usize,
     pub query: String,
     pub hit: Hit,
+    icons: Vec<Image>,
     pub selected: std::cell::RefCell<std::collections::BTreeSet<usize>>,
     pub notify: slint::ModelNotify,
     pub reads: std::cell::Cell<usize>,
@@ -333,6 +361,7 @@ impl LazyRows {
             count,
             query: query.into(),
             hit,
+            icons: FILES.iter().map(|f| icon(f.0, f.1, 16.0)).collect(),
             selected: std::cell::RefCell::new(selected.iter().copied().collect()),
             notify: Default::default(),
             reads: Default::default(),
@@ -347,7 +376,7 @@ impl Model for LazyRows {
     fn row_data(&self, row: usize) -> Option<DeepRow> {
         self.reads.set(self.reads.get() + 1);
         (row < self.count)
-            .then(|| deep_row(row, &self.query, self.hit, self.selected.borrow().contains(&row)))
+            .then(|| deep_row(row, &self.query, self.hit, self.selected.borrow().contains(&row), &self.icons))
     }
     fn model_tracker(&self) -> &dyn slint::ModelTracker {
         &self.notify

@@ -3,15 +3,21 @@
 Owner: SF-07/SF-08. Sources: `crates/app/ui`. Everything the Rust controller may use is exported by `ui/main.slint`; anything else is private. Doc comments in the `.slint` files are the detailed contract, this page is the overview.
 
 ## Character
-A quiet Windows 11 tool: Segoe UI, cool neutral surfaces, hairlines instead of cards. Three things are its own:
+A quiet Windows 11 tool: Segoe UI, cool neutral surfaces. Regions are told apart by tone and space, not by lines and boxes; only contrast themes draw the edges. Three things are its own:
 - **The caret bar.** The selected row carries a short accent bar at its left edge, in every list, rail and size.
 - **The line that works.** The hairline below the query field is also the indexing progress bar. When nothing is being indexed it is only a hairline.
-- **Accent as ink.** The accent marks matched characters, the caret bar and the primary button. It is never a surface.
+- **Accent as ink.** The accent marks matched characters, the caret bar and the primary button. It is never a surface. Only one caret bar is visible at a time: it moves from the list to the action panel.
+
+Nothing speaks up without a reason: key hints for rows appear only while Ctrl is held (250 ms, so chords and the double tap show nothing), the footer has two hints, the status dot appears only for work in progress and problems, and the Explorer bar has a status strip only when there is something to say.
 
 No animation at all, no translucency, no shadow drawn by us. Shadow and outer rounding come from DWM. On Windows 10 set `square-border`.
 
 ## Renderer rules (Slint 1.19 software renderer)
-@@RENDERER@@
+- No rotation or scale transforms, no inset shadows. Rounded clips, paths, gradients and box shadows work.
+- Images are resized without smoothing. Deliver icons in exactly the drawn size (see "Icons" below). SVGs are fine, they are rasterised at the target size.
+- `StyledText` can not elide and takes every pointer press that hits it. A `TouchArea` for a row with highlighted text must be its **last** child.
+- Elided `Text` leaves up to one glyph width free after the ellipsis.
+- Globals exist once per window instance.
 
 ## Tokens (`Theme` global, `ui/theme.slint`)
 Globals exist **once per window instance**: set `dark`, `high-contrast`, `accent`, `font-scale` and `contrast` on every window (`window.global::<Theme>()`), at creation and on `SystemChanged`. `examples/support/mod.rs::theme` shows the generic bound.
@@ -20,47 +26,71 @@ Accent tones are computed in OKLCH: hue and chroma come from the user's accent, 
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `base` | #f1f3f6 | #14161a | footer, rail, table header |
+| `base` | #f1f3f6 | #14161a | footer, rail, action panel, preview |
 | `surface` | #fcfcfd | #1b1e23 | window body, lists |
-| `raised` | #ffffff | #25292f | panels, controls |
+| `raised` | #ffffff | #25292f | text fields, prompt |
+| `control` | #eceff3 | #30363f | buttons, segmented controls |
+| `control-hover` | #e3e7ec | #3a414b | the same under the pointer |
 | `hover` | #eef1f5 | #262a31 | pointer over a row |
 | `selection` | oklch(.93 .036 h) | oklch(.36 .062 h) | selected row |
-| `line` | #e1e5ea | #2e333b | hairlines, decorative |
-| `outline` | #818a96 | #757f8c | control borders, scroll thumb |
+| `line` | #e1e5ea | #2e333b | line under the query field; edges in contrast themes |
+| `outline` | #818a96 | #757f8c | borders of text fields and switches, scroll thumb |
 | `text` | #1a1e24 | #eceef1 | |
 | `text-dim` | #566070 | #a9b1bc | paths, hints |
 | `text-accent` | oklch(.47 .165 h) | oklch(.80 .105 h) | matched characters |
 | `fill` / `on-fill` | oklch(.53 .165 h) / white | oklch(.72 .13 h) / #10141a | caret bar, toggle, primary button |
 
-Type (px, times `font-scale`): query 20, heading 20, title 14, body 13, caption 12, micro 11 (key hints only). Weights 400 and 600.
+Type (px, times `font-scale`): query 20, heading 20, title 14, body 13, caption 12, micro 11 (section headings, key hints in rows). Weights 400 and 600.
 Spacing on a 4 px grid; radii 4 (control), 6 (row), 8 (panel).
 Rows: launcher 44, Explorer bar 34, table 30, section heading 26. Query field 56, bar 44, footer 32.
 
 ### Contrast
 Worst case over ten accents (six presets, plus #ffd400, #00ff66, #111111, #ffffff). `examples/render_ui.rs` computes this from the live tokens and fails below 4.5:1 for text or 3:1 for outlines and fills.
 
-@@CONTRAST@@
+| Pair (worst background) | Light | Dark | Contrast theme | Minimum |
+|---|---|---|---|---|
+| text | 14.77 | 12.39 | 21.00 | 4.5 |
+| text-dim | 5.61 | 6.65 | 21.00 | 4.5 |
+| text-accent (matches) | 5.50 | 7.36 | 17.53 | 4.5 |
+| warning | 5.59 | 7.81 | 17.53 | 4.5 |
+| danger | 5.77 | 7.04 | 17.53 | 4.5 |
+| selection-text on selection | 13.40 | 9.08 | 14.40 | 4.5 |
+| selection-text-dim on selection | 5.94 | 5.99 | 14.40 | 4.5 |
+| match on selection | 5.14 | 5.72 | bold and underlined, no colour | 4.5 |
+| on-fill on fill | 4.85 | 7.01 | 14.40 | 4.5 |
+| fill (caret bar, progress) | 4.36 | 5.54 | 14.40 | 3 |
+| outline | 3.08 | 3.55 | 21.00 | 3 |
+| success (dot) | 4.83 | 9.53 | 21.00 | 3 |
+
+"Contrast theme" is measured with the mock system colours of the example; the real ones come from Windows.
 
 ## Windows
-Every window has `prepare()` (reset and focus, call before showing), `set-query(text, select-all)` and `results-updated(select)` (call after replacing `rows`). Setting properties never fires a callback; callbacks only report what the user did.
+`LauncherWindow`, `ExplorerBar` and `DeepSearchWindow` have `prepare()` (reset and focus, call before showing), `set-query(text, select-all)` and `results-updated(select)` (call after replacing `rows`). Setting properties never fires a callback; callbacks only report what the user did.
 
 | Window | Size | In | Two-way | Callbacks |
 |---|---|---|---|---|
-| `LauncherWindow` | 640 wide, sets its own height | `rows`, `max-rows`, `scope`, `status`, `notice`, `actions`, `preview`, `square-border` | `query`, `selected`, `actions-open`, `preview-open` | `query-changed`, `activate(index, mods)`, `selection-changed`, `actions-requested(index)`, `action-chosen(index, id)`, `preview-requested(index)`, `complete(index)`, `scope-removed`, `open-settings`, `open-deep-search`, `dismissed` |
-| `ExplorerBar` | 440 wide, height set by Rust | `rows`, `max-rows`, `folder`, `status`, `notice`, `actions`, `square-border` | `query`, `selected`, `actions-open` | as the launcher, plus `wanted-height-changed(height)`; no preview, scope or settings |
-| `DeepSearchWindow` | 960x620, resizable, framed | `rows`, `scope`, `filters`, `active-filter`, `sort-column`, `sort-descending`, `summary`, `selection-summary`, `status`, `notice`, `preview` | `query`, `preview-open`, `current`, `list-active`, four column widths | `query-changed`, `filter-chosen`, `sort-by(column)`, `select(index, ctrl, shift)`, `select-all`, `activate`, `context-menu(index, x, y)`, `command(id)`, `preview-requested`, `scope-removed`, `save-search`, `open-settings`, `dismissed` |
+| `LauncherWindow` | 640 wide, sets its own height | `rows`, `max-rows`, `scope`, `status`, `notice`, `actions`, `actions-title`, `preview`, `square-border` | `query`, `selected`, `actions-open`, `preview-open` | `query-changed`, `activate(index, mods)`, `selection-changed`, `actions-requested(index)`, `action-chosen(index, id)`, `preview-requested(index)`, `complete(index)`, `scope-removed`, `open-settings`, `open-deep-search`, `dismissed` |
+| `ExplorerBar` | 440 wide, height set by Rust | `rows`, `max-rows`, `folder`, `status`, `notice`, `actions`, `actions-title`, `enter-selects`, `square-border` | `query`, `selected`, `actions-open` | as the launcher, plus `wanted-height-changed(height)`; no preview, scope or settings |
+| `DeepSearchWindow` | 960x620, resizable, framed | `rows`, `scope`, `filters`, `active-filter`, `sort-column`, `sort-descending`, `summary`, `selection-summary`, `status`, `notice`, `preview`, `prompt`, `prompt-error`; out `prompt-open` | `query`, `preview-open`, `current`, `list-active`, four column widths | `query-changed`, `filter-chosen`, `sort-by(column)`, `select(index, ctrl, shift)`, `select-all`, `activate`, `context-menu(index, x, y)`, `command(id)`, `preview-requested`, `scope-removed`, `save-search`, `open-settings`, `prompt-accepted(text)`, `prompt-cancelled`, `dismissed` |
 | `SettingsWindow` | 820x600, resizable, framed | `volumes`, `extra-folders`, `exclusions`, `excluded-programs`, `hotkeys`, `keywords`, `status`, `accents`, `windows-accent`, `turbo-available`, `version`, `data-folder`, `message` | `settings`, `page` | `changed` (read `settings`), `volume-*`, `turbo-scan`, `folder-*`, `exclusion-*`, `program-*`, `hotkey-captured(index, key, mods)`, `hotkey-cleared`, `keyword-*`, `clear-history`, `export-settings`, `import-settings`, `open-*`, `dismissed` |
 | `WidgetWindow` | 240x40 | `hint`, `square-border` | | `started(text)`, `open-launcher`, `dismissed` |
 
 ### What the controller has to know
 1. **Rows.** Headings are not rows. The first row of a section carries `section`; every row carries `sections-above`, the number of headings at or above it. Index N is therefore always result N.
-2. **Names.** `title` is a `StyledText` built by `highlight(name, hits, theme.text-accent)`; `name` is the plain text for screen readers. The match colour is baked in, so rebuild visible rows when the theme changes.
+2. **Names.** `title` is a `StyledText` built by `highlight(name, hits, colour)`: `Some(text-accent)`, or `None` in a contrast theme (bold and underlined instead); `name` is the plain text for screen readers. The match colour is baked in, so rebuild visible rows when the theme changes.
 3. **Paths.** Split before the last component: `path-head` = `C:\Users\me`, `path-tail` = `\Documents`. The head is elided, the parent folder stays readable. No measuring in Rust.
-4. **Icons** may arrive later: leave `icon` empty and a drawn glyph for `kind` shows. Then `set_row_data` that row.
-5. **Enter before the results are in.** `activate` reports a row of the model that is on screen. If a query is still running, hold the Enter until its results are set.
+4. **Icons** in exactly the drawn size: 32 px (launcher) or 16 px (Explorer bar, deep search), times scale factor and `font-scale`. They may arrive later: leave `icon` empty and a drawn glyph for `kind` shows, then `set_row_data` that row.
+5. **Enter always reports.** Enter fires `activate(selected, mods)` even when `rows` is empty (index 0). If a query is still running, hold the Enter and run it when its results are set; if there are none, ignore it. Clicks and Ctrl+1..9 only report rows that exist.
 6. **Explorer bar height.** Handle `wanted-height-changed` with one `SetWindowPos` that keeps the bottom edge. The layout hangs from the bottom, so the bar does not move.
 7. **Deep search model.** Implement `Model` with lazy `row_data`; only visible rows are read. Selection lives in Rust (`selected` per row, anchor included). f32 row arithmetic is exact to 16.7 million rows.
-8. **Closing on focus loss** is up to Rust (`close-on-blur`); Slint has no signal for it here.
+8. **Actions on demand.** `show-actions()` (launcher, Explorer bar) opens the panel with the current `actions`, first one selected, without `actions-requested`. `actions-title` replaces the name of the selected row as heading, for example for a confirmation; reset it to empty afterwards.
+9. **Prompts (deep search).** Set `prompt` (`title`, `detail`, `confirm`, `danger`, `input`), then `open-prompt(text, select-end)`. `select-end` is a **byte** offset into `text`: select the name without its extension with `name.rfind('.')`. `prompt-accepted(text)` leaves the prompt open: answer with `close-prompt()` or set `prompt-error`. Esc and Cancel close it and fire `prompt-cancelled`. A `danger` prompt starts on Cancel. The rest of the window takes no input meanwhile.
+10. **Closing on focus loss** is up to Rust (`close-on-blur`); Slint has no signal for it here.
+
+### Explorer bar content
+An empty `folder` (This PC, home page) means all drives: the placeholder is "Search all drives", otherwise "Search in <folder>". Sections are "This folder", "This drive", "Other drives"; the blank launcher has "Favorites", "Recent files", "Recent folders", "Apps". `wanted-height` includes the headings, so `max-rows` rows are visible under any number of them.
+
+`enter-selects` of the bar has no visible effect any more, because the bar shows no key hints.
 
 ## Keyboard
 Focus stays in the text field. Keys go through its `key-pressed`, so typing, IME and the text cursor keep working.
@@ -72,6 +102,7 @@ Focus stays in the text field. Keys go through its `key-pressed`, so typing, IME
 | Enter, Ctrl+Enter, Shift+Enter | `activate` with modifiers | the same, for the whole selection |
 | Ctrl+1..9 | activate that row | choose that filter |
 | Right (at the end of the text), Ctrl+O | action menu | Ctrl+O or Menu: native context menu |
+| Ctrl held | shows the `Ctrl+1..9` hints | |
 | Tab | `complete` | |
 | Alt+P | preview (launcher only) | preview pane |
 | Ctrl+A, C, X, Delete, Home, End | edit the text | the list after an arrow key or click, the text after typing |
@@ -97,6 +128,16 @@ Not verified yet: a real screen reader (Narrator, NVDA), IME composition, and to
 - **Own row recycling, not `ListView`.** A constant set of row elements is re-pointed at the visible slice. Typing and scrolling create no elements.
 - **Results in the Explorer bar read top to bottom**, best match first, although the list grows upwards: Down means "next" in every window.
 - **Selected row index lives in Slint**, the selection of the deep search table in Rust, because it can span rows that no element exists for.
+
+## Screenshots
+Mock data, rendered offscreen by `render_ui`; `@2` is scale factor 2. Shadow and outer rounding are missing because DWM draws them.
+
+| | |
+|---|---|
+| Launcher | [light](screenshots/launcher-light@2.png), [dark](screenshots/launcher-dark@2.png), [suggestions](screenshots/launcher-suggestions-dark.png), [actions](screenshots/launcher-actions-dark.png), [preview](screenshots/launcher-preview-light.png), [calculator](screenshots/launcher-calculator.png), [indexing](screenshots/launcher-indexing.png), [long and international names](screenshots/launcher-international.png), [contrast theme](screenshots/launcher-contrast-theme.png) |
+| Explorer bar | [light](screenshots/explorer-bar-light@2.png), [dark](screenshots/explorer-bar-dark@2.png) |
+| Deep search | [light](screenshots/deep-search-preview-light@2.png), [dark](screenshots/deep-search-preview-dark@2.png), [rename](screenshots/deep-search-rename.png) |
+| Settings, widget | [general](screenshots/settings-general-light.png), [indexing](screenshots/settings-indexing-light.png), [appearance](screenshots/settings-appearance-dark.png), [about](screenshots/settings-about-dark.png), [widget](screenshots/widget-light@2.png) |
 
 ## Frame times
 @@TIMES@@

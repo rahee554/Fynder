@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { ResultRow, ActionItem, Modifiers, Status, Notice, IconName, StatusKind } from "../types.slint";
 import { Icon } from "../components/icon.slint";
-import { Label, Hairline, KeyHint, ProgressLine } from "../components/basics.slint";
+import { Label, Edge, ProgressLine } from "../components/basics.slint";
 import { QueryField, Nav } from "../components/query.slint";
 import { ResultList, ActionPanel } from "../components/results.slint";
 
@@ -11,14 +11,14 @@ import { ResultList, ActionPanel } from "../components/results.slint";
 export component ExplorerBar inherits Window {
     in property <[ResultRow]> rows;
     in property <int> max-rows: 8;
-    /// Name of the folder shown in Explorer.
+    /// Name of the folder shown in Explorer. Empty (This PC, home page): all drives are searched.
     in property <string> folder;
     in property <Status> status;
     in property <Notice> notice;
     in property <[ActionItem]> actions;
     /// Heading of the action panel. Empty: the name of the selected row.
     in property <string> actions-title;
-    /// Swaps the two footer hints; Rust swaps the behaviour (`SettingsData.enter-selects`).
+    /// Without effect: the bar shows no key hints any more. Rust swaps the behaviour of Enter.
     in property <bool> enter-selects;
     in property <bool> square-border;
 
@@ -42,19 +42,22 @@ export component ExplorerBar inherits Window {
 
     /// After every change of `rows`.
     public function results-updated(select: int) { list.reset(select); }
-    /// Text captured from the file list (`TypeStart`, `TypeMore`).
     /// Opens the panel with the current `actions`, first one selected, without `actions-requested`.
     public function show-actions() {
         panel.current = 0;
         root.actions-open = true;
     }
+    /// Text captured from the file list (`TypeStart`, `TypeMore`).
     public function set-query(text: string, select-all: bool) { field.set-text(text, select-all); }
     public function prepare() { root.actions-open = false; field.focus(); }
 
     changed wanted-height => { root.wanted-height-changed(self.wanted-height); }
 
     property <length> strip-h: 27px * Theme.font-scale;
-    property <bool> strip-visible: rows.length > 0 || field.text != "";
+    // Only when it has something to say.
+    property <string> strip-text: rows.length == 0 && field.text != "" && notice.title != "" ? notice.title
+        : root.status.kind != StatusKind.ready ? root.status.text : "";
+    property <bool> strip-visible: strip-text != "";
     property <length> body-h: rows.length > 0 ? list.wanted-height : 0px;
 
     function open-actions(index: int) {
@@ -79,9 +82,8 @@ export component ExplorerBar inherits Window {
             return accept;
         }
         if (e.text == Key.Return) {
-            if (rows.length > 0) {
-                root.activate(list.selected, { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt });
-            }
+            // Also without rows: Rust keeps an early Enter until the first results are there.
+            root.activate(list.selected, { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt });
             return accept;
         }
         if (Nav.digit(e) > 0) {
@@ -116,6 +118,8 @@ export component ExplorerBar inherits Window {
         height: max(0px, strip.y - self.y);
         rows: root.rows;
         max-rows: root.max-rows;
+        show-keys: field.ctrl-held && !root.actions-open;
+        quiet: root.actions-open;
         compact: true;
         clicked(i, m) => { root.activate(i, m); }
         context(i) => { root.open-actions(i); }
@@ -134,7 +138,7 @@ export component ExplorerBar inherits Window {
         height: root.strip-visible ? root.strip-h : 0px;
         y: bar.y - self.height;
         background: Theme.base;
-        Hairline { y: 0; }
+        Edge { y: 0; }
         HorizontalLayout {
             y: 1px;
             height: parent.height - 1px;
@@ -143,16 +147,12 @@ export component ExplorerBar inherits Window {
             spacing: Theme.s3;
             Label {
                 horizontal-stretch: 1;
-                text: rows.length == 0 ? notice.title : root.status.kind == StatusKind.ready ? "" : root.status.text;
+                text: root.strip-text;
                 color: rows.length == 0 ? Theme.text : Theme.text-dim;
                 font-size: Theme.t-caption;
                 overflow: elide;
                 accessible-live-region: polite;
             }
-            if rows.length > 0: KeyHint { keys: "Enter"; label: root.actions-open ? "Run" : root.enter-selects ? "Show in folder" : "Open"; }
-            if rows.length > 0 && !root.actions-open: KeyHint { keys: "Ctrl+Enter"; label: root.enter-selects ? "Open" : "Show in folder"; }
-            if rows.length > 0 && root.actions-open: KeyHint { keys: "←"; label: "Back"; }
-            KeyHint { keys: "Esc"; label: "Close"; }
         }
     }
     bar := Rectangle {
@@ -163,18 +163,18 @@ export component ExplorerBar inherits Window {
         HorizontalLayout {
             y: 1px;
             height: Theme.bar-height;
-            padding-left: 18px;
+            padding-left: Theme.s4;
             padding-right: Theme.s3;
-            spacing: 10px;
+            spacing: 12px;
             VerticalLayout {
                 alignment: center;
-                Icon { name: IconName.search; size: 16px * Theme.font-scale; color: Theme.text-accent; }
+                Icon { name: IconName.search; size: 16px * Theme.font-scale; color: Theme.text-dim; }
             }
             field := QueryField {
                 horizontal-stretch: 1;
                 size: 15px * Theme.font-scale;
-                placeholder: root.folder == "" ? "Search" : "Search in " + root.folder;
-                label: root.folder == "" ? "Search" : "Search in " + root.folder;
+                placeholder: root.folder == "" ? "Search all drives" : "Search in " + root.folder;
+                label: root.folder == "" ? "Search all drives" : "Search in " + root.folder;
                 edited(t) => { root.actions-open = false; root.query-changed(t); }
                 key(e) => { root.handle(e) }
             }

@@ -38,6 +38,9 @@ export global Theme {
     out property <color> raised: high-contrast ? contrast.window : dark ? #25292f : #ffffff;
     out property <color> hover: high-contrast ? contrast.window : dark ? #262a31 : #eef1f5;
     out property <color> selection: high-contrast ? contrast.highlight : dark ? tone(0.36, 0.062) : tone(0.93, 0.036);
+    /// Buttons and segmented controls: a tone instead of an outline.
+    out property <color> control: high-contrast ? contrast.window : dark ? #30363f : #eceff3;
+    out property <color> control-hover: high-contrast ? contrast.window : dark ? #3a414b : #e3e7ec;
     /// Hairlines between regions: decorative, never the only cue.
     out property <color> line: high-contrast ? contrast.text : dark ? #2e333b : #e1e5ea;
     /// Outline of controls: at least 3:1 on every surface.

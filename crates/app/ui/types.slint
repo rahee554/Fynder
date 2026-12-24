@@ -20,7 +20,9 @@ export struct ResultRow {
     /// space runs out, the tail stays visible. For non-files put the whole subtitle in `path-head`.
     path-head: string,
     path-tail: string,
-    /// Shell icon, at least 32 physical px * scale. Leave empty until loaded: a drawn glyph for `kind` shows.
+    /// Shell icon in exactly the size it is drawn at, because the renderer does not smooth when it
+    /// resizes: 32 px (launcher) or 16 px (Explorer bar, deep search) * scale factor * font-scale.
+    /// Leave empty until loaded: a drawn glyph for `kind` shows.
     icon: image,
     /// Short tag at the right, e.g. `Offline`. Empty for none.
     badge: string,

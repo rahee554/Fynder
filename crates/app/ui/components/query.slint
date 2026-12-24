@@ -33,6 +33,10 @@ export component QueryField inherits Rectangle {
     out property <bool> has-focus <=> input.has-focus;
     /// The text cursor is behind the last character (left-to-right text).
     out property <bool> at-end: input.text == "" || self.cursor-x >= input.preferred-width - 3px;
+    /// Ctrl has been held alone for a moment: time to show what it can do. A quick chord or the double
+    /// tap shows nothing.
+    out property <bool> ctrl-held;
+    property <bool> ctrl-down;
     property <length> cursor-x;
 
     /// The user changed the text.
@@ -42,10 +46,17 @@ export component QueryField inherits Rectangle {
     // Text can be set before the window has its size.
     changed width => { if (input.preferred-width < root.width) { input.x = 0px; } }
 
+    Timer {
+        interval: 250ms;
+        running: root.ctrl-down && !root.ctrl-held;
+        triggered => { root.ctrl-held = true; }
+    }
+
     forward-focus: input;
     clip: true;
     min-height: input.preferred-height;
 
+    function release-ctrl() { root.ctrl-down = false; root.ctrl-held = false; }
     /// Replaces the text without calling `edited`.
     public function set-text(text: string, select: bool) {
         input.text = text;
@@ -83,7 +94,16 @@ export component QueryField inherits Rectangle {
         accessible-label: root.label;
         accessible-placeholder-text: root.placeholder;
         edited => { root.edited(self.text); }
-        key-pressed(e) => { root.key(e) }
+        key-pressed(e) => {
+            if (e.text == Key.Control || e.text == Key.ControlR) { root.ctrl-down = !e.modifiers.alt; }
+            else if (!root.ctrl-held || !e.modifiers.control) { root.release-ctrl(); }
+            root.key(e)
+        }
+        key-released(e) => {
+            if (e.text == Key.Control || e.text == Key.ControlR) { root.release-ctrl(); }
+            reject
+        }
+        changed has-focus => { root.release-ctrl(); }
         cursor-position-changed(p) => {
             root.cursor-x = p.x;
             if (p.x + self.x < 0px) {
