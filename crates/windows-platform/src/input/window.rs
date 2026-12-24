@@ -425,11 +425,6 @@ pub fn system_dark_mode() -> bool {
     !light_theme(w!("AppsUseLightTheme"))
 }
 
-/// The taskbar has its own setting.
-pub(super) fn taskbar_dark_mode() -> bool {
-    !light_theme(w!("SystemUsesLightTheme"))
-}
-
 /// Accent colour as red, green, blue.
 pub fn system_accent() -> Option<(u8, u8, u8)> {
     let mut argb = 0;

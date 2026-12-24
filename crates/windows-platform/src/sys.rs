@@ -1,19 +1,14 @@
-//! Small stateless Windows queries used by the app: local time, drives, window placement, contrast
-//! theme colours and folder access.
-use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+//! Small stateless Windows queries used by the app: local time, drives, window placement and contrast
+//! theme colours.
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::{CloseHandle, FILETIME, HWND, SYSTEMTIME};
+use windows::Win32::Foundation::{FILETIME, HWND, SYSTEMTIME};
 use windows::Win32::Globalization::{GetDateFormatEx, DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS};
 use windows::Win32::Graphics::Gdi::{
     GetSysColor, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT,
     SYS_COLOR_INDEX,
 };
-use windows::Win32::Storage::FileSystem::{
-    CreateFileW, GetLogicalDrives, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-};
+use windows::Win32::Storage::FileSystem::GetLogicalDrives;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT};

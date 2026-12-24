@@ -1,6 +1,6 @@
 //! Preview pane content for the launcher and deep search.
 use parking_lot::Mutex;
-use search_core::{CancelSource, CancelToken};
+use search_core::cancel::{CancelSource, CancelToken};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};

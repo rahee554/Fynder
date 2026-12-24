@@ -2,7 +2,8 @@
 use index_engine::{index_dir, Engine, EngineEvent, VolumeState};
 use index_engine::{EngineConfig, Exclusions, VolumeInfo};
 use launcher_core::history::{self, History};
-use launcher_core::settings::{LoadNote, Settings, VolumeSetting};
+use launcher_core::settings::{Settings, VolumeSetting};
+use launcher_core::LoadNote;
 use parking_lot::{Mutex, RwLock};
 use search_core::matcher::{self, Needle};
 use search_core::{text, StableId};
