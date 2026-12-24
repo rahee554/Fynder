@@ -25,6 +25,13 @@ pub struct VolumeInfo {
     pub network: bool,
 }
 
+impl VolumeInfo {
+    /// A whole drive (`E:`) as opposed to a folder or share.
+    pub fn is_drive(&self) -> bool {
+        matches!(self.root.as_bytes(), [l, b':'] if l.is_ascii_alphabetic())
+    }
+}
+
 /// One name of one file. Hard links yield one entry per name with the same `id`.
 #[derive(Clone, Copy, Debug)]
 pub struct RawEntry<'a> {
@@ -123,6 +130,18 @@ pub trait Provider: Send {
         timeout: Duration,
         cancel: &CancelToken,
     ) -> io::Result<PollOutcome>;
+
+    /// Pushes everything below one folder (absolute path, its id), for folders that were moved in
+    /// from a place that is not indexed. Optional.
+    fn scan_folder(
+        &mut self,
+        _path: &[u16],
+        _id: FileId,
+        _sink: &mut dyn EntrySink,
+        _cancel: &CancelToken,
+    ) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// Which folders are left out of an index. Applied by the engine's builder and to live changes.
@@ -139,6 +158,9 @@ pub struct EngineConfig {
     /// Folder for snapshot files, created if missing.
     pub data_dir: PathBuf,
     pub exclusions: Exclusions,
+    /// Folders (absolute) whose content ranks higher or lower.
+    pub high_priority: Vec<String>,
+    pub low_priority: Vec<String>,
     /// Worker threads for one search; 0 picks a default from the CPU count.
     pub search_threads: usize,
 }
