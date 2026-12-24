@@ -9,7 +9,8 @@
 ## Making a release
 1. Set `version` under `[workspace.package]` in `Cargo.toml` and add a section `## [<version>] - <date>` to
    `CHANGELOG.md`; it becomes the text of the release.
-2. Check locally: `.\scripts\package.ps1` (options `-Version`, `-SkipBuild`, `-OutDir`; default `dist`).
+2. After a change of `Cargo.lock` run `python scripts/licenses.py` (licence texts of the libraries).
+   Check locally: `.\scripts\package.ps1` (options `-Version`, `-SkipBuild`, `-OutDir`; default `dist`).
    It writes `fynder-v<version>-windows-x64.zip` and, if Inno Setup 6.3 or later is installed,
    `fynder-<version>-windows-x64-setup.exe`, each with a `.sha256` file.
 3. Test install, upgrade and uninstall in a virtual machine (checklist below).
@@ -32,7 +33,7 @@ and `HKLM`, and leaves "start with Windows" to each user's Fynder settings.
 
 | What | Where |
 | --- | --- |
-| Program (`fynder.exe`, `LICENSE`, `README.md`, uninstaller) | `%LOCALAPPDATA%\Programs\Fynder` |
+| Program (`fynder.exe`, `LICENSE`, `THIRD-PARTY-LICENSES.txt`, `README.md`, uninstaller) | `%LOCALAPPDATA%\Programs\Fynder` |
 | Start menu shortcut | current user |
 | Desktop shortcut (optional, off) | current user |
 | Start with Windows (optional, off) | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Fynder` = `"<exe>" --background` |

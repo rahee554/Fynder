@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
+use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegGetValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
@@ -333,10 +334,22 @@ fn covers(window: Rect, monitor: Rect) -> bool {
         && window.bottom >= monitor.bottom
 }
 
-/// Releases idle memory back to Windows; pages come back on use. For after the UI is hidden.
-pub fn trim_working_set() {
-    // SAFETY: the pseudo handle of this process.
-    let _ = unsafe { K32EmptyWorkingSet(GetCurrentProcess()) };
+/// Gives freed heap blocks and idle memory back to Windows; pages come back on use. For after the UI
+/// is hidden.
+pub fn release_memory() {
+    // HEAP_OPTIMIZE_RESOURCES_INFORMATION: version 1, no flags.
+    let wanted = [1u32, 0];
+    // SAFETY: no heap means all heaps of this process, the information is a local of the size given,
+    // and the pseudo handle is this process.
+    unsafe {
+        let _ = HeapSetInformation(
+            None,
+            HeapOptimizeResources,
+            Some((&raw const wanted).cast()),
+            size_of_val(&wanted),
+        );
+        let _ = K32EmptyWorkingSet(GetCurrentProcess());
+    }
 }
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");

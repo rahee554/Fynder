@@ -64,7 +64,8 @@ $zip = Join-Path $out "$name.zip"
 $stage = Join-Path ([IO.Path]::GetTempPath()) "$name-$([Guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $stage | Out-Null
 try {
-    Copy-Item -LiteralPath $exe, (Join-Path $repo 'LICENSE'), (Join-Path $repo 'README.md') -Destination $stage
+    $texts = 'LICENSE', 'THIRD-PARTY-LICENSES.txt', 'README.md' | ForEach-Object { Join-Path $repo $_ }
+    Copy-Item -LiteralPath (@($exe) + $texts) -Destination $stage
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force

@@ -131,7 +131,8 @@ fn total_size(core: &Core, records: &[RecordRef], cancel: &CancelToken) -> Optio
 }
 
 impl Deep {
-    pub fn new(core: Arc<Core>) -> Result<Rc<Deep>, slint::PlatformError> {
+    /// `size`: logical size from the last time, if it is known.
+    pub fn new(core: Arc<Core>, size: Option<(f32, f32)>) -> Result<Rc<Deep>, slint::PlatformError> {
         let window = DeepSearchWindow::new()?;
         let rows = Rc::new(Rows::new(core.clone()));
         let worker = Worker::new(core.clone(), |answer| {
@@ -148,7 +149,7 @@ impl Deep {
             core,
             rows,
             worker,
-            state: RefCell::default(),
+            state: RefCell::new(State { size, ..Default::default() }),
             refresh: Timer::default(),
             sizes: CancelSource::default(),
         });
@@ -272,6 +273,10 @@ impl Deep {
             self.core.tell("The search window could not be closed", &e.to_string());
         }
         self.closed();
+    }
+
+    pub fn size(&self) -> Option<(f32, f32)> {
+        self.state.borrow().size
     }
 
     fn remember_size(&self) {

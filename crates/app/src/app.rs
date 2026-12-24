@@ -47,6 +47,10 @@ thread_local! {
     static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
 }
 
+/// Hidden for this long: free memory goes back to Windows, and later the big windows are closed.
+const TRIM_AFTER: Duration = Duration::from_secs(8);
+const RELEASE_AFTER: Duration = Duration::from_secs(60);
+
 /// Runs on the UI thread, soon. Dropped when the app is shutting down.
 pub fn on_ui(f: impl FnOnce(&Rc<App>) + Send + 'static) {
     // Fails only when the event loop has ended.
@@ -70,6 +74,10 @@ pub struct App {
     number: Cell<u64>,
     summary: RefCell<Summary>,
     trim: Timer,
+    /// Closes the big windows for good once they were hidden for a while.
+    release: Timer,
+    /// Size of the deep search window when it was last open.
+    deep_size: Cell<Option<(f32, f32)>>,
     drag: Timer,
     /// Where Fynder itself put the launcher.
     placed: Cell<(i32, i32)>,
@@ -224,6 +232,8 @@ impl App {
             number: Cell::new(0),
             summary: RefCell::default(),
             trim: Timer::default(),
+            release: Timer::default(),
+            deep_size: Cell::default(),
             drag: Timer::default(),
             placed: Cell::default(),
             dialog_timer: Timer::default(),
@@ -426,7 +436,11 @@ impl App {
             };
             input.set_tray_status(&format!("Fynder: {}", next.text), status);
         }
-        *self.summary.borrow_mut() = next;
+        let busy = next.busy;
+        if self.summary.replace(next).busy && !busy {
+            // Reading drives takes memory that is not needed any more.
+            self.after_hide();
+        }
         self.launcher.refresh_status(self);
         self.bar.refresh_status(self);
         if let Some(w) = self.deep_ui() {
@@ -764,17 +778,30 @@ impl App {
 
     /// Gives memory back once nothing has been on screen for a while.
     pub fn after_hide(&self) {
-        self.trim.start(TimerMode::SingleShot, Duration::from_secs(8), || {
-            on_ui(|app| {
-                let open = app.launcher.is_visible()
-                    || app.bar.is_visible()
-                    || app.deep_ui().is_some_and(|w| w.is_open())
-                    || app.settings_ui().is_some_and(|w| w.is_open());
-                if !open {
-                    window::trim_working_set();
-                }
-            })
-        });
+        self.trim.start(TimerMode::SingleShot, TRIM_AFTER, || on_ui(|app| app.trim()));
+        self.release.start(TimerMode::SingleShot, RELEASE_AFTER, || on_ui(|app| app.release()));
+    }
+
+    fn trim(&self) {
+        let open = self.launcher.is_visible()
+            || self.bar.is_visible()
+            || self.deep_ui().is_some_and(|w| w.is_open())
+            || self.settings_ui().is_some_and(|w| w.is_open());
+        if !open {
+            window::release_memory();
+        }
+    }
+
+    /// The launcher and the bar stay, because they must appear at once. These two are made again.
+    fn release(&self) {
+        if let Some(w) = self.deep_ui().filter(|w| !w.is_open()) {
+            self.deep_size.set(w.size());
+            self.deep.borrow_mut().take();
+        }
+        if self.settings_ui().is_some_and(|w| !w.is_open()) {
+            self.settings.borrow_mut().take();
+        }
+        self.trim();
     }
 
     // ---- other windows ------------------------------------------------------------------------
@@ -789,7 +816,7 @@ impl App {
 
     pub fn open_deep(&self, text: &str, scope: Option<String>) {
         if self.deep.borrow().is_none() {
-            match Deep::new(self.core.clone()) {
+            match Deep::new(self.core.clone(), self.deep_size.get()) {
                 Ok(w) => *self.deep.borrow_mut() = Some(w),
                 Err(e) => return self.core.tell("The search window could not be opened", &e.to_string()),
             }

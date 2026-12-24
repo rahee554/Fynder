@@ -8,15 +8,48 @@
 
 All notable changes to Fynder are recorded in this file.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versioning will follow [Semantic Versioning](https://semver.org/) once there are releases.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow [Semantic Versioning](https://semver.org/); before 1.0 anything may still change.
 
 ## [Unreleased]
 
-### Added
+## [0.1.0] - 2026-12-25
 
-- Logo: a folder with a search lens, in every size for the program, the tray, the documents and the website.
-- Open-source project files: README, contributing guide, code of conduct, security policy, MIT licence.
-- Issue forms for bugs, feature requests and performance problems, and a pull request template.
-- Continuous integration on Windows: formatting, clippy with warnings denied, tests and a release build.
-- Release workflow that builds a zip and SHA-256 checksum and creates a draft GitHub release for tags `v*`.
-- Dependabot configuration for Cargo and GitHub Actions.
+The first public version. It is a preview: the main features work, and reports from real machines are welcome.
+
+### Search
+
+- Launcher with two taps of Ctrl: files, folders, apps, commands, web searches, sums and units in one list.
+- Type in a File Explorer window, on the desktop or in an open or save dialog, and results appear in the corner of that window: this folder first, then this drive, then all others.
+- Deep search window with a sortable table, filters, preview, multiple selection and saved searches.
+- First letters (`qrep` for “Quarterly report”), small typing mistakes, phrases, exclusions, `ext:`, `size:`, `modified:`, file kinds, a drive or a folder as the scope.
+- Files you opened and folders you visited rank higher. One switch turns that off and clears it.
+
+### Working with results
+
+- Enter opens, Ctrl+Enter shows the file in its folder, Ctrl+1 to 9 opens a result directly.
+- Actions: open with, copy file or path, rename, terminal here, recycle, run as administrator, properties, the Windows menu, and your own commands.
+- Quick Switch: Ctrl+G takes an open or save dialog to the folder that is open in Explorer.
+- Preview of pictures, text and documents.
+
+### Index
+
+- Every drive is indexed once, without administrator rights. After that Fynder follows the changes from the NTFS change journal; drives without a journal are compared with the index at the start.
+- Optional faster first index that asks for administrator rights once. No service is installed.
+- NTFS, exFAT and FAT drives, folders you choose and network shares; exclusions by path or name.
+
+### Program
+
+- Light and dark theme, Windows contrast themes, accent colour, text size, any monitor scale.
+- Tray icon with menu, settings window, optional desktop search box, start with Windows.
+- Installer for one user, without administrator rights, and a portable zip.
+- No account, no telemetry, no network access of its own.
+
+### Known limits
+
+- The files are not code signed, so Windows SmartScreen may ask before the first start.
+- Only File Explorer and the standard file dialogs are supported, not other file managers.
+- The interface is in English only.
+- What is still missing compared with similar programs is listed in [docs/PARITY.md](https://github.com/rahee554/Fynder/blob/main/docs/PARITY.md).
+
+[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/rahee554/Fynder/releases/tag/v0.1.0
