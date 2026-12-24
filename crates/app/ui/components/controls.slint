@@ -1,0 +1,293 @@
+import { Theme } from "../theme.slint";
+import { IconName, HotkeyRow, HotkeyModifiers } from "../types.slint";
+import { Icon } from "icon.slint";
+import { Label, FocusRing, KeyCap } from "basics.slint";
+
+/// Mouse shortcut for something that also has a key; not a tab stop.
+export component IconButton inherits Rectangle {
+    in property <IconName> icon;
+    in property <string> label;
+    in property <length> size: 26px;
+    callback clicked <=> ta.clicked;
+    width: size;
+    height: size;
+    border-radius: Theme.r-small;
+    background: ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { ta.clicked(); }
+    ta := TouchArea { }
+    Icon { name: root.icon; color: ta.has-hover ? Theme.text : Theme.text-dim; }
+}
+
+/// Keyboard and mouse behaviour of everything that is pressed.
+component Pressable inherits FocusScope {
+    out property <bool> hover: ta.has-hover;
+    out property <bool> pressed: ta.pressed;
+    callback clicked();
+    key-pressed(e) => {
+        if (e.text == Key.Space || e.text == Key.Return) { root.clicked(); return accept; }
+        reject
+    }
+    ta := TouchArea { enabled: root.enabled; clicked => { root.focus(); root.clicked(); } }
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <IconName> icon: IconName.none;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked <=> p.clicked;
+    property <color> fg: primary ? Theme.on-fill : danger ? Theme.danger : enabled ? Theme.text : Theme.text-dim;
+    height: 32px * Theme.font-scale;
+    min-width: 80px;
+    preferred-width: lay.preferred-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Theme.r-small;
+    border-width: primary ? 0px : 1px;
+    border-color: Theme.outline;
+    background: primary ? Theme.fill : p.pressed || p.hover ? Theme.hover : Theme.raised;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: enabled;
+    accessible-action-default => { p.clicked(); }
+    p := Pressable { enabled: root.enabled; }
+    lay := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 8px;
+        alignment: center;
+        if root.icon != IconName.none: VerticalLayout {
+            alignment: center;
+            Icon { name: root.icon; color: root.fg; }
+        }
+        Label { text: root.text; color: root.fg; accessible-role: none; }
+    }
+    FocusRing { active: p.has-focus; }
+}
+
+export component Toggle inherits Rectangle {
+    in-out property <bool> checked;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback toggled(checked: bool);
+    function flip() { root.checked = !root.checked; root.toggled(root.checked); }
+    width: 40px;
+    height: 20px;
+    horizontal-stretch: 0;
+    border-radius: 10px;
+    background: checked ? Theme.fill : Theme.raised;
+    border-width: checked ? 0px : 1px;
+    border-color: Theme.outline;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.flip(); }
+    Rectangle {
+        x: root.checked ? 23px : 5px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.checked ? Theme.on-fill : Theme.outline;
+    }
+    p := Pressable { enabled: root.enabled; clicked => { root.flip(); } }
+    FocusRing { active: p.has-focus; radius: 10px; }
+}
+
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current;
+    in property <string> label;
+    callback chosen(index: int);
+    function choose(i: int) {
+        if (i >= 0 && i < options.length && i != root.current) { root.current = i; root.chosen(i); }
+    }
+    height: 32px * Theme.font-scale;
+    preferred-width: lay.preferred-width + 6px;
+    horizontal-stretch: 0;
+    border-radius: Theme.r-row;
+    border-width: 1px;
+    border-color: Theme.outline;
+    background: Theme.surface;
+    accessible-role: radio-group;
+    accessible-label: root.label;
+    f := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.LeftArrow || e.text == Key.UpArrow) { root.choose(root.current - 1); return accept; }
+            if (e.text == Key.RightArrow || e.text == Key.DownArrow) { root.choose(root.current + 1); return accept; }
+            reject
+        }
+    }
+    lay := HorizontalLayout {
+        padding: 3px;
+        for o[i] in root.options: Rectangle {
+            property <bool> on: i == root.current;
+            border-radius: Theme.r-small;
+            background: on ? Theme.selection : ta.has-hover ? Theme.hover : transparent;
+            accessible-role: radio-button;
+            accessible-label: o;
+            accessible-checked: self.on;
+            accessible-action-default => { root.choose(i); }
+            ta := TouchArea { clicked => { f.focus(); root.choose(i); } }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                Label {
+                    text: o;
+                    color: on ? Theme.selection-text : Theme.text;
+                    font-weight: on ? 600 : 400;
+                    horizontal-alignment: center;
+                    accessible-role: none;
+                }
+            }
+        }
+    }
+    FocusRing { active: f.has-focus; radius: Theme.r-row; }
+}
+
+export component TextField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <string> label;
+    callback edited(text: string);
+    callback accepted(text: string);
+    forward-focus: input;
+    height: 32px * Theme.font-scale;
+    min-width: 80px;
+    horizontal-stretch: 1;
+    border-radius: Theme.r-small;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.fill : Theme.outline;
+    background: Theme.raised;
+    Rectangle {
+        x: 10px;
+        width: parent.width - 20px;
+        clip: true;
+        if input.text == "" && input.preedit-text == "": Label {
+            x: 0;
+            width: parent.width;
+            text: root.placeholder;
+            color: Theme.text-dim;
+            overflow: elide;
+            accessible-role: none;
+        }
+        input := TextInput {
+            x: 0px;
+            width: max(self.preferred-width + 2px, parent.width);
+            color: Theme.text;
+            font-size: Theme.t-body;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.selection-text;
+            vertical-alignment: center;
+            accessible-label: root.label;
+            accessible-placeholder-text: root.placeholder;
+            edited => { root.edited(self.text); }
+            accepted => { root.accepted(self.text); }
+            cursor-position-changed(p) => {
+                if (p.x + self.x < 0px) { self.x = min(0px, 12px - p.x); }
+                else if (p.x + self.x > parent.width - 2px) { self.x = parent.width - 2px - p.x; }
+            }
+        }
+    }
+}
+
+/// Click or Enter, then press the new combination. Rust turns the key event into text and checks it.
+export component KeyCapture inherits Rectangle {
+    in property <HotkeyRow> item;
+    /// `key` is the raw key text of Slint's KeyEvent.
+    callback captured(key: string, mods: HotkeyModifiers);
+    callback cleared();
+    property <bool> recording;
+    width: 180px * Theme.font-scale;
+    height: 32px * Theme.font-scale;
+    border-radius: Theme.r-small;
+    border-width: recording ? 2px : 1px;
+    border-color: recording ? Theme.fill : item.problem != "" ? Theme.warning : Theme.outline;
+    background: Theme.raised;
+    accessible-role: button;
+    accessible-label: item.label + ": " + (item.keys == "" ? "not set" : item.keys);
+    accessible-description: recording ? "Press the new shortcut" : item.problem;
+    accessible-action-default => { f.focus(); root.recording = true; }
+    f := FocusScope {
+        key-pressed(e) => {
+            if (!root.recording) {
+                if (e.text == Key.Return || e.text == Key.Space) { root.recording = true; return accept; }
+                if (e.text == Key.Delete || e.text == Key.Backspace) { root.cleared(); return accept; }
+                return reject;
+            }
+            if (e.text == Key.Escape) { root.recording = false; return accept; }
+            if (e.text == Key.Control || e.text == Key.Shift || e.text == Key.Alt || e.text == Key.Meta
+                || e.text == Key.ControlR || e.text == Key.ShiftR || e.text == Key.MetaR || e.text == Key.AltGr) { return accept; }
+            root.recording = false;
+            root.captured(e.text, { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt, win: e.modifiers.meta });
+            accept
+        }
+        focus-lost => { root.recording = false; }
+        TouchArea { clicked => { f.focus(); root.recording = true; } }
+    }
+    Label {
+        x: 10px;
+        width: parent.width - 20px;
+        text: recording ? "Press a shortcut" : item.keys == "" ? "Not set" : item.keys;
+        color: recording ? Theme.text-accent : item.keys == "" ? Theme.text-dim : Theme.text;
+        font-weight: item.keys != "" && !recording ? 600 : 400;
+        overflow: elide;
+        accessible-role: none;
+    }
+    FocusRing { active: f.has-focus && !recording; }
+}
+
+export struct RailItem { icon: IconName, label: string }
+
+/// Vertical tabs.
+export component TabRail inherits Rectangle {
+    in property <[RailItem]> items;
+    in-out property <int> current;
+    forward-focus: f;
+    accessible-role: tab-list;
+    accessible-label: "Settings pages";
+    f := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.UpArrow) { root.current = max(0, root.current - 1); return accept; }
+            if (e.text == Key.DownArrow) { root.current = min(items.length - 1, root.current + 1); return accept; }
+            reject
+        }
+    }
+    for t[i] in root.items: Rectangle {
+        property <bool> on: i == root.current;
+        x: 8px;
+        y: i * 36px * Theme.font-scale;
+        width: root.width - 16px;
+        height: 34px * Theme.font-scale;
+        border-radius: Theme.r-row;
+        background: on ? Theme.selection : ta.has-hover ? Theme.hover : transparent;
+        accessible-role: tab;
+        accessible-label: t.label;
+        accessible-item-selectable: true;
+        accessible-item-selected: self.on;
+        accessible-item-index: i;
+        accessible-action-default => { root.current = i; }
+        ta := TouchArea { clicked => { f.focus(); root.current = i; } }
+        if on: Rectangle {
+            x: 0;
+            width: 3px;
+            height: 16px;
+            border-radius: 1.5px;
+            background: Theme.high-contrast ? Theme.selection-text : Theme.fill;
+        }
+        Icon { x: 13px; name: t.icon; color: on ? Theme.selection-text : Theme.text-dim; }
+        Label {
+            x: 40px;
+            width: parent.width - 48px;
+            text: t.label;
+            color: on ? Theme.selection-text : Theme.text;
+            font-weight: on ? 600 : 400;
+            overflow: elide;
+            accessible-role: none;
+        }
+        if on && f.has-focus: Rectangle { border-width: 2px; border-color: Theme.text; border-radius: Theme.r-row; }
+    }
+}

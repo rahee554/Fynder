@@ -1,0 +1,238 @@
+import { Theme } from "../theme.slint";
+import { ResultRow, ActionItem, Modifiers, Status, Notice, Preview, IconName, StatusKind } from "../types.slint";
+import { Label, Hairline, KeyHint, StatusText, ProgressLine, NoticeView } from "../components/basics.slint";
+import { QueryField, ScopeChip, Nav } from "../components/query.slint";
+import { ResultList, ActionPanel, PreviewPane } from "../components/results.slint";
+import { IconButton } from "../components/controls.slint";
+
+/// The search box in the middle of the screen. Its height follows the number of results; the top edge
+/// never moves. Focus stays in the query field, all keys are handled here.
+export component LauncherWindow inherits Window {
+    // Data --------------------------------------------------------------------------------------
+    in property <[ResultRow]> rows;
+    in property <int> max-rows: 8;
+    /// `E:` or a folder name. Empty: everywhere.
+    in property <string> scope;
+    in property <Status> status;
+    /// Shown while `rows` is empty.
+    in property <Notice> notice;
+    /// Fill in when `actions-requested` fires.
+    in property <[ActionItem]> actions;
+    /// Fill in when `preview-requested` fires.
+    in property <Preview> preview;
+    /// Draw our own 1 px border: Windows 10, where DWM gives frameless windows none.
+    in property <bool> square-border;
+
+    // View state --------------------------------------------------------------------------------
+    in-out property <string> query <=> field.text;
+    in-out property <int> selected <=> list.selected;
+    in-out property <bool> actions-open;
+    in-out property <bool> preview-open;
+
+    // Events ------------------------------------------------------------------------------------
+    callback query-changed(text: string);
+    /// Enter, a click or Ctrl+1..9. Enter: no modifier; Ctrl+Enter: show in folder; Shift+Enter: free.
+    callback activate(index: int, mods: Modifiers);
+    callback selection-changed(index: int);
+    callback actions-requested(index: int);
+    callback action-chosen(index: int, id: string);
+    callback preview-requested(index: int);
+    /// Tab: put the path of this row into the query with `set-query`.
+    callback complete(index: int);
+    callback scope-removed();
+    callback open-settings();
+    callback open-deep-search();
+    /// Esc with nothing left to undo. Hide the window.
+    callback dismissed();
+
+    // Called by Rust ----------------------------------------------------------------------------
+    /// After every change of `rows`.
+    public function results-updated(select: int) { list.reset(select); }
+    /// Replaces the text without a `query-changed`; the cursor goes to the end or everything is selected.
+    public function set-query(text: string, select-all: bool) { field.set-text(text, select-all); }
+    /// Before showing the window.
+    public function prepare() {
+        root.actions-open = false;
+        root.preview-open = false;
+        field.focus();
+        field.select-all();
+    }
+
+    property <bool> side-open: actions-open || preview-open;
+    property <length> body-h: rows.length > 0 ? list.wanted-height : notice.title != "" ? 132px * Theme.font-scale : 0px;
+
+    function open-actions(index: int) {
+        if (rows.length > 0) {
+            root.actions-requested(index);
+            panel.current = 0;
+            root.preview-open = false;
+            root.actions-open = true;
+        }
+    }
+    function select-by(delta: int) {
+        list.step(delta);
+        root.selection-changed(list.selected);
+        if (root.preview-open) { root.preview-requested(list.selected); }
+    }
+    function handle(e: KeyEvent) -> EventResult {
+        if (root.actions-open) {
+            if (Nav.step(e, 99) != 0) { panel.step(Nav.step(e, 99)); return accept; }
+            if (e.text == Key.Return) { panel.accept-current(); return accept; }
+            if (e.text == Key.Escape || e.text == Key.LeftArrow || Nav.ctrl(e, "o")) { root.actions-open = false; return accept; }
+            if (e.text == Key.RightArrow || e.text == Key.Tab || e.text == Key.Backtab) { return accept; }
+            return reject;
+        }
+        if (e.text == Key.Escape) {
+            if (root.preview-open) { root.preview-open = false; }
+            else if (field.text != "") { field.clear(); }
+            else { root.dismissed(); }
+            return accept;
+        }
+        if (Nav.step(e, root.max-rows) != 0) { select-by(Nav.step(e, root.max-rows)); return accept; }
+        if (e.text == Key.Return) {
+            if (rows.length > 0) {
+                root.activate(list.selected, { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt });
+            }
+            return accept;
+        }
+        if (Nav.digit(e) > 0) {
+            if (Nav.digit(e) <= rows.length) { root.activate(Nav.digit(e) - 1, { ctrl: false, shift: e.modifiers.shift, alt: false }); }
+            return accept;
+        }
+        if (Nav.ctrl(e, "o") || (e.text == Key.RightArrow && field.at-end && !e.modifiers.shift && !e.modifiers.control)) {
+            open-actions(list.selected);
+            return accept;
+        }
+        if (e.text == Key.Tab || e.text == Key.Backtab) {
+            if (e.text == Key.Tab && rows.length > 0) { root.complete(list.selected); }
+            return accept;
+        }
+        if (e.modifiers.alt && !e.modifiers.control && e.text.to-lowercase() == "p") {
+            if (!root.preview-open && rows.length > 0) { root.preview-requested(list.selected); root.preview-open = true; }
+            else { root.preview-open = false; }
+            return accept;
+        }
+        if (e.text == Key.Backspace && field.text == "" && root.scope != "") { root.scope-removed(); return accept; }
+        if (Nav.ctrl(e, "f")) { root.open-deep-search(); return accept; }
+        if (Nav.ctrl(e, ",")) { root.open-settings(); return accept; }
+        reject
+    }
+
+    title: "Fynder";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.surface;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.t-body;
+    width: 640px * Theme.font-scale;
+    height: wanted-height;
+    /// Logical px; the window follows it by itself.
+    out property <length> wanted-height: Theme.query-height + 1px + Theme.footer-height + 1px
+        + (actions-open ? max(body-h, panel.wanted-height) : preview-open ? max(body-h, 340px * Theme.font-scale) : body-h);
+    forward-focus: field;
+
+    // Search row
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: Theme.query-height;
+        padding-left: 20px;
+        padding-right: Theme.s4;
+        spacing: Theme.s3;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                width: 24px * Theme.font-scale;
+                height: self.width;
+                source: @image-url("../assets/mark.svg");
+                accessible-role: none;
+            }
+        }
+        if root.scope != "": VerticalLayout {
+            alignment: center;
+            ScopeChip { text: root.scope; removed => { root.scope-removed(); field.focus(); } }
+        }
+        field := QueryField {
+            horizontal-stretch: 1;
+            placeholder: root.scope != "" ? "Search in " + root.scope : "Search files, folders, apps";
+            label: "Search";
+            edited(t) => { root.actions-open = false; root.query-changed(t); }
+            key(e) => { root.handle(e) }
+        }
+    }
+    ProgressLine {
+        y: Theme.query-height;
+        width: root.width;
+        status: root.status;
+    }
+
+    // Results
+    list := ResultList {
+        y: Theme.query-height + 1px;
+        width: root.width;
+        height: footer.y - self.y;
+        rows: root.rows;
+        max-rows: root.max-rows;
+        clicked(i, m) => { root.activate(i, m); }
+        context(i) => { root.open-actions(i); }
+    }
+    if rows.length == 0 && notice.title != "": NoticeView {
+        y: Theme.query-height + 1px;
+        width: root.width;
+        height: footer.y - self.y;
+        notice: root.notice;
+    }
+    panel := ActionPanel {
+        visible: root.actions-open;
+        x: root.width - self.width;
+        y: list.y;
+        height: list.height;
+        title: rows.length > 0 ? rows[list.selected].name : "";
+        items: root.actions;
+        chosen(id) => { root.actions-open = false; root.action-chosen(list.selected, id); }
+    }
+    if preview-open: PreviewPane {
+        x: root.width - self.width;
+        y: list.y;
+        width: 288px * Theme.font-scale;
+        height: list.height;
+        preview: root.preview;
+    }
+
+    footer := Rectangle {
+        y: root.height - self.height;
+        height: Theme.footer-height + 1px;
+        background: Theme.base;
+        Hairline { y: 0; }
+        HorizontalLayout {
+            y: 1px;
+            height: Theme.footer-height;
+            padding-left: 22px;
+            padding-right: 6px;
+            spacing: 14px;
+            StatusText { status: root.status; horizontal-stretch: 1; }
+            if !root.actions-open && rows.length > 0: KeyHint { keys: "Enter"; label: "Open"; }
+            if !root.actions-open && rows.length > 0: KeyHint { keys: "Ctrl+Enter"; label: "Show in folder"; }
+            if !root.actions-open && rows.length > 0: KeyHint { keys: "→"; label: "Actions"; }
+            if root.actions-open: KeyHint { keys: "Enter"; label: "Run"; }
+            if root.actions-open: KeyHint { keys: "←"; label: "Back"; }
+            if rows.length == 0: KeyHint { keys: "Esc"; label: field.text != "" ? "Clear" : "Close"; }
+            VerticalLayout {
+                alignment: center;
+                IconButton { icon: IconName.gear; label: "Settings (Ctrl+,)"; clicked => { root.open-settings(); } }
+            }
+        }
+    }
+    // Focus never leaves the text field, so the selected row is announced as a live region.
+    Rectangle {
+        width: 1px;
+        height: 1px;
+        accessible-role: text;
+        accessible-live-region: polite;
+        accessible-label: rows.length == 0 ? "" : root.actions-open
+            ? actions[panel.current].label
+            : rows[list.selected].name + ", " + rows[list.selected].path-head + rows[list.selected].path-tail + ", " + (list.selected + 1) + " of " + rows.length;
+    }
+    if square-border: Rectangle { border-width: 1px; border-color: Theme.outline; }
+}

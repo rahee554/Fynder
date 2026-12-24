@@ -1,0 +1,132 @@
+import { Theme } from "../theme.slint";
+import { IconName } from "../types.slint";
+import { Icon } from "icon.slint";
+
+/// Keyboard conventions shared by all lists.
+export global Nav {
+    /// Rows to move for this key, 0 if it is not a list key.
+    public pure function step(e: KeyEvent, page: int) -> int {
+        if (e.text == Key.UpArrow || (e.modifiers.control && !e.modifiers.alt && e.text == "p")) { return -1; }
+        if (e.text == Key.DownArrow || (e.modifiers.control && !e.modifiers.alt && e.text == "n")) { return 1; }
+        if (e.text == Key.PageUp) { return -page; }
+        if (e.text == Key.PageDown) { return page; }
+        0
+    }
+    /// N for Ctrl+1..9, else 0. AltGr arrives as Ctrl+Alt and must keep typing characters.
+    public pure function digit(e: KeyEvent) -> int {
+        if (e.modifiers.control && !e.modifiers.alt && e.text.is-float() && e.text.to-float() >= 1 && e.text.to-float() <= 9) {
+            return e.text.to-float();
+        }
+        0
+    }
+    public pure function ctrl(e: KeyEvent, key: string) -> bool {
+        e.modifiers.control && !e.modifiers.alt && !e.modifiers.shift && e.text.to-lowercase() == key
+    }
+}
+
+/// Borderless text entry that offers every key to its window first.
+export component QueryField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <length> size: Theme.t-query;
+    in property <string> label: "Search";
+    out property <bool> has-focus <=> input.has-focus;
+    /// The text cursor is behind the last character (left-to-right text).
+    out property <bool> at-end: input.text == "" || self.cursor-x >= input.preferred-width - 3px;
+    property <length> cursor-x;
+
+    /// The user changed the text.
+    callback edited(text: string);
+    callback key(event: KeyEvent) -> EventResult;
+
+    forward-focus: input;
+    clip: true;
+    min-height: input.preferred-height;
+
+    /// Replaces the text without calling `edited`.
+    public function set-text(text: string, select: bool) {
+        input.text = text;
+        if (select) { input.select-all(); } else { input.set-selection-offsets(1000000, 1000000); }
+    }
+    public function clear() {
+        input.text = "";
+        input.x = 0px;
+        root.edited("");
+    }
+    public function select-all() { input.select-all(); }
+
+    if input.text == "" && input.preedit-text == "": Text {
+        x: 1px;
+        width: root.width;
+        height: root.height;
+        text: root.placeholder;
+        color: Theme.text-dim;
+        font-size: root.size;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    input := TextInput {
+        x: 0px;
+        width: max(self.preferred-width + 2px, root.width);
+        height: root.height;
+        color: Theme.text;
+        font-size: root.size;
+        selection-background-color: Theme.selection;
+        selection-foreground-color: Theme.selection-text;
+        text-cursor-width: 2px;
+        vertical-alignment: center;
+        single-line: true;
+        accessible-label: root.label;
+        accessible-placeholder-text: root.placeholder;
+        edited => { root.edited(self.text); }
+        key-pressed(e) => { root.key(e) }
+        cursor-position-changed(p) => {
+            root.cursor-x = p.x;
+            if (p.x + self.x < 0px) {
+                self.x = min(0px, 12px - p.x);
+            } else if (p.x + self.x > root.width - 2px) {
+                self.x = root.width - 2px - p.x;
+            } else if (self.preferred-width < root.width) {
+                self.x = 0px;
+            }
+        }
+    }
+}
+
+/// The active scope (`E:`, a folder), removable by click or Backspace in an empty field.
+export component ScopeChip inherits Rectangle {
+    in property <string> text;
+    callback removed();
+    height: 28px * Theme.font-scale;
+    width: min(180px, lay.preferred-width);
+    border-radius: Theme.r-small;
+    background: Theme.selection;
+    accessible-role: button;
+    accessible-label: "Search only in " + root.text + ". Remove";
+    accessible-action-default => { root.removed(); }
+    ta := TouchArea { clicked => { root.removed(); } }
+    lay := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 7px;
+        spacing: 5px;
+        Text {
+            text: root.text;
+            color: Theme.selection-text;
+            font-size: Theme.t-body;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                name: IconName.close;
+                size: 11px;
+                weight: 1.8;
+                color: ta.has-hover ? Theme.selection-text : Theme.selection-text-dim;
+            }
+        }
+    }
+}

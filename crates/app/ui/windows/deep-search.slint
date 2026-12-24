@@ -1,0 +1,455 @@
+import { Theme } from "../theme.slint";
+import { DeepRow, Column, Filter, Modifiers, Status, Notice, Preview, IconName } from "../types.slint";
+import { Icon } from "../components/icon.slint";
+import { Label, HitText, PathText, Hairline, StatusText, ProgressLine, NoticeView, ScrollBar } from "../components/basics.slint";
+import { QueryField, ScopeChip, Nav } from "../components/query.slint";
+import { RowIcon, PreviewPane } from "../components/results.slint";
+import { IconButton } from "../components/controls.slint";
+
+component FilterChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked <=> ta.clicked;
+    height: 28px * Theme.font-scale;
+    border-radius: 14px * Theme.font-scale;
+    background: on ? Theme.selection : ta.has-hover ? Theme.hover : transparent;
+    border-width: on && Theme.high-contrast ? 0px : 1px;
+    border-color: on ? Theme.fill : Theme.line;
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checked: root.on;
+    accessible-action-default => { ta.clicked(); }
+    ta := TouchArea { }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        Label {
+            text: root.text;
+            color: root.on ? Theme.selection-text : Theme.text;
+            font-size: Theme.t-caption;
+            font-weight: root.on ? 600 : 400;
+            horizontal-alignment: center;
+            accessible-role: none;
+        }
+    }
+}
+
+component HeaderCell inherits Rectangle {
+    in property <string> text;
+    in property <bool> sorted;
+    in property <bool> descending;
+    in property <bool> right;
+    in property <bool> resizable: true;
+    callback sort <=> ta.clicked;
+    /// Drag of the left edge; the difference in px since the last call.
+    callback resize(by: length);
+    accessible-role: button;
+    accessible-label: "Sort by " + root.text;
+    accessible-value: sorted ? (descending ? "descending" : "ascending") : "";
+    accessible-action-default => { ta.clicked(); }
+    ta := TouchArea { }
+    label := Label {
+        x: root.right ? root.width - self.width - 12px : 0px;
+        width: min(self.preferred-width, root.width - 26px);
+        text: root.text;
+        color: root.sorted || ta.has-hover ? Theme.text : Theme.text-dim;
+        font-size: Theme.t-caption;
+        font-weight: 600;
+        overflow: elide;
+        accessible-role: none;
+    }
+    if root.sorted: Icon {
+        x: root.right ? label.x - 16px : label.x + label.width + 5px;
+        size: 11px;
+        weight: 1.8;
+        color: Theme.text-accent;
+        name: root.descending ? IconName.chevron-down : IconName.chevron-up;
+    }
+    if resizable: Rectangle {
+        x: -11px;
+        width: 9px;
+        Rectangle { width: 1px; height: 14px; background: edge.has-hover || edge.pressed ? Theme.fill : Theme.line; }
+        edge := TouchArea {
+            mouse-cursor: col-resize;
+            moved => { root.resize(self.mouse-x - self.pressed-x); }
+        }
+    }
+}
+
+/// The full result table. A normal resizable window; Rust sets the initial size and position.
+export component DeepSearchWindow inherits Window {
+    // Data --------------------------------------------------------------------------------------
+    /// May be any size: only visible rows are read from the model, so load rows lazily in `row_data`.
+    in property <[DeepRow]> rows;
+    in property <string> scope;
+    in property <[Filter]> filters;
+    in property <int> active-filter;
+    in property <Column> sort-column;
+    in property <bool> sort-descending;
+    /// `12,408 results in 6 ms`
+    in property <string> summary;
+    /// `3 selected, 4.2 MB`. Empty: nothing selected.
+    in property <string> selection-summary;
+    in property <Status> status;
+    in property <Notice> notice;
+    in property <Preview> preview;
+
+    // View state, worth saving between runs -------------------------------------------------------
+    in-out property <string> query <=> field.text;
+    in-out property <bool> preview-open;
+    in-out property <length> folder-width: 260px;
+    in-out property <length> size-width: 84px;
+    in-out property <length> modified-width: 128px;
+    in-out property <length> type-width: 116px;
+    /// The row with the keyboard cursor.
+    in-out property <int> current;
+    /// The keyboard acts on the list (after an arrow key or a click) rather than on the text field
+    /// (after typing). Decides what Ctrl+A, Ctrl+C, Ctrl+X, Delete, Home and End mean.
+    in-out property <bool> list-active;
+
+    // Events --------------------------------------------------------------------------------------
+    callback query-changed(text: string);
+    callback filter-chosen(index: int);
+    callback sort-by(column: Column);
+    /// Click or arrow key. ctrl: toggle this row; shift: extend from the anchor, which Rust keeps.
+    /// Rust answers by updating `selected` in the rows.
+    callback select(index: int, ctrl: bool, shift: bool);
+    callback select-all();
+    /// Enter or double click. Acts on the whole selection.
+    callback activate(index: int, mods: Modifiers);
+    /// Right click (window coordinates) or Ctrl+O and the menu key: native shell menu.
+    callback context-menu(index: int, x: length, y: length);
+    /// `copy`, `cut`, `copy-path` (Ctrl+Shift+C), `delete` (recycle bin), `rename` (F2)
+    callback command(id: string);
+    callback preview-requested(index: int);
+    callback scope-removed();
+    callback save-search();
+    callback open-settings();
+    callback dismissed();
+
+    // Called by Rust --------------------------------------------------------------------------------
+    /// After a new result set. Not needed when only `selected` flags change.
+    public function results-updated(select: int) { root.top = 0; go(select); }
+    public function set-query(text: string, select-all: bool) { field.set-text(text, select-all); }
+    public function prepare() { field.focus(); field.select-all(); }
+
+    property <int> top;
+    property <length> row-h: Theme.row-table;
+    property <int> page: max(1, floor(grid.height / row-h));
+    property <int> slots: min(rows.length, page + 1);
+    property <int> first: clamp(top, 0, max(0, rows.length - page));
+    // Name takes what the others leave, but never less than 160 px.
+    property <length> others: folder-width + size-width + modified-width + type-width;
+    property <length> name-width: max(160px, grid.width - 16px - others - 12px);
+
+    function go(i: int) {
+        root.current = clamp(i, 0, max(0, rows.length - 1));
+        if (root.current < root.first) { root.top = root.current; }
+        else if (root.current >= root.first + root.page) { root.top = root.current - root.page + 1; }
+        else { root.top = root.first; }
+    }
+    function move-to(i: int, shift: bool) {
+        if (rows.length > 0) {
+            // The first arrow key after typing enters the list on the current item.
+            go(root.list-active ? i : root.current);
+            root.list-active = true;
+            root.select(root.current, false, shift);
+            if (root.preview-open) { root.preview-requested(root.current); }
+        }
+    }
+    function toggle-preview() {
+        root.preview-open = !root.preview-open;
+        if (root.preview-open && rows.length > 0) { root.preview-requested(root.current); }
+    }
+    function handle(e: KeyEvent) -> EventResult {
+        if (e.text == Key.Escape) {
+            if (root.preview-open) { root.preview-open = false; }
+            else if (field.text != "") { root.list-active = false; field.clear(); }
+            else { root.dismissed(); }
+            return accept;
+        }
+        if (Nav.step(e, root.page) != 0) {
+            move-to(root.current + Nav.step(e, root.page), e.modifiers.shift);
+            return accept;
+        }
+        if (e.text == Key.Return) {
+            if (rows.length > 0) {
+                root.activate(root.current, { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt });
+            }
+            return accept;
+        }
+        if (Nav.digit(e) > 0) {
+            if (Nav.digit(e) <= filters.length) { root.filter-chosen(Nav.digit(e) - 1); }
+            return accept;
+        }
+        if (Nav.ctrl(e, "o") || e.text == Key.Menu) {
+            if (rows.length > 0) {
+                root.context-menu(root.current, grid.x + 48px, grid.y + (root.current - root.first + 1) * root.row-h);
+            }
+            return accept;
+        }
+        if (e.modifiers.alt && !e.modifiers.control && e.text.to-lowercase() == "p") { toggle-preview(); return accept; }
+        if (e.modifiers.control && e.modifiers.shift && e.text.to-lowercase() == "c") { root.command("copy-path"); return accept; }
+        if (Nav.ctrl(e, "s")) { root.save-search(); return accept; }
+        if (Nav.ctrl(e, ",")) { root.open-settings(); return accept; }
+        if (e.text == Key.F2) { root.command("rename"); return accept; }
+        if (e.text == Key.Tab || e.text == Key.Backtab) { return accept; }
+        if (e.text == Key.Backspace && field.text == "" && root.scope != "") { root.scope-removed(); return accept; }
+        if (root.list-active) {
+            if (Nav.ctrl(e, "a")) { root.select-all(); return accept; }
+            if (Nav.ctrl(e, "c")) { root.command("copy"); return accept; }
+            if (Nav.ctrl(e, "x")) { root.command("cut"); return accept; }
+            if (e.text == Key.Delete) { root.command("delete"); return accept; }
+            if (e.text == Key.Home) { move-to(0, e.modifiers.shift); return accept; }
+            if (e.text == Key.End) { move-to(rows.length - 1, e.modifiers.shift); return accept; }
+            if (e.text == Key.Space && e.modifiers.control) { root.select(root.current, true, false); return accept; }
+        }
+        reject
+    }
+
+    title: field.text == "" ? "Fynder" : field.text + " - Fynder";
+    icon: @image-url("../assets/mark.svg");
+    background: Theme.surface;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.t-body;
+    preferred-width: 960px;
+    preferred-height: 620px;
+    min-width: 640px;
+    min-height: 320px;
+    forward-focus: field;
+
+    // Query
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: 52px * Theme.font-scale;
+        padding-left: 18px;
+        padding-right: 10px;
+        spacing: Theme.s3;
+        VerticalLayout { alignment: center; Icon { name: IconName.search; size: 18px * Theme.font-scale; color: Theme.text-accent; } }
+        if root.scope != "": VerticalLayout {
+            alignment: center;
+            ScopeChip { text: root.scope; removed => { root.scope-removed(); field.focus(); } }
+        }
+        field := QueryField {
+            horizontal-stretch: 1;
+            size: 17px * Theme.font-scale;
+            placeholder: "Search names, or narrow down with *.pdf  size:>10mb";
+            label: "Search";
+            edited(t) => { root.list-active = false; root.query-changed(t); }
+            key(e) => { root.handle(e) }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 2px;
+                IconButton { size: 32px; icon: IconName.save; label: "Save this search (Ctrl+S)"; clicked => { root.save-search(); } }
+                IconButton { size: 32px; icon: IconName.eye; label: "Preview (Alt+P)"; clicked => { root.toggle-preview(); } }
+                IconButton { size: 32px; icon: IconName.gear; label: "Settings (Ctrl+,)"; clicked => { root.open-settings(); } }
+            }
+        }
+    }
+    ProgressLine { y: 52px * Theme.font-scale; status: root.status; }
+
+    // Filters
+    HorizontalLayout {
+        x: 0;
+        y: 53px * Theme.font-scale;
+        width: root.width;
+        height: 44px * Theme.font-scale;
+        padding: 8px * Theme.font-scale;
+        padding-left: 14px;
+        padding-right: 18px;
+        spacing: 6px;
+        for f[i] in root.filters: HorizontalLayout {
+            padding-left: f.custom && !root.filters[i - 1].custom ? 12px : 0px;
+            FilterChip { text: f.label; on: i == root.active-filter; clicked => { root.filter-chosen(i); field.focus(); } }
+        }
+        Label {
+            horizontal-stretch: 1;
+            text: root.summary;
+            color: Theme.text-dim;
+            font-size: Theme.t-caption;
+            horizontal-alignment: right;
+            overflow: elide;
+            accessible-live-region: polite;
+        }
+    }
+
+    // Table
+    header := Rectangle {
+        y: 97px * Theme.font-scale;
+        x: 0;
+        width: grid.width;
+        height: 28px * Theme.font-scale;
+        background: Theme.base;
+        clip: true;
+        Hairline { y: 0; }
+        Hairline { y: parent.height - 1px; }
+        HeaderCell {
+            x: 16px; width: root.name-width; text: "Name"; resizable: false;
+            sorted: root.sort-column == Column.name; descending: root.sort-descending;
+            sort => { root.sort-by(Column.name); }
+        }
+        HeaderCell {
+            x: 16px + root.name-width; width: root.folder-width; text: "Folder";
+            sorted: root.sort-column == Column.folder; descending: root.sort-descending;
+            sort => { root.sort-by(Column.folder); }
+            resize(d) => { root.folder-width = clamp(root.folder-width - d, 80px, max(80px, root.folder-width + root.name-width - 160px)); }
+        }
+        HeaderCell {
+            property <length> shift;
+            x: 16px + root.name-width + root.folder-width; width: root.size-width; text: "Size"; right: true;
+            sorted: root.sort-column == Column.size; descending: root.sort-descending;
+            sort => { root.sort-by(Column.size); }
+            resize(d) => {
+                self.shift = clamp(d, 80px - root.folder-width, root.size-width - 64px);
+                root.size-width -= self.shift;
+                root.folder-width += self.shift;
+            }
+        }
+        HeaderCell {
+            property <length> shift;
+            x: 16px + root.name-width + root.folder-width + root.size-width; width: root.modified-width; text: "Modified";
+            sorted: root.sort-column == Column.modified; descending: root.sort-descending;
+            sort => { root.sort-by(Column.modified); }
+            resize(d) => {
+                self.shift = clamp(d, 64px - root.size-width, root.modified-width - 72px);
+                root.modified-width -= self.shift;
+                root.size-width += self.shift;
+            }
+        }
+        HeaderCell {
+            property <length> shift;
+            x: 16px + root.name-width + root.others - root.type-width; width: root.type-width; text: "Type";
+            sorted: root.sort-column == Column.type; descending: root.sort-descending;
+            sort => { root.sort-by(Column.type); }
+            resize(d) => {
+                self.shift = clamp(d, 72px - root.modified-width, root.type-width - 64px);
+                root.type-width -= self.shift;
+                root.modified-width += self.shift;
+            }
+        }
+    }
+    grid := Rectangle {
+        x: 0;
+        y: header.y + header.height;
+        width: root.width - (root.preview-open ? pane.width : 0px);
+        height: max(0px, footer.y - self.y);
+        clip: true;
+        accessible-role: table;
+        accessible-label: "Results";
+        accessible-item-count: rows.length;
+        TouchArea {
+            scroll-event(e) => {
+                if (e.delta-y != 0) {
+                    root.top = clamp(root.first + (e.delta-y < 0 ? 3 : -3), 0, max(0, rows.length - root.page));
+                }
+                accept
+            }
+            for slot in root.slots: Rectangle {
+                property <int> i: root.first + slot;
+                property <DeepRow> item: root.rows[self.i];
+                property <bool> cursor: self.i == root.current && root.list-active;
+                property <color> back: item.selected ? Theme.selection : ta.has-hover ? Theme.hover : Theme.surface;
+                property <color> fg: item.selected ? Theme.selection-text : Theme.text;
+                property <color> dim: item.selected ? Theme.selection-text-dim : Theme.text-dim;
+                x: 0;
+                y: slot * root.row-h;
+                height: root.row-h;
+                visible: self.i < root.rows.length;
+                accessible-role: list-item;
+                accessible-label: item.name;
+                accessible-description: item.folder-head + item.folder-tail + ", " + item.size + ", " + item.modified;
+                accessible-item-selectable: true;
+                accessible-item-selected: item.selected;
+                accessible-item-index: self.i;
+                accessible-action-default => { root.activate(self.i, { ctrl: false, shift: false, alt: false }); }
+                ta := TouchArea {
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down) {
+                            field.focus();
+                            root.list-active = true;
+                            root.current = i;
+                            if (e.button == PointerEventButton.left || !item.selected) {
+                                root.select(i, e.modifiers.control, e.modifiers.shift);
+                            }
+                            if (root.preview-open) { root.preview-requested(i); }
+                        } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                            root.context-menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                        }
+                    }
+                    double-clicked => { root.activate(i, { ctrl: false, shift: false, alt: false }); }
+                }
+                Rectangle {
+                    x: 6px;
+                    width: parent.width - 12px;
+                    y: 0;
+                    height: parent.height;
+                    background: back;
+                    border-width: cursor ? 1px : 0px;
+                    border-color: Theme.high-contrast ? Theme.selection-text : Theme.fill;
+                }
+                RowIcon { x: 16px; size: 18px * Theme.font-scale; source: item.icon; kind: item.kind; ink: dim; }
+                HitText {
+                    x: 42px * Theme.font-scale;
+                    width: 16px + root.name-width - self.x - 14px;
+                    text: item.title;
+                    size: Theme.t-body;
+                    ink: fg;
+                    behind: back;
+                }
+                PathText { x: 16px + root.name-width; width: root.folder-width - 14px; head: item.folder-head; tail: item.folder-tail; ink: dim; }
+                Label { x: 16px + root.name-width + root.folder-width; width: root.size-width - 12px; text: item.size; color: dim; font-size: Theme.t-caption; horizontal-alignment: right; overflow: elide; }
+                Label { x: 16px + root.name-width + root.folder-width + root.size-width; width: root.modified-width - 10px; text: item.modified; color: dim; font-size: Theme.t-caption; overflow: elide; }
+                Label { x: 16px + root.name-width + root.others - root.type-width; width: root.type-width - 10px; text: item.type; color: dim; font-size: Theme.t-caption; overflow: elide; }
+            }
+        }
+        ScrollBar {
+            x: parent.width - self.width;
+            y: 2px;
+            height: parent.height - 4px;
+            position: root.first;
+            page: root.page;
+            total: rows.length;
+            moved(p) => { root.top = round(p); }
+        }
+        if rows.length == 0 && notice.title != "": NoticeView { notice: root.notice; }
+    }
+    pane := PreviewPane {
+        visible: root.preview-open;
+        x: root.width - self.width;
+        y: header.y;
+        width: min(300px * Theme.font-scale, root.width * 0.4);
+        height: footer.y - self.y;
+        preview: root.preview;
+        Hairline { y: 0; }
+    }
+    footer := Rectangle {
+        y: root.height - self.height;
+        height: 28px * Theme.font-scale;
+        background: Theme.base;
+        Hairline { y: 0; }
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 18px;
+            Label {
+                text: root.selection-summary != "" ? root.selection-summary : "Enter opens, Ctrl+Enter shows in folder, Alt+P previews";
+                color: root.selection-summary != "" ? Theme.text : Theme.text-dim;
+                font-size: Theme.t-caption;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            StatusText { status: root.status; }
+        }
+    }
+    Rectangle {
+        width: 1px;
+        height: 1px;
+        accessible-role: text;
+        accessible-live-region: polite;
+        accessible-label: rows.length == 0 || !root.list-active ? "" : rows[root.current].name + ", " + rows[root.current].folder-head + rows[root.current].folder-tail;
+    }
+}

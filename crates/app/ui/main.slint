@@ -1,4 +1,8 @@
-export component MainWindow inherits Window {
-    title: "SwiftFind";
-    Text { text: "UI pending: SF-07/SF-08"; }
-}
+// Everything the Rust controller sees. The contract is described in docs/UI.md.
+export { Theme, ContrastColors } from "theme.slint";
+export * from "types.slint";
+export { LauncherWindow } from "windows/launcher.slint";
+export { ExplorerBar } from "windows/explorer-bar.slint";
+export { DeepSearchWindow } from "windows/deep-search.slint";
+export { SettingsWindow } from "windows/settings.slint";
+export { WidgetWindow } from "windows/widget.slint";

@@ -1,0 +1,60 @@
+import { Theme } from "../theme.slint";
+import { IconName } from "../types.slint";
+import { Icon } from "../components/icon.slint";
+import { QueryField } from "../components/query.slint";
+
+/// Small desktop search entry. It shows no results: the first character hands over to the launcher.
+export component WidgetWindow inherits Window {
+    in property <bool> square-border;
+    in property <string> hint: "Ctrl Ctrl";
+    /// The user typed. Open the launcher with this text; the widget has already cleared itself.
+    callback started(text: string);
+    callback open-launcher();
+    callback dismissed();
+
+    title: "Fynder";
+    no-frame: true;
+    background: Theme.surface;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.t-body;
+    width: 240px * Theme.font-scale;
+    height: 40px * Theme.font-scale;
+    forward-focus: field;
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 14px;
+        spacing: 8px;
+        WindowMoveArea {
+            width: 34px;
+            HorizontalLayout {
+                spacing: 2px;
+                VerticalLayout { alignment: center; Icon { name: IconName.grip; size: 14px; weight: 1.6; color: Theme.text-dim; } }
+                VerticalLayout { alignment: center; Icon { name: IconName.search; color: Theme.text-accent; } }
+            }
+        }
+        field := QueryField {
+            horizontal-stretch: 1;
+            size: Theme.t-title;
+            placeholder: "Search";
+            edited(t) => {
+                if (t != "") {
+                    field.set-text("", false);
+                    root.started(t);
+                }
+            }
+            key(e) => {
+                if (e.text == Key.Return) { root.open-launcher(); return accept; }
+                if (e.text == Key.Escape) { root.dismissed(); return accept; }
+                reject
+            }
+        }
+        Text {
+            text: root.hint;
+            color: Theme.text-dim;
+            font-size: Theme.t-micro;
+            vertical-alignment: center;
+        }
+    }
+    if square-border: Rectangle { border-width: 1px; border-color: Theme.outline; }
+}

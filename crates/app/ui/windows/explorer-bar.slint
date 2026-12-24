@@ -1,0 +1,184 @@
+import { Theme } from "../theme.slint";
+import { ResultRow, ActionItem, Modifiers, Status, Notice, IconName, StatusKind } from "../types.slint";
+import { Icon } from "../components/icon.slint";
+import { Label, Hairline, KeyHint, ProgressLine } from "../components/basics.slint";
+import { QueryField, Nav } from "../components/query.slint";
+import { ResultList, ActionPanel } from "../components/results.slint";
+
+/// Type-to-search popup in the bottom right corner of an Explorer window. The input bar is at the
+/// bottom and results grow upwards. Everything is laid out from the bottom edge: Rust keeps that edge in
+/// place and sets position and size together (SetWindowPos) when `wanted-height` changes.
+export component ExplorerBar inherits Window {
+    in property <[ResultRow]> rows;
+    in property <int> max-rows: 8;
+    /// Name of the folder shown in Explorer.
+    in property <string> folder;
+    in property <Status> status;
+    in property <Notice> notice;
+    in property <[ActionItem]> actions;
+    in property <bool> square-border;
+
+    in-out property <string> query <=> field.text;
+    in-out property <int> selected <=> list.selected;
+    in-out property <bool> actions-open;
+    /// Logical px. Follow it with a bottom-anchored resize.
+    out property <length> wanted-height: Theme.bar-height + 1px + (strip-visible ? strip-h : 0px)
+        + (actions-open ? max(body-h, panel.wanted-height) : body-h);
+
+    callback wanted-height-changed(height: length);
+    callback query-changed(text: string);
+    callback activate(index: int, mods: Modifiers);
+    callback selection-changed(index: int);
+    callback actions-requested(index: int);
+    callback action-chosen(index: int, id: string);
+    callback complete(index: int);
+    /// Esc (closes at once: the user typed into a file list, not into a search box) or Backspace in an
+    /// empty field. Hide the window and give Explorer the focus back.
+    callback dismissed();
+
+    /// After every change of `rows`.
+    public function results-updated(select: int) { list.reset(select); }
+    /// Text captured from the file list (`TypeStart`, `TypeMore`).
+    public function set-query(text: string, select-all: bool) { field.set-text(text, select-all); }
+    public function prepare() { root.actions-open = false; field.focus(); }
+
+    changed wanted-height => { root.wanted-height-changed(self.wanted-height); }
+
+    property <length> strip-h: 27px * Theme.font-scale;
+    property <bool> strip-visible: rows.length > 0 || field.text != "";
+    property <length> body-h: rows.length > 0 ? list.wanted-height : 0px;
+
+    function open-actions(index: int) {
+        if (rows.length > 0) {
+            root.actions-requested(index);
+            panel.current = 0;
+            root.actions-open = true;
+        }
+    }
+    function handle(e: KeyEvent) -> EventResult {
+        if (root.actions-open) {
+            if (Nav.step(e, 99) != 0) { panel.step(Nav.step(e, 99)); return accept; }
+            if (e.text == Key.Return) { panel.accept-current(); return accept; }
+            if (e.text == Key.Escape || e.text == Key.LeftArrow || Nav.ctrl(e, "o")) { root.actions-open = false; return accept; }
+            if (e.text == Key.RightArrow || e.text == Key.Tab || e.text == Key.Backtab) { return accept; }
+            return reject;
+        }
+        if (e.text == Key.Escape || (e.text == Key.Backspace && field.text == "")) { root.dismissed(); return accept; }
+        if (Nav.step(e, root.max-rows) != 0) {
+            list.step(Nav.step(e, root.max-rows));
+            root.selection-changed(list.selected);
+            return accept;
+        }
+        if (e.text == Key.Return) {
+            if (rows.length > 0) {
+                root.activate(list.selected, { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt });
+            }
+            return accept;
+        }
+        if (Nav.digit(e) > 0) {
+            if (Nav.digit(e) <= rows.length) { root.activate(Nav.digit(e) - 1, { ctrl: false, shift: e.modifiers.shift, alt: false }); }
+            return accept;
+        }
+        if (Nav.ctrl(e, "o") || (e.text == Key.RightArrow && field.at-end && !e.modifiers.shift && !e.modifiers.control)) {
+            open-actions(list.selected);
+            return accept;
+        }
+        if (e.text == Key.Tab || e.text == Key.Backtab) {
+            if (e.text == Key.Tab && rows.length > 0) { root.complete(list.selected); }
+            return accept;
+        }
+        reject
+    }
+
+    title: "Fynder";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.surface;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.t-body;
+    width: 440px * Theme.font-scale;
+    min-height: Theme.bar-height;
+    preferred-height: wanted-height;
+    forward-focus: field;
+
+    list := ResultList {
+        y: 0;
+        width: root.width;
+        height: max(0px, strip.y - self.y);
+        rows: root.rows;
+        max-rows: root.max-rows;
+        compact: true;
+        clicked(i, m) => { root.activate(i, m); }
+        context(i) => { root.open-actions(i); }
+    }
+    panel := ActionPanel {
+        visible: root.actions-open;
+        x: root.width - self.width;
+        y: list.y;
+        height: list.height;
+        title: rows.length > 0 ? rows[list.selected].name : "";
+        items: root.actions;
+        chosen(id) => { root.actions-open = false; root.action-chosen(list.selected, id); }
+    }
+    strip := Rectangle {
+        visible: root.strip-visible;
+        height: root.strip-visible ? root.strip-h : 0px;
+        y: bar.y - self.height;
+        background: Theme.base;
+        Hairline { y: 0; }
+        HorizontalLayout {
+            y: 1px;
+            height: parent.height - 1px;
+            padding-left: Theme.s4;
+            padding-right: Theme.s3;
+            spacing: Theme.s3;
+            Label {
+                horizontal-stretch: 1;
+                text: rows.length == 0 ? notice.title : root.status.kind == StatusKind.ready ? "" : root.status.text;
+                color: rows.length == 0 ? Theme.text : Theme.text-dim;
+                font-size: Theme.t-caption;
+                overflow: elide;
+                accessible-live-region: polite;
+            }
+            if rows.length > 0: KeyHint { keys: "Enter"; label: root.actions-open ? "Run" : "Open"; }
+            if rows.length > 0 && !root.actions-open: KeyHint { keys: "Ctrl+Enter"; label: "Show in folder"; }
+            if rows.length > 0 && root.actions-open: KeyHint { keys: "←"; label: "Back"; }
+            KeyHint { keys: "Esc"; label: "Close"; }
+        }
+    }
+    bar := Rectangle {
+        y: root.height - self.height;
+        height: Theme.bar-height + 1px;
+        background: Theme.surface;
+        ProgressLine { y: 0; width: parent.width; status: root.status; }
+        HorizontalLayout {
+            y: 1px;
+            height: Theme.bar-height;
+            padding-left: 18px;
+            padding-right: Theme.s3;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Icon { name: IconName.search; size: 16px * Theme.font-scale; color: Theme.text-accent; }
+            }
+            field := QueryField {
+                horizontal-stretch: 1;
+                size: 15px * Theme.font-scale;
+                placeholder: root.folder == "" ? "Search" : "Search in " + root.folder;
+                label: root.folder == "" ? "Search" : "Search in " + root.folder;
+                edited(t) => { root.actions-open = false; root.query-changed(t); }
+                key(e) => { root.handle(e) }
+            }
+        }
+    }
+    Rectangle {
+        width: 1px;
+        height: 1px;
+        accessible-role: text;
+        accessible-live-region: polite;
+        accessible-label: rows.length == 0 ? "" : root.actions-open
+            ? actions[panel.current].label
+            : rows[list.selected].name + ", " + rows[list.selected].path-head + rows[list.selected].path-tail + ", " + (list.selected + 1) + " of " + rows.length;
+    }
+    if square-border: Rectangle { border-width: 1px; border-color: Theme.outline; }
+}

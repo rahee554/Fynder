@@ -1,0 +1,62 @@
+import { IconName } from "../types.slint";
+
+global IconPaths {
+    // 16 x 16 grid, stroked.
+    public pure function commands(n: IconName) -> string {
+        if (n == IconName.search) { return "M 11.2 7 A 4.2 4.2 0 1 1 2.8 7 A 4.2 4.2 0 1 1 11.2 7 M 10.1 10.1 L 13.5 13.5"; }
+        if (n == IconName.file) { return "M 4 2 L 9 2 L 12.5 5.5 L 12.5 14 L 4 14 Z M 9 2 L 9 5.5 L 12.5 5.5"; }
+        if (n == IconName.folder) { return "M 2 12.5 L 2 3.5 L 6 3.5 L 7.6 5.3 L 14 5.3 L 14 12.5 Z"; }
+        if (n == IconName.app) { return "M 2.5 3 L 13.5 3 L 13.5 13 L 2.5 13 Z M 2.5 6 L 13.5 6"; }
+        if (n == IconName.globe) { return "M 13.5 8 A 5.5 5.5 0 1 1 2.5 8 A 5.5 5.5 0 1 1 13.5 8 M 2.5 8 L 13.5 8 M 10.3 8 A 2.3 5.5 0 1 1 5.7 8 A 2.3 5.5 0 1 1 10.3 8"; }
+        if (n == IconName.calculator) { return "M 3.5 2 L 12.5 2 L 12.5 14 L 3.5 14 Z M 5.8 5 L 10.2 5 M 5.8 8.2 L 6.6 8.2 M 9.4 8.2 L 10.2 8.2 M 5.8 11 L 6.6 11 M 9.4 11 L 10.2 11"; }
+        if (n == IconName.terminal) { return "M 2 3 L 14 3 L 14 13 L 2 13 Z M 4.5 6 L 6.7 8 L 4.5 10 M 8 10 L 11 10"; }
+        if (n == IconName.star) { return "M 8 2.2 L 9.8 6 L 13.9 6.5 L 10.9 9.3 L 11.7 13.4 L 8 11.4 L 4.3 13.4 L 5.1 9.3 L 2.1 6.5 L 6.2 6 Z"; }
+        if (n == IconName.clock) { return "M 13.5 8 A 5.5 5.5 0 1 1 2.5 8 A 5.5 5.5 0 1 1 13.5 8 M 8 4.8 L 8 8 L 10.4 9.6"; }
+        if (n == IconName.gear) { return "M 2 4.5 L 8.5 4.5 M 12.5 4.5 L 14 4.5 M 12.3 4.5 A 1.8 1.8 0 1 1 8.7 4.5 A 1.8 1.8 0 1 1 12.3 4.5 M 2 11.5 L 3.5 11.5 M 7.5 11.5 L 14 11.5 M 7.3 11.5 A 1.8 1.8 0 1 1 3.7 11.5 A 1.8 1.8 0 1 1 7.3 11.5"; }
+        if (n == IconName.keyboard) { return "M 1.5 4 L 14.5 4 L 14.5 12 L 1.5 12 Z M 4 6.6 L 4.7 6.6 M 6.4 6.6 L 7.1 6.6 M 8.9 6.6 L 9.6 6.6 M 11.3 6.6 L 12 6.6 M 5 9.5 L 11 9.5"; }
+        if (n == IconName.drive) { return "M 2 6 L 14 6 L 14 11.5 L 2 11.5 Z M 10.8 8.75 L 11.8 8.75 M 4.2 8.75 L 7 8.75"; }
+        if (n == IconName.palette) { return "M 13.5 8 A 5.5 5.5 0 1 1 2.5 8 A 5.5 5.5 0 1 1 13.5 8 M 8 2.5 L 8 13.5 M 8 5 L 12.6 5 M 8 8 L 13.5 8 M 8 11 L 12.6 11"; }
+        if (n == IconName.shield) { return "M 8 1.8 L 13 3.6 L 13 7.6 C 13 10.8 11 13 8 14.2 C 5 13 3 10.8 3 7.6 L 3 3.6 Z"; }
+        if (n == IconName.info) { return "M 13.5 8 A 5.5 5.5 0 1 1 2.5 8 A 5.5 5.5 0 1 1 13.5 8 M 8 7.4 L 8 10.8 M 8 5.1 L 8 5.4"; }
+        if (n == IconName.warning) { return "M 8 2.4 L 14.2 13.2 L 1.8 13.2 Z M 8 6.4 L 8 9.6 M 8 11.2 L 8 11.5"; }
+        if (n == IconName.close) { return "M 4 4 L 12 12 M 12 4 L 4 12"; }
+        if (n == IconName.check) { return "M 3.2 8.4 L 6.6 11.6 L 12.8 4.8"; }
+        if (n == IconName.plus) { return "M 8 3 L 8 13 M 3 8 L 13 8"; }
+        if (n == IconName.chevron-left) { return "M 10 3.5 L 5.5 8 L 10 12.5"; }
+        if (n == IconName.chevron-right) { return "M 6 3.5 L 10.5 8 L 6 12.5"; }
+        if (n == IconName.chevron-up) { return "M 3.5 10 L 8 5.5 L 12.5 10"; }
+        if (n == IconName.chevron-down) { return "M 3.5 6 L 8 10.5 L 12.5 6"; }
+        if (n == IconName.copy) { return "M 5.5 5 L 13 5 L 13 14 L 5.5 14 Z M 3 11 L 3 2 L 10.5 2"; }
+        if (n == IconName.cut) { return "M 6 11.7 A 1.8 1.8 0 1 1 2.4 11.7 A 1.8 1.8 0 1 1 6 11.7 M 13.6 11.7 A 1.8 1.8 0 1 1 10 11.7 A 1.8 1.8 0 1 1 13.6 11.7 M 5.2 10.3 L 11 2.2 M 10.8 10.3 L 5 2.2"; }
+        if (n == IconName.trash) { return "M 2.8 4.3 L 13.2 4.3 M 6 4.1 L 6 2.4 L 10 2.4 L 10 4.1 M 4 4.5 L 4.7 13.7 L 11.3 13.7 L 12 4.5 M 6.8 7 L 6.8 11.2 M 9.2 7 L 9.2 11.2"; }
+        if (n == IconName.eye) { return "M 1.5 8 C 4.4 2.9 11.6 2.9 14.5 8 C 11.6 13.1 4.4 13.1 1.5 8 M 10 8 A 2 2 0 1 1 6 8 A 2 2 0 1 1 10 8"; }
+        if (n == IconName.open) { return "M 7 3 L 3 3 L 3 13 L 13 13 L 13 9 M 9.5 2.5 L 13.5 2.5 L 13.5 6.5 M 13.2 2.8 L 7.8 8.2"; }
+        if (n == IconName.pause) { return "M 5.5 3.5 L 5.5 12.5 M 10.5 3.5 L 10.5 12.5"; }
+        if (n == IconName.play) { return "M 5 3.2 L 12.5 8 L 5 12.8 Z"; }
+        if (n == IconName.refresh) { return "M 13 8 A 5 5 0 1 1 11.3 4.2 M 11.6 1.8 L 11.6 4.6 L 8.8 4.6"; }
+        if (n == IconName.save) { return "M 4 2 L 12 2 L 12 14 L 8 10.8 L 4 14 Z"; }
+        if (n == IconName.grip) { return "M 6 4 L 6 4.4 M 6 8 L 6 8.4 M 6 12 L 6 12.4 M 10 4 L 10 4.4 M 10 8 L 10 8.4 M 10 12 L 10 12.4"; }
+        ""
+    }
+}
+
+/// Line icons drawn as paths: sharp at every scale factor, no icon font, no bitmap sets.
+export component Icon {
+    in property <IconName> name;
+    in property <color> color;
+    in property <length> size: 16px;
+    in property <float> weight: 1.25;
+    width: size;
+    height: size;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        commands: IconPaths.commands(root.name);
+        stroke: root.color;
+        stroke-width: root.weight * root.size / 16;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+}
