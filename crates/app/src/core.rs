@@ -449,6 +449,12 @@ impl Core {
         }
     }
 
+    /// Volumes that can not be reached at the moment. Their last known files are still found.
+    pub fn offline_slots(&self) -> Vec<u16> {
+        let status = self.engine.status();
+        status.iter().filter(|v| v.state == VolumeState::Offline).map(|v| v.slot).collect()
+    }
+
     pub fn volumes(&self) -> Vec<Mounted> {
         self.mounted.lock().clone()
     }

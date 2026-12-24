@@ -46,6 +46,8 @@ export component LauncherWindow inherits Window {
     callback open-deep-search();
     /// Esc with nothing left to undo. Hide the window.
     callback dismissed();
+    /// The mouse button was released after moving the window.
+    callback dragged();
 
     // Called by Rust ----------------------------------------------------------------------------
     /// After every change of `rows`.

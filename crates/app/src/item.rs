@@ -61,6 +61,15 @@ impl Item {
         Item { name: name.into(), detail: detail.into(), hits: Vec::new(), section: "", badge: "", kind }
     }
 
+    /// `offline`: slots of volumes that can not be reached now.
+    pub fn found(hit: &Hit, terms: &[Term], offline: &[u16]) -> Item {
+        let mut item = Item::from_hit(hit, terms);
+        if offline.contains(&hit.record.slot) {
+            item.badge = "Offline";
+        }
+        item
+    }
+
     pub fn from_hit(hit: &Hit, terms: &[Term]) -> Item {
         let is_dir = hit.is_dir();
         let path = PathBuf::from(OsString::from_wide(&hit.path_wide));

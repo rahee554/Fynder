@@ -402,8 +402,12 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
     if !query.filters.app && !query.is_blank() {
         let found = files(core, s, &query, typed, MAX_ITEMS, true, cancel);
         status = found.status;
+        let offline = core.offline_slots();
         others.extend(
-            found.hits.iter().map(|h| source_item(Source::File, h.score, Item::from_hit(h, &query.terms))),
+            found
+                .hits
+                .iter()
+                .map(|h| source_item(Source::File, h.score, Item::found(h, &query.terms, &offline))),
         );
     }
     let limits = if plain {
@@ -587,7 +591,7 @@ fn bar(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Vec<Ite
             _ if drive.is_some() => "Other drives",
             _ => "Everywhere",
         };
-        let row = |h: &Hit| Item { section: title, ..Item::from_hit(h, &query.terms) };
+        let row = |h: &Hit| Item { section: title, ..Item::found(h, &query.terms, &offline) };
         items.extend(hits.iter().take(shares[i]).map(row));
     }
     let remark = match query.warnings.first() {

@@ -18,7 +18,7 @@ pub struct Widget {
 }
 
 /// Top left corner for a position given as a fraction of the free room of the work area.
-fn corner(work: window::Rect, size: (i32, i32), at: Point) -> (i32, i32) {
+pub fn corner(work: window::Rect, size: (i32, i32), at: Point) -> (i32, i32) {
     let free = |from: i32, to: i32, size: i32| (to - from - size).max(0) as f32;
     (
         work.left + (free(work.left, work.right, size.0) * at.x) as i32,
@@ -26,7 +26,7 @@ fn corner(work: window::Rect, size: (i32, i32), at: Point) -> (i32, i32) {
     )
 }
 
-fn fraction(work: window::Rect, size: (i32, i32), at: (i32, i32)) -> Point {
+pub fn fraction(work: window::Rect, size: (i32, i32), at: (i32, i32)) -> Point {
     let part = |from: i32, to: i32, size: i32, at: i32| {
         ((at - from) as f32 / (to - from - size).max(1) as f32).clamp(0.0, 1.0)
     };

@@ -23,7 +23,7 @@ use crate::overlay::{Mode, Overlay, Panel};
 use crate::preview;
 use crate::search::{Reply, Searcher, Surface};
 use crate::settings_ui::SettingsUi;
-use crate::widget::Widget;
+use crate::widget::{self, Widget};
 use crate::{ContrastColors, ExplorerBar, LauncherWindow, Theme};
 
 /// Accents offered on the Appearance page, in the order of the settings window.
@@ -235,6 +235,8 @@ impl App {
         });
         let call = with.clone();
         l.on_open_deep_search(move || call(&|a| a.launcher_to_deep()));
+        let call = with.clone();
+        l.on_dragged(move || call(&|a| a.launcher_moved()));
         l.on_preview_requested(move |i| with(&|a| a.preview_row(i.max(0) as usize)));
         let with = callbacks!(&app, bar);
         app.bar.window.on_wanted_height_changed(move |_| with(&|a| a.place_bar()));
@@ -544,8 +546,8 @@ impl App {
         self.ask(o);
     }
 
-    fn place_launcher(&self) {
-        let Some(monitor) = window::monitor_rect_for_cursor() else { return };
+    /// The launcher at its largest, in physical pixels, so that it never grows off the screen.
+    fn launcher_size(&self, monitor: &window::Monitor) -> (i32, i32) {
         let s = self.core.settings();
         let theme = self.launcher.window.global::<Theme>();
         let logical = |v: f32| monitor.scale(v.round() as i32);
@@ -556,15 +558,33 @@ impl App {
                 + theme.get_row() * s.general.max_rows as f32
                 + 16.0,
         );
-        let work = monitor.work;
-        let (x, y) = match s.general.launcher_position {
-            Some(p) => (
-                work.left + ((work.right - work.left - width) as f32 * p.x) as i32,
-                work.top + ((work.bottom - work.top - full).max(0) as f32 * p.y) as i32,
-            ),
-            None => window::place_center_top(work, width, full),
+        (width, full)
+    }
+
+    fn place_launcher(&self) {
+        let Some(monitor) = window::monitor_rect_for_cursor() else { return };
+        let size = self.launcher_size(&monitor);
+        let (x, y) = match self.core.settings().general.launcher_position {
+            Some(p) => widget::corner(monitor.work, size, p),
+            None => window::place_center_top(monitor.work, size.0, size.1),
         };
         self.launcher.window.window().set_position(PhysicalPosition::new(x, y));
+    }
+
+    /// The user dragged the launcher and let go: it opens there from now on. Close to the usual place
+    /// it goes back to it.
+    fn launcher_moved(&self) {
+        let o = &self.launcher;
+        let Some(monitor) = window::monitor_rect_for_window(o.hwnd()).filter(|_| o.is_visible()) else {
+            return;
+        };
+        let size = self.launcher_size(&monitor);
+        let at = o.window.window().position();
+        let usual = window::place_center_top(monitor.work, size.0, size.1);
+        let near = monitor.scale(24);
+        let place = ((at.x - usual.0).abs() > near || (at.y - usual.1).abs() > near)
+            .then(|| widget::fraction(monitor.work, size, (at.x, at.y)));
+        self.core.change_settings(|s| s.general.launcher_position = place);
     }
 
     fn remove_scope(&self) {

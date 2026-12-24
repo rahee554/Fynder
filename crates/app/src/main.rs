@@ -24,18 +24,21 @@ use windows_platform::ntfs::elevated;
 use crate::app::App;
 use crate::core::Core;
 
-/// Settings, history and index of this user. `FYNDER_DATA` moves them, for tests and demos.
-fn data_folder() -> Option<PathBuf> {
+/// A place for settings, history and index other than the user's own folder: the `FYNDER_DATA`
+/// variable, for tests and demos, or a folder `fynder-data` next to the program, which makes it portable.
+fn own_data_folder() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("FYNDER_DATA").filter(|d| !d.is_empty()) {
         return Some(dir.into());
     }
-    std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Fynder"))
+    let beside = std::env::current_exe().ok()?.with_file_name("fynder-data");
+    beside.is_dir().then_some(beside)
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // A second data folder is a second, independent instance.
-    if let Some(dir) = std::env::var_os("FYNDER_DATA").filter(|d| !d.is_empty()) {
+    let own_data = own_data_folder();
+    if let Some(dir) = &own_data {
         instance::set_profile(&dir.to_string_lossy().to_lowercase());
     }
     let _guard = match instance::acquire(&args)? {
@@ -48,7 +51,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // Overlays are created invisible in the background and must never take the focus by that.
         .with_winit_window_attributes_hook(|attributes| attributes.with_active(false))
         .select()?;
-    let data = data_folder().ok_or("Windows did not name a folder for application data")?;
+    let data = own_data
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Fynder")))
+        .ok_or("Windows did not name a folder for application data")?;
     let core = Core::start(data, Arc::new(|notice| app::on_ui(move |app| app.notice(notice))))?;
     let (sender, events) = crossbeam_channel::unbounded();
     let controller = input::start(app::input_config(&core.settings()), sender, app::wake)?;
