@@ -874,6 +874,7 @@ mod tests {
         s.index.extra_folders = vec![
             r"E:\Shared".into(),
             r"e:\shared\".into(),
+            "e:/shared".into(),
             "relative".into(),
             r"\\?\C:\device".into(),
             r"\\nas\media".into(),
