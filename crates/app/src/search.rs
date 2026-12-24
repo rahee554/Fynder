@@ -1,7 +1,6 @@
 //! What the launcher and the Explorer bar show for a text: files from the index, apps, commands, web
 //! keywords and the calculator. Runs on one worker thread; a new request cancels the previous one.
-use index_engine::engine::ScopeStatus;
-use index_engine::search::SearchOptions;
+use index_engine::{ScopeStatus, SearchOptions};
 use launcher_core::commands::{self, CommandError, CommandId, CommandScope, BUILTINS};
 use launcher_core::compose::{compose, compose_blank, Candidates, LauncherItem, Limits, Source};
 use launcher_core::settings::Settings;

@@ -42,8 +42,10 @@ impl ChangeStream for JournalStream {
     ) -> io::Result<PollOutcome> {
         let outcome = match self.journal() {
             Ok(journal) => journal.poll(cursor, out, timeout, cancel),
-            Err(_) if !std::path::Path::new(&self.root).exists() => return Ok(PollOutcome::Offline),
-            Err(e) => return Err(e),
+            Err(e) => {
+                let there = std::path::Path::new(&format!("{}\\", self.root)).exists();
+                return if there { Err(e) } else { Ok(PollOutcome::Offline) };
+            }
         };
         if !matches!(outcome, Ok(PollOutcome::Ok)) {
             self.journal = None;

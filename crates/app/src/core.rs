@@ -1,6 +1,6 @@
 //! State shared by all threads: engine, settings, history, applications and mounted volumes.
-use index_engine::engine::{index_dir, Engine, EngineEvent, VolumeState};
-use index_engine::provider::{EngineConfig, Exclusions, VolumeInfo};
+use index_engine::{index_dir, Engine, EngineEvent, VolumeState};
+use index_engine::{EngineConfig, Exclusions, VolumeInfo};
 use launcher_core::history::{self, History};
 use launcher_core::settings::{Settings, VolumeSetting};
 use parking_lot::{Mutex, RwLock};
