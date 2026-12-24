@@ -246,6 +246,28 @@ mod tests {
     }
 
     #[test]
+    fn the_order_of_favorites_survives_a_restart() {
+        let dir = TempDir::new("history-favorites");
+        let path = dir.file("history.json");
+        // As 0.1.0 wrote it, without an order.
+        fs::write(
+            &path,
+            br#"{"version":1,"usage":{"enabled":true,"entries":[
+                {"id":{"volume":1,"file":1},"path":"C:\\b","is_dir":true,"favorite":true},
+                {"id":{"volume":1,"file":2},"path":"C:\\a","is_dir":true,"favorite":true}]}}"#,
+        )
+        .unwrap();
+        let paths = |h: &History| h.usage.favorites().iter().map(|e| e.path.clone()).collect::<Vec<_>>();
+        let (mut h, note) = load_history(&path, true);
+        assert!(matches!(note, LoadNote::Loaded { .. }));
+        assert_eq!(paths(&h), ["C:\\a", "C:\\b"]);
+        let ids: Vec<_> = h.usage.favorites().iter().map(|e| e.id).collect();
+        h.usage.move_favorite(ids[1], ids[0]);
+        save_history(&path, &h).unwrap();
+        assert_eq!(paths(&load_history(&path, true).0), ["C:\\b", "C:\\a"]);
+    }
+
+    #[test]
     fn corrupt_history_is_moved_aside() {
         let dir = TempDir::new("history-corrupt");
         let path = dir.file("history.json");

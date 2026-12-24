@@ -44,6 +44,9 @@ pub struct UsageEntry {
     pub last_used: i64,
     #[serde(default)]
     pub favorite: bool,
+    /// Place among the favorites, from 1. 0: from a version without an order; those come first.
+    #[serde(default)]
+    pub order: u32,
     /// Folded queries that led here, most recent first, bounded.
     #[serde(default)]
     pub queries: Vec<String>,
@@ -52,7 +55,16 @@ pub struct UsageEntry {
 impl UsageEntry {
     fn new(id: StableId, path: &str, is_dir: bool) -> Self {
         let path = path.to_owned();
-        UsageEntry { id, path, is_dir, weight: 0.0, last_used: 0, favorite: false, queries: Vec::new() }
+        UsageEntry {
+            id,
+            path,
+            is_dir,
+            weight: 0.0,
+            last_used: 0,
+            favorite: false,
+            order: 0,
+            queries: Vec::new(),
+        }
     }
 
     fn weight_at(&self, now: i64) -> f32 {
@@ -235,16 +247,46 @@ impl UsageStore {
                     self.entries.len() - 1
                 })
             });
-            if let Some(i) = i {
+            if let Some(i) = i.filter(|&i| !self.entries[i].favorite) {
+                let mut order = self.favorite_order();
+                order.push(i);
                 self.entries[i].favorite = true;
+                self.number_favorites(&order);
             }
         } else if let Some(i) = self.position(id) {
             self.entries[i].favorite = false;
+            self.entries[i].order = 0;
             // Nothing else was known about it.
             if self.entries[i].weight == 0.0 {
                 self.entries.swap_remove(i);
             }
         }
+    }
+
+    /// Positions of the favorites in `entries`, in the order of the user.
+    fn favorite_order(&self) -> Vec<usize> {
+        let mut out: Vec<usize> = (0..self.entries.len()).filter(|&i| self.entries[i].favorite).collect();
+        out.sort_by(|&a, &b| {
+            let (a, b) = (&self.entries[a], &self.entries[b]);
+            a.order.cmp(&b.order).then_with(|| a.path.cmp(&b.path))
+        });
+        out
+    }
+
+    fn number_favorites(&mut self, order: &[usize]) {
+        for (n, &i) in (1..).zip(order) {
+            self.entries[i].order = n;
+        }
+    }
+
+    /// Moves a favorite to the place of another one; those in between make room.
+    pub fn move_favorite(&mut self, id: StableId, to: StableId) {
+        let mut order = self.favorite_order();
+        let find = |id| order.iter().position(|&i| self.entries[i].id == id);
+        let (Some(from), Some(to)) = (find(id), find(to)) else { return };
+        let moved = order.remove(from);
+        order.insert(to, moved);
+        self.number_favorites(&order);
     }
 
     pub fn is_favorite(&self, id: StableId) -> bool {
@@ -271,10 +313,9 @@ impl UsageStore {
         out
     }
 
+    /// In the order of the user: new ones come last.
     pub fn favorites(&self) -> Vec<&UsageEntry> {
-        let mut out: Vec<&UsageEntry> = self.entries.iter().filter(|e| e.favorite).collect();
-        out.sort_by(|a, b| a.path.cmp(&b.path));
-        out
+        self.favorite_order().into_iter().map(|i| &self.entries[i]).collect()
     }
 
     pub fn remove(&mut self, id: StableId) {
@@ -387,7 +428,7 @@ mod tests {
         s.set_favorite(id(8), "C:\\b", true, true);
         assert_eq!(s.recent(10, NOW).iter().map(|e| e.id).collect::<Vec<_>>(), [id(2), id(1)]);
         assert_eq!(s.recent(1, NOW).len(), 1);
-        assert_eq!(s.favorites().iter().map(|e| e.id).collect::<Vec<_>>(), [id(8), id(9)]);
+        assert_eq!(s.favorites().iter().map(|e| e.id).collect::<Vec<_>>(), [id(9), id(8)]);
 
         s.set_favorite(id(9), "C:\\z", true, false);
         assert!(!s.is_favorite(id(9)) && s.entries().iter().all(|e| e.id != id(9)));
@@ -396,6 +437,36 @@ mod tests {
         assert!(s.is_favorite(id(8)) && s.recent(10, NOW).is_empty());
         s.remove(id(8));
         assert!(s.entries().is_empty());
+    }
+
+    #[test]
+    fn favorites_keep_the_order_of_the_user() {
+        let mut s = UsageStore::new();
+        let order = |s: &UsageStore| s.favorites().iter().map(|e| e.id.file).collect::<Vec<_>>();
+        // From a version without an order: by path, and new ones behind them.
+        for (file, path) in [(1, "C:\\b"), (2, "C:\\a")] {
+            let mut e = UsageEntry::new(id(file), path, true);
+            e.favorite = true;
+            s.entries.push(e);
+        }
+        assert_eq!(order(&s), [2, 1]);
+        s.set_favorite(id(3), "A:\\", true, true);
+        s.set_favorite(id(4), "B:\\", true, true);
+        s.set_favorite(id(2), "C:\\a", true, true);
+        assert_eq!(order(&s), [2, 1, 3, 4], "adding again moves nothing");
+        s.move_favorite(id(4), id(1));
+        assert_eq!(order(&s), [2, 4, 1, 3]);
+        s.move_favorite(id(2), id(3));
+        assert_eq!(order(&s), [4, 1, 3, 2]);
+        s.move_favorite(id(2), id(77));
+        s.move_favorite(id(4), id(4));
+        assert_eq!(order(&s), [4, 1, 3, 2]);
+        // Opening one, history and the removal of another do not change it.
+        open(&mut s, 3, "", NOW);
+        open(&mut s, 50, "", NOW);
+        s.clear_history();
+        s.set_favorite(id(1), "", true, false);
+        assert_eq!(order(&s), [4, 3, 2]);
     }
 
     #[test]

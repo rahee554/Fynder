@@ -144,6 +144,57 @@ fn set_rows(s: &mut Stage<LauncherWindow>, rows: Vec<ResultRow>) {
     fit(s);
 }
 
+fn places_states(dir: &Path) {
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        for scale in [1.0, 2.0] {
+            let mut s = launcher(dark, scale, "");
+            s.ui.set_scope("Places".into());
+            let hit = hit_color(&s.ui);
+            set_rows(&mut s, places("", hit));
+            s.save(dir, &format!("places-{name}@{scale}"));
+
+            let mut s = bar(dark, scale, "", |h| places("", h));
+            s.ui.set_folder("Places".into());
+            s.save(dir, &format!("places-bar-{name}@{scale}"));
+        }
+        let mut s = launcher(dark, 1.0, "d");
+        s.ui.set_scope("Places".into());
+        let hit = hit_color(&s.ui);
+        set_rows(&mut s, places("d", hit));
+        s.save(dir, &format!("places-letter-{name}"));
+
+        let mut s = launcher(dark, 1.0, "");
+        s.ui.set_scope("Places".into());
+        set_rows(&mut s, places("", hit));
+        s.ui.set_actions(model(favorite_actions()));
+        s.chord(Key::Control, "o");
+        fit(&mut s);
+        s.save(dir, &format!("places-actions-{name}"));
+
+        let mut s = bar(dark, 1.0, "d", |h| places("d", h));
+        s.ui.set_folder("Places".into());
+        s.hold_ctrl();
+        s.save(dir, &format!("places-bar-ctrl-{name}"));
+
+        // Favorites in ordinary results carry a star.
+        let mut s = launcher(dark, 1.0, "report");
+        let mut rows = files("report", hit, 6);
+        rows[0].favorite = true;
+        rows[3].favorite = true;
+        rows[4].favorite = true;
+        rows[4].badge = "Offline".into();
+        set_rows(&mut s, rows);
+        s.save(dir, &format!("favorite-star-{name}"));
+        s.hold_ctrl();
+        s.save(dir, &format!("favorite-star-ctrl-{name}"));
+    }
+    let mut s = launcher(true, 1.0, "");
+    s.ui.global::<Theme>().set_high_contrast(true);
+    s.ui.set_scope("Places".into());
+    set_rows(&mut s, places("", None));
+    s.save(dir, "places-high-contrast");
+}
+
 fn launcher_states(dir: &Path) {
     for (dark, name) in [(false, "light"), (true, "dark")] {
         let mut s = launcher(dark, 1.0, "");
@@ -502,6 +553,56 @@ fn keyboard_checks() {
     println!("keyboard: all checks passed; Home from row 12,407 made {} row reads", reads);
 }
 
+/// Ctrl+B, Ctrl+D and Alt+Up/Down in both search windows.
+fn places_checks() {
+    macro_rules! check {
+        ($stage:expr) => {{
+            let mut s = $stage;
+            let events: Log = Default::default();
+            let log = || {
+                let events = events.clone();
+                move |s: String| events.borrow_mut().push(s)
+            };
+            let take = || std::mem::take(&mut *events.borrow_mut()).join(" ");
+            s.ui.set_rows(model(places("", None)));
+            s.ui.invoke_results_updated(0);
+            s.ui.set_actions(model(favorite_actions()));
+            let e = log();
+            s.ui.on_places(move || e("places".into()));
+            let e = log();
+            s.ui.on_favorite(move |i| e(format!("favorite:{i}")));
+            let e = log();
+            s.ui.on_move_row(move |i, by| e(format!("move:{i}:{by}")));
+            let e = log();
+            s.ui.on_query_changed(move |t| e(format!("query:{t}")));
+            s.chord(Key::Control, "b");
+            s.key(Key::DownArrow);
+            s.chord(Key::Control, "d");
+            assert_eq!(take(), "places favorite:1");
+            s.chord(Key::Alt, Key::UpArrow);
+            s.chord(Key::Alt, Key::DownArrow);
+            assert_eq!(take(), "move:1:-1 move:1:1");
+            assert_eq!(s.ui.get_selected(), 1, "Rust moves the selection with the row");
+            s.chord(Key::Control, "o");
+            assert!(s.ui.get_actions_open());
+            s.chord(Key::Control, "d");
+            assert_eq!(take(), "", "the action panel has the keyboard");
+            s.key(Key::Escape);
+            s.ui.set_rows(model(Vec::new()));
+            s.ui.invoke_results_updated(0);
+            s.chord(Key::Control, "d");
+            s.chord(Key::Alt, Key::UpArrow);
+            assert_eq!(take(), "", "nothing to work on");
+            s.chord(Key::Control, "b");
+            assert_eq!(take(), "places");
+            s.draw();
+        }};
+    }
+    check!(launcher(false, 1.0, ""));
+    check!(bar(false, 1.0, "", |_| vec![]));
+    println!("places checks passed");
+}
+
 fn prompt_checks() {
     let events: Log = Default::default();
     let take = || std::mem::take(&mut *events.borrow_mut()).join(" ");
@@ -754,11 +855,13 @@ fn main() {
     slint::platform::set_platform(Box::new(Offscreen)).expect("first platform");
     if !args.iter().any(|a| a == "--time-only") {
         launcher_states(&dir);
+        places_states(&dir);
         bar_states(&dir);
         deep_states(&dir);
         settings_states(&dir);
         contrast_checks();
         keyboard_checks();
+        places_checks();
         prompt_checks();
     }
     timings();

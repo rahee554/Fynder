@@ -33,7 +33,7 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Previews on demand | Implemented | `app/src/preview.rs`, `windows-platform/src/shell/preview.rs` | Image codecs run in-process (SECURITY.md) |
 | Action panel | Implemented | `app/src/overlay.rs`, `app/ui/components/controls.slint` | Live at a5ae8e7 |
 | History | Implemented | `launcher-core/src/history.rs`, `app/src/core.rs` | Query history recorded, not read |
-| Favorites | Partly | `app/src/overlay.rs` (`set_favorite`), `app/src/search.rs` | Set from the action panel only |
+| Favorites | Implemented | `app/src/overlay.rs` (`toggle_favorite`), `search-core/src/usage.rs` | Ctrl+D or the action panel; not run live |
 | Ranking | Implemented | `search-core/src/matcher.rs`, `usage.rs`, `index-engine/src/search.rs`, `app/src/search.rs` (`bar`) | In Explorer: this folder, this drive, other drives |
 | Recommendations | Partly | blank launcher sections, `app/src/search.rs` | Favorites, recent files and folders, apps |
 | Visited folders | Implemented | `app/src/core.rs` (`note_folder`, `record_visit`) | Not run live |
@@ -50,8 +50,8 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Explorer type-to-search | Partly | `windows-platform/src/input/hook.rs`, `input/state.rs`, `windows-platform/src/explorer/*` | Not run on Windows |
 | Quick Switch to Open and Save dialogs | Partly | `app/src/app.rs` (`quick_switch`), `windows-platform/src/explorer/dialogs.rs` | Not run in real dialogs |
 | Ctrl+G | Partly | `app/src/app.rs`, `explorer/dialogs.rs` | As Quick Switch |
-| Recent and favorite folders | Partly | `app/src/core.rs`, `launcher-core` history | No bookmark list |
-| Folder bookmarks | Not | none | |
+| Recent and favorite folders | Partly | `app/src/places.rs`, `launcher-core` history | Going there not run live |
+| Folder bookmarks | Implemented | `app/src/places.rs`, `search-core/src/usage.rs` | Ctrl+B; own order; not run live |
 | Tray menu | Implemented | `windows-platform/src/input/tray.rs`, `input/service.rs` | Live run |
 | Start with Windows | Implemented | `windows-platform/src/input/window.rs` (`set_autostart`), installer | Installer test on GitHub: entry set, silent start in the tray, removed on uninstall |
 | Single instance | Implemented | `windows-platform/src/input/instance.rs` | Live: second start shows launcher |
@@ -64,12 +64,11 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Settings import and export | Implemented | `app/src/settings_ui.rs`, `settings_ui/model.rs` | Not run live |
 | Light, dark, accent, font scale | Implemented | `app/ui/theme.slint` | Renders reviewed (SF-07) |
 | Launcher position (drag) | Implemented | `app/src/app.rs` (`launcher_moved`, `place_launcher`), `launcher.slint` | Not run live |
-| Quick drive selection | Not | none | |
+| Quick drive selection | Implemented | `app/src/places.rs` | Ctrl+B and a letter; not run live |
 | Portable mode | Implemented | `app/src/main.rs` (`own_data_folder`), docs/PACKAGING.md | A folder `fynder-data` next to the program, or `FYNDER_DATA` |
 | Full-text content search, AI, clipboard history | Not | none | Out of scope |
 
 ## Known gaps
 1. Pinyin matching.
-2. A list of folder bookmarks and quick drive selection. Favorites and `E:` cover part of it.
-3. An editor for custom filters.
-4. Explorer type-to-search, double Ctrl and Quick Switch need a person at the keyboard: tests with real input are not automated.
+2. An editor for custom filters.
+3. Explorer type-to-search, double Ctrl and Quick Switch need a person at the keyboard: tests with real input are not automated.

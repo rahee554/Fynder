@@ -41,6 +41,7 @@ Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 10
 | SF-19 | Final critique and release gates | coordinator | In progress | review rounds 1 and 2 (docs/reviews) | round 2: no open H or M in the code at 14805d3, except as listed in SF-08 | round 2 N1 (medium) and N2 to N7 (low) fixed in 9c1e6fa and 18fa02d, not looked at by a reviewer |
 | SF-20 | Brand, logo, landing page | ui-designer | Merged | c0d439b, 9452cc8, fd0a124, f329f26 | files only | owner chose the folder-with-lens logo (f329f26) |
 | SF-21 | Open-source project files and CI | coordinator | Merged | 93fd60f, 9802646 | files only; CI not run here | none recorded |
+| SF-25 | Folder favorites and quick drive selection (after 0.1.0) | ui-designer | Review | see commit "SF-25" | offscreen pictures and key checks (`render_ui`), unit tests | going to a place in a real Explorer window or dialog not tried |
 
 ## Release 0.1.0 gates
 - Tests, clippy, formatting: passed on GitHub Actions at 0c17e60 (whole workspace); 341 passed, 0 failed, 20 ignored in the last local run. The Release workflow repeats them on the tagged commit and publishes only if they pass.

@@ -22,6 +22,8 @@ export component RowIcon inherits Rectangle {
         size: root.size > 24px ? 20px : root.size;
         color: root.ink;
         name: kind == RowKind.folder ? IconName.folder
+            : kind == RowKind.drive ? IconName.drive
+            : kind == RowKind.add ? IconName.plus
             : kind == RowKind.app ? IconName.app
             : kind == RowKind.command ? IconName.terminal
             : kind == RowKind.web ? IconName.globe
@@ -50,11 +52,12 @@ component RowView inherits Rectangle {
     property <length> icon-size: compact ? 16px * Theme.font-scale : 32px * Theme.font-scale;
     property <length> text-x: self.icon-size + (compact ? 28px : 32px);
     property <length> key-w: key.visible ? key.preferred-width + 12px : 0px;
-    property <length> right: 18px + key-w + (tag.visible ? tag.preferred-width + 12px : 0px);
+    property <length> star-w: item.favorite ? star.width + 12px : 0px;
+    property <length> right: 18px + key-w + star-w + (tag.visible ? tag.preferred-width + 12px : 0px);
 
     accessible-role: list-item;
     accessible-label: item.name;
-    accessible-description: item.path-head + item.path-tail;
+    accessible-description: item.path-head + item.path-tail + (item.favorite ? ", favorite" : "");
     accessible-item-selectable: true;
     accessible-item-selected: selected;
     accessible-item-index: index;
@@ -143,10 +146,17 @@ component RowView inherits Rectangle {
 
     tag := Label {
         visible: item.badge != "";
-        x: root.width - 18px - root.key-w - self.preferred-width;
+        x: root.width - 18px - root.key-w - root.star-w - self.preferred-width;
         text: item.badge;
         color: root.dim;
         font-size: Theme.t-micro;
+    }
+    star := Icon {
+        visible: item.favorite;
+        x: root.width - 18px - root.key-w - self.width;
+        name: IconName.star;
+        size: 14px * Theme.font-scale;
+        color: root.dim;
     }
     key := Label {
         x: root.width - 18px - self.preferred-width;

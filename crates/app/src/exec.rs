@@ -12,6 +12,7 @@ use windows_platform::shell::commands::{self as system, SystemProgram};
 
 use crate::core::Core;
 use crate::item::{Item, Kind};
+use crate::places;
 use crate::{ActionItem, IconName};
 
 /// Where an action was started from.
@@ -57,16 +58,34 @@ fn elevatable(path: &Path) -> bool {
 /// The actions of a result, the default one first.
 pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
     use IconName as I;
+    let own_section = item.section == places::FAVORITES;
     let star = if core.is_favorite(item) { "Remove from favorites" } else { "Add to favorites" };
     let mut out = Vec::new();
+    // Favorites are in the order of the user, so they can be moved.
+    let favorite = |out: &mut Vec<ActionItem>, divider| {
+        out.push(ActionItem { divider, ..entry("favorite", star, I::Star, "Ctrl+D") });
+        if own_section {
+            out.push(entry("move-up", "Move up", I::ChevronUp, "Alt+↑"));
+            out.push(entry("move-down", "Move down", I::ChevronDown, "Alt+↓"));
+        }
+    };
+    let place = context.host.map(|h| h.host);
+    let open = match (place, item.is_dir()) {
+        (Some(TypeHost::FileDialog), false) => "Choose in the dialog",
+        (Some(TypeHost::Explorer | TypeHost::FileDialog), true) if item.is_drive() => "Go to this drive",
+        (Some(TypeHost::Explorer | TypeHost::FileDialog), true) => "Go to this folder",
+        _ => "Open",
+    };
     match &item.kind {
+        Kind::Path { .. } if item.is_drive() => {
+            out.push(entry("open", open, I::Open, "Enter"));
+            out.push(entry("scope", "Search in this drive", I::Search, "Tab"));
+            out.push(entry("terminal", "Open terminal here", I::Terminal, ""));
+            out.push(ActionItem { divider: true, ..entry("copy-path", "Copy path", I::Copy, "") });
+            out.push(entry("properties", "Properties", I::Info, ""));
+            out.push(entry("menu", "Windows menu", I::Plus, ""));
+        }
         Kind::Path { path, is_dir, .. } => {
-            let place = context.host.map(|h| h.host);
-            let open = match (place, is_dir) {
-                (Some(TypeHost::FileDialog), false) => "Choose in the dialog",
-                (Some(TypeHost::Explorer | TypeHost::FileDialog), true) => "Go to this folder",
-                _ => "Open",
-            };
             out.push(entry("open", open, I::Open, "Enter"));
             out.push(entry("reveal", "Show in folder", I::Folder, "Ctrl+Enter"));
             if *is_dir {
@@ -84,9 +103,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
             out.push(entry("copy-name", "Copy name", I::Copy, ""));
             out.push(entry("copy", if *is_dir { "Copy folder" } else { "Copy file" }, I::Copy, ""));
             out.push(entry("cut", if *is_dir { "Cut folder" } else { "Cut file" }, I::Cut, ""));
-            let mut favorite = entry("favorite", star, I::Star, "");
-            favorite.divider = true;
-            out.push(favorite);
+            favorite(&mut out, true);
             for (i, a) in core.settings().actions.iter().enumerate() {
                 let fits = match a.scope {
                     ActionScope::Any => true,
@@ -112,7 +129,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
             if app.target.is_some() || app.path.is_some() {
                 out.push(entry("reveal", "Show in folder", I::Folder, "Ctrl+Enter"));
             }
-            out.push(entry("favorite", star, I::Star, ""));
+            favorite(&mut out, false);
         }
         Kind::Web { .. } => {
             out.push(entry("open", "Open in browser", I::Globe, "Enter"));
@@ -120,6 +137,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
         }
         Kind::Calc { .. } => out.push(entry("open", "Copy result", I::Copy, "Enter")),
         Kind::Builtin { .. } | Kind::User { .. } => out.push(entry("open", "Run", I::Terminal, "Enter")),
+        Kind::Add(_) => out.push(entry("open", star, I::Star, "Enter")),
         Kind::Prompt => {}
     }
     out
@@ -174,7 +192,8 @@ pub fn open(core: &Core, item: &Item, context: &Context, how: Open) -> Result {
             custom(action, &[], context, argument.clone().unwrap_or_default())
         }
         Kind::Builtin { id, argument } => builtin(core, *id, argument.as_deref(), context),
-        Kind::Prompt => Ok(()),
+        // The app does these itself.
+        Kind::Add(_) | Kind::Prompt => Ok(()),
     }
 }
 

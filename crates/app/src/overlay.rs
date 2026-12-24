@@ -18,6 +18,7 @@ use windows_platform::shell::icons::{IconKey, IconPixels};
 use crate::app::{on_ui, App};
 use crate::exec::{self, Context, Open};
 use crate::item::{self, Item, Kind};
+use crate::places;
 use crate::search::{Message, Reply, Request, Surface};
 use crate::{
     ActionItem, ExplorerBar, IconName, LauncherWindow, Modifiers, Notice, ResultRow, Status, StatusKind,
@@ -124,6 +125,14 @@ pub struct State {
     pub scope: Option<String>,
     pub host: Option<TypeTarget>,
     pub folder: Option<String>,
+    /// The list of places is shown; holds the text of the search to come back to.
+    pub places: Option<String>,
+    /// The Explorer window or file dialog that was in front of the launcher.
+    pub behind: Option<TypeTarget>,
+    /// Folders go to the window `behind`: the user came through the list of places.
+    pub go_there: bool,
+    /// Row to select in the next answer: its key, or its place if it is gone.
+    pub select: Option<(String, usize)>,
     /// Waiting for "Cancel" or the dangerous button.
     pub confirm: Option<(Item, String)>,
     pub message: Message,
@@ -182,10 +191,15 @@ impl<W: Panel> Overlay<W> {
     pub fn context(&self) -> Context {
         let s = self.state.borrow();
         Context {
-            // Results of the launcher open on their own, those of the bar in the window below it.
-            host: s.host.filter(|_| W::SURFACE == Surface::Bar),
+            // Results of the launcher open on their own, those of the bar and the list of places in the
+            // window below.
+            host: match W::SURFACE {
+                Surface::Bar => s.host,
+                Surface::Launcher => s.behind.filter(|_| s.go_there),
+            },
             folder: s.scope.clone().or(s.folder.clone()),
-            query: self.window.text().into(),
+            // What picks a place says nothing about searches.
+            query: if s.places.is_some() { String::new() } else { self.window.text().into() },
         }
     }
 
@@ -257,6 +271,7 @@ impl App {
             s.waiting = None;
             s.confirm = None;
             s.moved = false;
+            s.select = None;
             s.mode.clone()
         };
         match mode {
@@ -265,7 +280,7 @@ impl App {
             Mode::Rename { item, .. } => {
                 let row =
                     Item::new(Kind::Prompt, format!("Rename to “{text}”"), format!("Now “{}”", item.name));
-                self.show_items(o, vec![row], Message::default());
+                self.show_items(o, vec![row], Message::default(), 0);
             }
         }
     }
@@ -279,6 +294,7 @@ impl App {
                 surface: W::SURFACE,
                 seq: s.asked,
                 text: o.window.text().into(),
+                places: s.places.is_some(),
                 scope: s.scope.clone(),
                 host: s.host,
                 folder: s.folder.clone(),
@@ -289,7 +305,7 @@ impl App {
     }
 
     pub fn answered<W: Panel>(&self, o: &Overlay<W>, reply: Reply) {
-        let waiting = {
+        let (waiting, select) = {
             let mut s = o.state.borrow_mut();
             if reply.seq != s.asked || !matches!(s.mode, Mode::Search) {
                 return;
@@ -300,9 +316,13 @@ impl App {
                 // Not an Explorer window: no need to ask it again for every key.
                 s.host = None;
             }
-            s.waiting.take()
+            let select = s
+                .select
+                .take()
+                .map_or(0, |(key, index)| reply.items.iter().position(|i| i.key() == key).unwrap_or(index));
+            (s.waiting.take(), select)
         };
-        self.show_items(o, reply.items, reply.message);
+        self.show_items(o, reply.items, reply.message, select);
         if W::SURFACE == Surface::Bar {
             self.bar_folder_changed();
         }
@@ -311,13 +331,13 @@ impl App {
         }
     }
 
-    fn show_items<W: Panel>(&self, o: &Overlay<W>, items: Vec<Item>, message: Message) {
+    fn show_items<W: Panel>(&self, o: &Overlay<W>, items: Vec<Item>, message: Message, select: usize) {
         {
             let mut s = o.state.borrow_mut();
             (s.items, s.message) = (items, message);
         }
         o.redraw(self);
-        o.window.updated(0);
+        o.window.updated(select as i32);
         o.refresh_status(self);
         if W::SURFACE == Surface::Launcher {
             self.renew_preview();
@@ -344,6 +364,8 @@ impl App {
             return self.confirm(o, title, label, IconName::Warning, item, "open");
         }
         let how = match (mods.ctrl, mods.shift) {
+            // Has no folder to be shown in.
+            _ if item.is_drive() => Open::Default,
             (true, true) => Open::Admin,
             // Always the location, whatever Enter is set to.
             (true, false) => Open::Reveal,
@@ -354,6 +376,9 @@ impl App {
     }
 
     fn open_item<W: Panel>(&self, o: &Overlay<W>, item: Item, how: Open) {
+        if matches!(item.kind, Kind::Add(_)) {
+            return self.toggle_favorite(o, &item);
+        }
         if let Kind::Builtin { id, .. } = &item.kind {
             if exec::is_own(*id) {
                 // The settings window takes the keyboard itself.
@@ -426,10 +451,9 @@ impl App {
             "admin" => self.open_item(o, item, Open::Admin),
             "scope" => self.enter_folder(o, &item),
             "rename" => self.start_rename(o, item),
-            "favorite" => {
-                self.core.set_favorite(&item, !self.core.is_favorite(&item));
-                self.ask(o);
-            }
+            "favorite" => self.toggle_favorite(o, &item),
+            "move-up" => self.move_favorite(o, &item, -1),
+            "move-down" => self.move_favorite(o, &item, 1),
             "recycle" if !sure => {
                 let title = format!("Move “{}” to the Recycle Bin?", item.name);
                 self.confirm(o, &title, "Move to Recycle Bin", IconName::Trash, item, "recycle");
@@ -560,6 +584,96 @@ impl App {
         });
     }
 
+    // ---- places and favorites -----------------------------------------------------------------
+
+    /// Ctrl+B: from the search to the list of places and back.
+    pub fn toggle_places<W: Panel>(&self, o: &Overlay<W>) {
+        let text = {
+            let mut s = o.state.borrow_mut();
+            if !matches!(s.mode, Mode::Search) {
+                return;
+            }
+            (s.waiting, s.confirm, s.moved, s.select) = (None, None, false, None);
+            let before = s.places.take();
+            s.go_there = before.is_none();
+            if before.is_none() {
+                s.places = Some(o.window.text().into());
+            }
+            before
+        };
+        if text.is_none() {
+            places::measure(&self.core);
+        }
+        o.window.set_text(&text.unwrap_or_default(), false);
+        self.scope_changed(W::SURFACE);
+        self.ask(o);
+    }
+
+    /// A drive said late how much is free.
+    pub fn places_changed(&self) {
+        self.renew_places(&self.launcher);
+        self.renew_places(&self.bar);
+    }
+
+    fn renew_places<W: Panel>(&self, o: &Overlay<W>) {
+        let current = {
+            let s = o.state.borrow();
+            if s.places.is_none() || !matches!(s.mode, Mode::Search) {
+                return;
+            }
+            if s.shown != s.asked {
+                // The answer on its way may not know it yet. What it was to select stays.
+                drop(s);
+                return self.ask(o);
+            }
+            s.items.get(o.window.selection()).map(Item::key)
+        };
+        self.ask_and_select(o, current.unwrap_or_default());
+    }
+
+    /// Asks again and keeps the selection on this item, or on its place if it is gone.
+    fn ask_and_select<W: Panel>(&self, o: &Overlay<W>, key: String) {
+        o.state.borrow_mut().select = Some((key, o.window.selection()));
+        self.ask(o);
+    }
+
+    /// Ctrl+D.
+    pub fn favorite<W: Panel>(&self, o: &Overlay<W>, index: usize) {
+        if let Some(item) = self.settled(o, index) {
+            self.toggle_favorite(o, &item);
+        }
+    }
+
+    /// Alt+Up and Alt+Down.
+    pub fn move_row<W: Panel>(&self, o: &Overlay<W>, index: usize, delta: i32) {
+        if let Some(item) = self.settled(o, index) {
+            self.move_favorite(o, &item, delta);
+        }
+    }
+
+    /// The row, unless it belongs to the text before the last key.
+    fn settled<W: Panel>(&self, o: &Overlay<W>, index: usize) -> Option<Item> {
+        let s = o.state.borrow();
+        s.items.get(index).filter(|_| s.shown == s.asked && matches!(s.mode, Mode::Search)).cloned()
+    }
+
+    fn toggle_favorite<W: Panel>(&self, o: &Overlay<W>, item: &Item) {
+        let item = if let Kind::Add(folder) = &item.kind { folder } else { item };
+        if item.is_drive() {
+            return;
+        }
+        self.core.set_favorite(item, !self.core.is_favorite(item));
+        self.ask_and_select(o, item.key());
+    }
+
+    fn move_favorite<W: Panel>(&self, o: &Overlay<W>, item: &Item, delta: i32) {
+        let other = item::neighbor(&o.state.borrow().items, item, delta).and_then(Item::id);
+        if let (Some(id), Some(to)) = (item.id(), other) {
+            self.core.move_favorite(id, to);
+            self.ask_and_select(o, item.key());
+        }
+    }
+
     // ---- scope --------------------------------------------------------------------------------
 
     /// Tab: goes into a folder, or completes the text.
@@ -576,7 +690,7 @@ impl App {
             Kind::User { command, .. } => Some(format!("{} ", command.keyword)),
             Kind::Calc { copy } => Some(copy.clone()),
             Kind::Path { .. } | Kind::App(_) => Some(item.name.clone()),
-            Kind::Web { .. } | Kind::Prompt => None,
+            Kind::Web { .. } | Kind::Add(_) | Kind::Prompt => None,
         };
         if let Some(text) = text {
             o.window.set_text(&text, false);
@@ -586,6 +700,7 @@ impl App {
 
     fn enter_folder<W: Panel>(&self, o: &Overlay<W>, item: &Item) {
         let Some(path) = item.path().and_then(|p| p.to_str()) else { return };
+        o.state.borrow_mut().places = None;
         self.set_scope(o, Some(path.to_string()));
         o.window.set_text("", false);
         self.ask(o);

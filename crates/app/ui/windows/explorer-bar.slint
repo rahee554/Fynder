@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { ResultRow, ActionItem, Modifiers, Status, Notice, IconName, StatusKind } from "../types.slint";
 import { Icon } from "../components/icon.slint";
-import { Label, Edge, ProgressLine } from "../components/basics.slint";
+import { Label, Edge, KeyHint, ProgressLine } from "../components/basics.slint";
 import { QueryField, Nav } from "../components/query.slint";
 import { ResultList, ActionPanel } from "../components/results.slint";
 
@@ -36,6 +36,12 @@ export component ExplorerBar inherits Window {
     callback actions-requested(index: int);
     callback action-chosen(index: int, id: string);
     callback complete(index: int);
+    /// Ctrl+B: favorites, drives and recent folders, or back to the search.
+    callback places();
+    /// Ctrl+D: adds this row to the favorites or removes it.
+    callback favorite(index: int);
+    /// Alt+Up, Alt+Down: moves a favorite by one row.
+    callback move-row(index: int, delta: int);
     /// Esc (closes at once: the user typed into a file list, not into a search box) or Backspace in an
     /// empty field. Hide the window and give Explorer the focus back.
     callback dismissed();
@@ -76,6 +82,16 @@ export component ExplorerBar inherits Window {
             return reject;
         }
         if (e.text == Key.Escape || (e.text == Key.Backspace && field.text == "")) { root.dismissed(); return accept; }
+        // Alt+Up and Alt+Down also are list keys, so they come first.
+        if (Nav.ctrl(e, "b")) { root.places(); return accept; }
+        if (Nav.ctrl(e, "d")) {
+            if (rows.length > 0) { root.favorite(list.selected); }
+            return accept;
+        }
+        if (e.modifiers.alt && !e.modifiers.control && (e.text == Key.UpArrow || e.text == Key.DownArrow)) {
+            if (rows.length > 0) { root.move-row(list.selected, e.text == Key.UpArrow ? -1 : 1); }
+            return accept;
+        }
         if (Nav.step(e, root.max-rows) != 0) {
             list.step(Nav.step(e, root.max-rows));
             root.selection-changed(list.selected);
@@ -178,6 +194,8 @@ export component ExplorerBar inherits Window {
                 edited(t) => { root.actions-open = false; root.query-changed(t); }
                 key(e) => { root.handle(e) }
             }
+            if field.ctrl-held && !root.actions-open: KeyHint { keys: "Ctrl+B"; label: "Places"; }
+            if field.ctrl-held && !root.actions-open && rows.length > 0: KeyHint { keys: "Ctrl+D"; label: "Favorite"; }
         }
     }
     Rectangle {
@@ -187,7 +205,7 @@ export component ExplorerBar inherits Window {
         accessible-live-region: polite;
         accessible-label: rows.length == 0 ? "" : root.actions-open
             ? actions[panel.current].label
-            : rows[list.selected].name + ", " + rows[list.selected].path-head + rows[list.selected].path-tail + ", " + (list.selected + 1) + " of " + rows.length;
+            : rows[list.selected].name + ", " + rows[list.selected].path-head + rows[list.selected].path-tail + (rows[list.selected].favorite ? ", favorite" : "") + ", " + (list.selected + 1) + " of " + rows.length;
     }
     if square-border: Rectangle { border-width: 1px; border-color: Theme.outline; }
 }

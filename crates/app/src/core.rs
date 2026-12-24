@@ -636,6 +636,10 @@ impl Core {
 
     /// Remembers that an item was opened for a query, unless the user turned that off.
     pub fn record_open(&self, item: &Item, query: &str) {
+        // Drives have a list of their own.
+        if item.is_drive() {
+            return;
+        }
         let Some((id, path)) = self.identity(item) else { return };
         let mut h = self.history.lock();
         if h.usage.enabled {
@@ -660,6 +664,12 @@ impl Core {
     pub fn set_favorite(&self, item: &Item, on: bool) {
         let Some((id, path)) = self.identity(item) else { return };
         self.history.lock().usage.set_favorite(id, &path, item.is_dir(), on);
+        self.history_dirty.store(true, Relaxed);
+    }
+
+    /// Moves a favorite to the place of another one.
+    pub fn move_favorite(&self, id: StableId, to: StableId) {
+        self.history.lock().usage.move_favorite(id, to);
         self.history_dirty.store(true, Relaxed);
     }
 

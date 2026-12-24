@@ -98,7 +98,7 @@ thread_local! {
 /// Stand-ins for shell icons: a folder, an app tile, or a sheet with a coloured label. Drawn in the
 /// exact pixel size with 4x4 samples per pixel; `size` is in logical px.
 pub fn icon(kind: RowKind, name: &str, size: f32) -> Image {
-    if matches!(kind, RowKind::Command | RowKind::Web | RowKind::Calculator) {
+    if matches!(kind, RowKind::Command | RowKind::Web | RowKind::Calculator | RowKind::Add) {
         return Image::default();
     }
     let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
@@ -120,6 +120,8 @@ pub fn icon(kind: RowKind, name: &str, size: f32) -> Image {
             x >= x0 && x < x1 && y >= y0 && y < y1 && dx * dx + dy * dy <= r * r
         };
         match kind {
+            RowKind::Drive if inside(44.0, 36.0, 50.0, 42.0, 3.0) => Some([88, 196, 120]),
+            RowKind::Drive if inside(4.0, 26.0, 60.0, 50.0, 5.0) => Some([156, 166, 180]),
             RowKind::Folder if inside(4.0, 20.0, 60.0, 54.0, 4.0) => Some([247, 205, 104]),
             RowKind::Folder if inside(4.0, 12.0, 30.0, 30.0, 4.0) => Some([222, 168, 58]),
             RowKind::App if inside(20.0, 20.0, 44.0, 44.0, 5.0) => Some([255, 255, 255]),
@@ -168,8 +170,11 @@ pub fn compact(mut rows: Vec<ResultRow>) -> Vec<ResultRow> {
 }
 
 pub fn row(kind: RowKind, name: &str, folder: &str, query: &str, hit: Hit) -> ResultRow {
-    let (head, tail) =
-        if matches!(kind, RowKind::File | RowKind::Folder) { split_path(folder) } else { (folder, "") };
+    let (head, tail) = if matches!(kind, RowKind::File | RowKind::Folder | RowKind::Drive | RowKind::Add) {
+        split_path(folder)
+    } else {
+        (folder, "")
+    };
     ResultRow {
         kind,
         title: highlight(name, &find(name, query), hit),
@@ -248,6 +253,70 @@ pub fn suggestions(hit: Hit) -> Vec<ResultRow> {
     )
 }
 
+/// The list behind Ctrl+B for a text.
+pub fn places(query: &str, hit: Hit) -> Vec<ResultRow> {
+    let r = |k, n, p| row(k, n, p, query, hit);
+    match query {
+        "d" => sectioned(
+            vec![
+                r(RowKind::Drive, "Data (D:)", "412 GB free of 1.8 TB"),
+                r(RowKind::Drive, "Local disk (C:)", "88 GB free of 476 GB"),
+                r(RowKind::Drive, "Media (E:)", "1.1 TB free of 3.6 TB"),
+                r(RowKind::Folder, "Northwind", r"D:\Clients"),
+                r(RowKind::Folder, "Documents", r"C:\Users\sam"),
+                r(RowKind::Folder, "Downloads", r"C:\Users\sam"),
+            ],
+            &[("Drives", 3), ("Favorites", 2), ("Recent folders", 1)],
+        ),
+        _ => {
+            let mut rows = sectioned(
+                vec![
+                    r(RowKind::Folder, "Northwind", r"D:\Clients"),
+                    r(RowKind::Folder, "Documents", r"C:\Users\sam"),
+                    r(RowKind::Add, "Add “tracker”", r"D:\Projects\tracker"),
+                    r(RowKind::Drive, "Local disk (C:)", "88 GB free of 476 GB"),
+                    r(RowKind::Drive, "Data (D:)", "412 GB free of 1.8 TB"),
+                    r(RowKind::Drive, "Media (E:)", "1.1 TB free of 3.6 TB"),
+                    r(RowKind::Drive, "Network drive (Z:)", ""),
+                    r(RowKind::Folder, "Downloads", r"C:\Users\sam"),
+                    r(RowKind::Folder, "2026", r"D:\Archive\Finance\Published"),
+                ],
+                &[("Favorites", 3), ("Drives", 4), ("Recent folders", 2)],
+            );
+            rows[6].badge = "Offline".into();
+            rows
+        }
+    }
+}
+
+/// For a folder below the heading "Favorites".
+pub fn favorite_actions() -> Vec<ActionItem> {
+    let a = |id: &str, label: &str, icon, shortcut: &str| ActionItem {
+        id: id.into(),
+        label: label.into(),
+        icon,
+        shortcut: shortcut.into(),
+        ..Default::default()
+    };
+    vec![
+        a("open", "Go to this folder", IconName::Open, "Enter"),
+        a("reveal", "Show in folder", IconName::Folder, "Ctrl+Enter"),
+        a("scope", "Search in this folder", IconName::Search, "Tab"),
+        a("terminal", "Open terminal here", IconName::Terminal, ""),
+        ActionItem { divider: true, ..a("copy-path", "Copy path", IconName::Copy, "") },
+        a("copy-name", "Copy name", IconName::Copy, ""),
+        a("copy", "Copy folder", IconName::Copy, ""),
+        a("cut", "Cut folder", IconName::Cut, ""),
+        ActionItem { divider: true, ..a("favorite", "Remove from favorites", IconName::Star, "Ctrl+D") },
+        a("move-up", "Move up", IconName::ChevronUp, "Alt+↑"),
+        a("move-down", "Move down", IconName::ChevronDown, "Alt+↓"),
+        a("properties", "Properties", IconName::Info, ""),
+        a("menu", "Windows menu", IconName::Plus, ""),
+        ActionItem { divider: true, ..a("rename", "Rename", IconName::Grip, "") },
+        ActionItem { danger: true, ..a("recycle", "Move to Recycle Bin", IconName::Trash, "") },
+    ]
+}
+
 pub fn actions() -> Vec<ActionItem> {
     let a = |id: &str, label: &str, icon, shortcut: &str| ActionItem {
         id: id.into(),
@@ -263,7 +332,7 @@ pub fn actions() -> Vec<ActionItem> {
         ActionItem { divider: true, ..a("copy", "Copy file", IconName::Copy, "") },
         a("copy-path", "Copy path", IconName::Copy, ""),
         a("terminal", "Terminal here", IconName::Terminal, ""),
-        a("favorite", "Add to favorites", IconName::Star, ""),
+        a("favorite", "Add to favorites", IconName::Star, "Ctrl+D"),
         ActionItem { divider: true, danger: true, ..a("delete", "Move to recycle bin", IconName::Trash, "") },
     ]
 }

@@ -41,6 +41,12 @@ export component LauncherWindow inherits Window {
     callback preview-requested(index: int);
     /// Tab: put the path of this row into the query with `set-query`.
     callback complete(index: int);
+    /// Ctrl+B: favorites, drives and recent folders, or back to the search.
+    callback places();
+    /// Ctrl+D: adds this row to the favorites or removes it.
+    callback favorite(index: int);
+    /// Alt+Up, Alt+Down: moves a favorite by one row.
+    callback move-row(index: int, delta: int);
     callback scope-removed();
     callback open-settings();
     callback open-deep-search();
@@ -67,6 +73,8 @@ export component LauncherWindow inherits Window {
     }
 
     property <RowKind> kind: rows.length > 0 ? rows[list.selected].kind : RowKind.file;
+    /// The footer says what Ctrl can do while it is held.
+    property <bool> ctrl-hints: field.ctrl-held && !root.actions-open;
     property <length> body-h: rows.length > 0 ? list.wanted-height : notice.title != "" ? 132px * Theme.font-scale : 0px;
 
     function open-actions(index: int) {
@@ -94,6 +102,16 @@ export component LauncherWindow inherits Window {
             if (root.preview-open) { root.preview-open = false; }
             else if (field.text != "") { field.clear(); }
             else { root.dismissed(); }
+            return accept;
+        }
+        // Alt+Up and Alt+Down also are list keys, so they come first.
+        if (Nav.ctrl(e, "b")) { root.places(); return accept; }
+        if (Nav.ctrl(e, "d")) {
+            if (rows.length > 0) { root.favorite(list.selected); }
+            return accept;
+        }
+        if (e.modifiers.alt && !e.modifiers.control && (e.text == Key.UpArrow || e.text == Key.DownArrow)) {
+            if (rows.length > 0) { root.move-row(list.selected, e.text == Key.UpArrow ? -1 : 1); }
             return accept;
         }
         if (Nav.step(e, root.max-rows) != 0) { select-by(Nav.step(e, root.max-rows)); return accept; }
@@ -227,12 +245,17 @@ export component LauncherWindow inherits Window {
             padding-right: 6px;
             spacing: 14px;
             StatusText { status: root.status; horizontal-stretch: 1; }
-            if !root.actions-open && rows.length > 0: KeyHint { keys: "Enter"; label: kind != RowKind.calculator ? "Open" : "Copy"; }
-            if !root.actions-open && rows.length > 0: KeyHint { keys: "→"; label: "Actions"; }
+            if root.ctrl-hints: KeyHint { keys: "Ctrl+B"; label: "Places"; }
+            if root.ctrl-hints && rows.length > 0: KeyHint { keys: "Ctrl+D"; label: "Favorite"; }
+            if root.ctrl-hints: KeyHint { keys: "Ctrl+F"; label: "Deep search"; }
+            if !root.ctrl-hints && !root.actions-open && rows.length > 0: KeyHint { keys: "Enter"; label: kind == RowKind.calculator ? "Copy" : kind == RowKind.add ? "Add" : "Open"; }
+            if !root.ctrl-hints && !root.actions-open && rows.length > 0: KeyHint { keys: "→"; label: "Actions"; }
             if root.actions-open: KeyHint { keys: "Enter"; label: "Run"; }
             if root.actions-open: KeyHint { keys: "←"; label: "Back"; }
-            VerticalLayout {
-                alignment: center;
+            HorizontalLayout {
+                padding-top: (Theme.footer-height - 26px) / 2;
+                padding-bottom: self.padding-top;
+                IconButton { icon: IconName.star; label: "Places (Ctrl+B)"; clicked => { root.places(); field.focus(); } }
                 IconButton { icon: IconName.gear; label: "Settings (Ctrl+,)"; clicked => { root.open-settings(); } }
             }
         }
@@ -245,7 +268,7 @@ export component LauncherWindow inherits Window {
         accessible-live-region: polite;
         accessible-label: rows.length == 0 ? "" : root.actions-open
             ? actions[panel.current].label
-            : rows[list.selected].name + ", " + rows[list.selected].path-head + rows[list.selected].path-tail + ", " + (list.selected + 1) + " of " + rows.length;
+            : rows[list.selected].name + ", " + rows[list.selected].path-head + rows[list.selected].path-tail + (rows[list.selected].favorite ? ", favorite" : "") + ", " + (list.selected + 1) + " of " + rows.length;
     }
     if square-border: Rectangle { border-width: 1px; border-color: Theme.outline; }
 }
