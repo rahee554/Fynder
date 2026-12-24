@@ -16,6 +16,8 @@ mod settings_ui;
 mod volumes;
 mod widget;
 
+use slint::winit_030::winit::event_loop::{ActiveEventLoop, DeviceEvents};
+use slint::winit_030::{CustomApplicationHandler, EventResult};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -33,6 +35,18 @@ fn own_data_folder() -> Option<PathBuf> {
     }
     let beside = std::env::current_exe().ok()?.with_file_name("fynder-data");
     beside.is_dir().then_some(beside)
+}
+
+/// winit asks for the raw events of the keyboard. While a window of a process with such a request is in
+/// front, Windows does not call the keyboard hook of that process, so a double tap on Ctrl would do
+/// nothing in our own windows. Nothing here needs the raw events.
+struct NoRawInput;
+
+impl CustomApplicationHandler for NoRawInput {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) -> EventResult {
+        event_loop.listen_device_events(DeviceEvents::Never);
+        EventResult::Propagate
+    }
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -54,6 +68,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .renderer_name("software".into())
         // Overlays are created invisible in the background and must never take the focus by that.
         .with_winit_window_attributes_hook(|attributes| attributes.with_active(false))
+        .with_winit_custom_application_handler(NoRawInput)
         .select()?;
     let data = own_data
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Fynder")))

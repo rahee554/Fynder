@@ -309,20 +309,31 @@ pub(super) fn select(
     select_in(&tab, path, start, deadline)
 }
 
+/// The visible tab that shows `folder`, front window first.
+fn showing(folder: &str) -> Option<Tab> {
+    let open = list().ok()?.into_iter().find(|w| {
+        visible_tab(window::hwnd(w.hwnd)) == Some(w.tab)
+            && w.folder.as_deref().is_some_and(|f| paths::same(f, folder))
+    })?;
+    active_tab(open.hwnd).ok()
+}
+
 /// `parent` and `path` come from [`item`].
 pub(super) fn reveal(parent: &str, path: &str, start: &Start, deadline: Instant) -> Result<()> {
-    let open = list()?.into_iter().find(|w| {
-        visible_tab(window::hwnd(w.hwnd)) == Some(w.tab)
-            && w.folder.as_deref().is_some_and(|f| paths::same(f, parent))
-    });
-    if let Some(open) = open {
-        return select_in(&active_tab(open.hwnd)?, path, start, deadline);
+    if let Some(tab) = showing(parent) {
+        return select_in(&tab, path, start, deadline);
     }
     let pidl = Pidl::parse(path)?;
     start.begin()?;
     // SAFETY: with no child list the call selects the item `pidl` names in its parent.
     unsafe { SHOpenFolderAndSelectItems(pidl.0, None, 0)? };
-    Ok(())
+    // The new window does not always select the item, seen on Windows Server 2025.
+    let mut tab = None;
+    wait_until(deadline, || {
+        tab = showing(parent);
+        tab.is_some()
+    });
+    tab.map_or(Ok(()), |tab| select_in(&tab, path, start, deadline))
 }
 
 #[cfg(test)]

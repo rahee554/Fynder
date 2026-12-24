@@ -142,6 +142,17 @@ public static class Desk {
         }, IntPtr.Zero);
         return found.ToArray();
     }
+    // Also windows that are never shown.
+    public static bool Has(int process, string cls) {
+        bool found = false;
+        EnumWindows((window, data) => {
+            int owner;
+            GetWindowThreadProcessId(window, out owner);
+            found = found || (owner == process && ClassOf(window).StartsWith(cls));
+            return !found;
+        }, IntPtr.Zero);
+        return found;
+    }
     // Windows of the runner that must not get keys. They belong to the system, so the hook sees none either.
     public static bool Intruder() {
         var front = Front();
@@ -269,9 +280,18 @@ function Press([string]$Keys) {
 function Write-Keys([string]$Text, [int]$Pause = 25) { Avoid-Intruder; [Desk]::Type($Text, $Pause) }
 function Double-Ctrl {
     Avoid-Intruder
-    foreach ($i in 1, 2) {
-        [Desk]::Key(0xA2, $false); Pause-For 40
-        [Desk]::Key(0xA2, $true); Pause-For 80
+    $before = "$([Desk]::Seen($fynder.Id))"
+    foreach ($try in 1..3) {
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $times = foreach ($i in 1, 2) {
+            [Desk]::Key(0xA2, $false); Pause-For 40; $clock.ElapsedMilliseconds
+            [Desk]::Key(0xA2, $true); Pause-For 80; $clock.ElapsedMilliseconds
+        }
+        # A tap may take 300 ms and the pause 350 ms. A busy machine can make this script slower than that.
+        if ($times[0] -lt 250 -and $times[2] - $times[0] -lt 300 -and $times[3] - $times[1] -lt 300) { return }
+        Say "        taps too slow, ms: $times"
+        Pause-For 700
+        if ("$([Desk]::Seen($fynder.Id))" -ne $before) { return }
     }
 }
 
@@ -466,7 +486,11 @@ Use-Stage
 Shot 'before'
 $fynder = Start-Process $Exe -ArgumentList '--background' -PassThru -RedirectStandardError (Join-Path $Out "$Scenario-stderr.txt")
 $null = $fynder.Handle
-Pause-For 6000
+# The first start on a fresh machine can take long, until it is scanned for malware.
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$ready = Wait-Until 60 { $fynder.HasExited -or [Desk]::Has($fynder.Id, 'FynderInput-') }
+Say "        ready for keys after $($clock.ElapsedMilliseconds) ms$(if (-not $ready) { ': NOT READY' })"
+Pause-For 5000
 
 # ---- scenarios ----------------------------------------------------------------------------------------
 function Test-Open {
@@ -690,12 +714,32 @@ function Test-Deep {
 
     Double-Ctrl
     $l = Wait-Panel 'launcher'
-    Pause-For 300
+    Check 'double Ctrl shows the launcher' (Has-Keyboard $l) "$l"
+    Write-Keys 'kum quat'
+    Press 'Ctrl+C'; Press 'Ctrl+C'
+    Pause-For 500
+    Press 'Ctrl+Backspace'; Press 'Ctrl+Backspace'
+    Pause-For 900
+    Check 'Ctrl+C and Ctrl+Backspace twice in the launcher stay there' ((Get-Panel 'launcher') -and -not (Get-Panel 'deep')) (Show-Read (Read-Panel $l))
     Double-Ctrl
     $w = Wait-Panel 'deep' 8
-    Check 'double Ctrl twice opens deep search' ($l -and $w -and (Has-Keyboard $w)) "$w"
+    Check 'double Ctrl again opens deep search' ($w -and (Has-Keyboard $w)) "$w"
     if ($w) { [Desk]::Close($w.Handle) }
     Check 'closing it by its button' (Wait-NoPanel 'deep')
+
+    Open-Launcher
+    Press 'Ctrl+F'
+    $w = Wait-Panel 'deep' 8
+    if (-not (Has-Keyboard $w)) { throw 'deep search did not open again' }
+    Write-Keys 'zebra'
+    Pause-For 700
+    $r = Read-Panel $w
+    Check 'typing in deep search stays there' ($r.Query -eq 'zebra' -and -not (Get-Panel 'bar')) (Show-Read $r)
+    Double-Ctrl
+    $l = Wait-Panel 'launcher'
+    Check 'double Ctrl shows the launcher over it' (Has-Keyboard $l) "$l"
+    Press 'Esc'
+    Check 'Esc gives the keyboard back to deep search' ((Wait-NoPanel 'launcher') -and (Has-Keyboard $w)) "$([Desk]::Front())"
 
 }
 
@@ -729,9 +773,7 @@ function Test-Tray {
     Click-Element $icon $true
     $menu = Wait-Panel 'menu'
     Check 'right click shows the menu' $menu "$menu"
-    $entry = Find-Elements ($ui::FromHandle($menu.Handle)) 'MenuItem' | Where-Object { $_.Current.Name -like 'Settings*' } | Select-Object -First 1
-    if (-not $entry) { throw 'no entry Settings in the menu' }
-    Click-Element $entry $false
+    Press 'S'
     $w = Wait-Panel 'settings' 8
     Check 'Settings opens from it, in front' ($w -and (Has-Keyboard $w)) "$w"
     if ($w) { [Desk]::Close($w.Handle) }
