@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use index_engine::provider::{
-    Change, Cursor, EntrySink, Exclusions, FileId, PollOutcome, Provider, RawEntry, ScanOutcome, VolumeInfo,
-    SYNTHETIC_ID,
+    Change, Cursor, EntrySink, Exclusions, FileId, Interrupter, PollOutcome, Provider, RawEntry, ScanOutcome,
+    VolumeInfo, SYNTHETIC_ID,
 };
 use search_core::cancel::CancelSource;
 use search_core::{flags, CancelToken};
@@ -29,6 +29,7 @@ use windows::Win32::System::IO::{DeviceIoControl, IO_STATUS_BLOCK};
 use super::nt::{self, Class};
 use super::provider::{ChangeStream, WalkProvider};
 use super::volumes::{folder_root, list_volumes, normalized};
+use super::wake::Wake;
 use super::walk::{self, Method, WalkOptions};
 use super::watch::Watcher;
 
@@ -640,10 +641,14 @@ fn poll_returns_soon_after_cancel() {
     let mut w = Watch::new(&t, Exclusions::default(), true);
     let source = CancelSource::default();
     let token = source.next();
+    // What the engine does for its workers.
+    let interrupter = Interrupter::default();
+    interrupter.install();
     std::thread::scope(|s| {
         s.spawn(|| {
             std::thread::sleep(Duration::from_millis(100));
             source.next();
+            interrupter.fire();
         });
         let start = Instant::now();
         let outcome = w
@@ -651,7 +656,36 @@ fn poll_returns_soon_after_cancel() {
             .poll(&mut Cursor::default(), &mut Vec::new(), Duration::from_secs(30), &token)
             .unwrap();
         assert_eq!(outcome, PollOutcome::Ok);
-        assert!(start.elapsed() < Duration::from_millis(350), "{:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_millis(200), "{:?}", start.elapsed());
+    });
+}
+
+#[test]
+fn a_wait_ends_only_for_its_io_its_deadline_or_a_real_cancel() {
+    let wake = Wake::new().unwrap();
+    let source = CancelSource::default();
+    let token = source.next();
+    let interrupter = Interrupter::default();
+    interrupter.install();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            // A late call for an older token: the wait goes on.
+            std::thread::sleep(Duration::from_millis(50));
+            interrupter.fire();
+        });
+        let start = Instant::now();
+        assert!(!wake.wait(None, start + Duration::from_millis(300), &token).unwrap());
+        assert!(start.elapsed() >= Duration::from_millis(300), "{:?}", start.elapsed());
+    });
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(50));
+            source.next();
+            interrupter.fire();
+        });
+        let start = Instant::now();
+        assert!(!wake.wait(None, start + Duration::from_secs(30), &token).unwrap());
+        assert!(start.elapsed() < Duration::from_millis(150), "{:?}", start.elapsed());
     });
 }
 

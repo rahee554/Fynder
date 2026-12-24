@@ -9,7 +9,10 @@ use std::ffi::c_void;
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use windows::Win32::Foundation::{ERROR_IO_PENDING, HANDLE, WAIT_OBJECT_0};
-use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::Security::{
+    GetTokenInformation, TokenElevation, TokenElevationType, TokenElevationTypeFull, TOKEN_ELEVATION,
+    TOKEN_ELEVATION_TYPE, TOKEN_QUERY,
+};
 use windows::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, OpenProcessToken, WaitForSingleObject,
 };
@@ -38,6 +41,42 @@ pub fn is_elevated() -> bool {
         )
     };
     ok.is_ok() && elevation.TokenIsElevated != 0
+}
+
+/// Whether this process was raised above the user's normal rights: the elevated half of a split
+/// token. False with UAC off or for the built-in Administrator, whose programs all have these rights.
+fn is_raised() -> bool {
+    let Ok(token) = process_token(TOKEN_QUERY) else {
+        return true;
+    };
+    let mut kind = TOKEN_ELEVATION_TYPE::default();
+    let size = std::mem::size_of::<TOKEN_ELEVATION_TYPE>() as u32;
+    let mut returned = 0;
+    // SAFETY: the output points at a TOKEN_ELEVATION_TYPE of the stated size.
+    let ok = unsafe {
+        GetTokenInformation(
+            handle(&token),
+            TokenElevationType,
+            Some(&mut kind as *mut _ as *mut c_void),
+            size,
+            &mut returned,
+        )
+    };
+    ok.is_err() || kind == TokenElevationTypeFull
+}
+
+/// An elevated Fynder lists what the user can not, and those names would stay in the user's index.
+/// So it indexes nothing; an index written without elevation stays searchable.
+pub(crate) fn refuse_raised() -> io::Result<()> {
+    refuse(is_raised())
+}
+
+fn refuse(raised: bool) -> io::Result<()> {
+    let why = "Indexing is off while Fynder runs as administrator. Start it normally.";
+    if raised {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));
+    }
+    Ok(())
 }
 
 fn process_token(access: windows::Win32::Security::TOKEN_ACCESS_MASK) -> io::Result<OwnedHandle> {
@@ -72,36 +111,53 @@ fn event() -> io::Result<OwnedHandle> {
 }
 
 /// Runs one overlapped request on `file` and returns the bytes transferred. `give_up` is checked
-/// every 200 ms; once it is true the request is cancelled and `Ok(None)` returned. The request is
-/// always finished before this returns, so the buffers `start` uses only have to outlive the call.
+/// every 200 ms; once it is true the request is cancelled and `Ok(None)` returned.
 fn overlapped(
     file: HANDLE,
     event: &OwnedHandle,
     give_up: &mut dyn FnMut() -> bool,
     start: impl FnOnce(*mut OVERLAPPED) -> windows::core::Result<()>,
 ) -> io::Result<Option<u32>> {
+    let wait = |done: HANDLE| {
+        // SAFETY: `done` is the live event handle of this request.
+        while unsafe { WaitForSingleObject(done, 200) } != WAIT_OBJECT_0 {
+            if give_up() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    request(file, event, wait, start)
+}
+
+/// As [`overlapped`], with the waiting left to `wait`: it gets the event of a pending request and
+/// returns false to cancel it. The request is always finished before this returns, so the buffers
+/// `start` uses only have to outlive the call.
+fn request(
+    file: HANDLE,
+    event: &OwnedHandle,
+    wait: impl FnOnce(HANDLE) -> io::Result<bool>,
+    start: impl FnOnce(*mut OVERLAPPED) -> windows::core::Result<()>,
+) -> io::Result<Option<u32>> {
     let mut ov = OVERLAPPED { hEvent: handle(event), ..Default::default() };
-    let mut cancelled = false;
+    let mut waited = Ok(true);
     if let Err(e) = start(&mut ov) {
         if e.code() != ERROR_IO_PENDING.to_hresult() {
             return Err(win(e));
         }
-        // SAFETY: `event` is a live event handle.
-        while unsafe { WaitForSingleObject(handle(event), 200) } != WAIT_OBJECT_0 {
-            if give_up() {
-                // SAFETY: `ov` belongs to the request started above on `file`.
-                let _ = unsafe { CancelIoEx(file, Some(&ov)) };
-                cancelled = true;
-                break;
-            }
+        waited = wait(handle(event));
+        if !matches!(waited, Ok(true)) {
+            // SAFETY: `ov` belongs to the request started above on `file`.
+            let _ = unsafe { CancelIoEx(file, Some(&ov)) };
         }
     }
     let mut n = 0;
     // SAFETY: waits for the request that owns `ov`, so the kernel is done with it afterwards.
-    match unsafe { GetOverlappedResult(file, &ov, &mut n, true) } {
-        Ok(()) => Ok(Some(n)),
-        Err(_) if cancelled => Ok(None),
-        Err(e) => Err(win(e)),
+    let result = unsafe { GetOverlappedResult(file, &ov, &mut n, true) };
+    match (result, waited?) {
+        (Ok(()), _) => Ok(Some(n)),
+        (Err(_), false) => Ok(None),
+        (Err(e), true) => Err(win(e)),
     }
 }
 
@@ -144,6 +200,31 @@ fn u64_at(b: &[u8], at: usize) -> Option<u64> {
 
 #[cfg(test)]
 mod testutil {
+    use std::path::Path;
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{LocalFree, HLOCAL};
+    use windows::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+    use windows::Win32::Security::{SetFileSecurityW, DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+
+    /// For folders that the test itself made.
+    pub fn set_dacl(path: &Path, sddl: &str) {
+        let mut descriptor = PSECURITY_DESCRIPTOR::default();
+        // SAFETY: the strings are nul terminated; the descriptor is freed once, after its last use.
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                &HSTRING::from(sddl),
+                1,
+                &mut descriptor,
+                None,
+            )
+            .unwrap();
+            let path = HSTRING::from(path.as_os_str());
+            let set = SetFileSecurityW(PCWSTR(path.as_ptr()), DACL_SECURITY_INFORMATION, descriptor);
+            LocalFree(Some(HLOCAL(descriptor.0)));
+            set.ok().unwrap();
+        }
+    }
+
     /// Deterministic noise for the mutation tests.
     pub struct XorShift(pub u64);
     impl XorShift {
@@ -178,5 +259,14 @@ mod testutil {
             }
             b
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_raised_process_indexes_nothing() {
+        assert_eq!(super::refuse(true).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        assert!(super::refuse(false).is_ok());
     }
 }

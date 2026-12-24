@@ -8,10 +8,16 @@
 //!
 //! Hard links: a changed file with several names is reported once, under the name in the folder of
 //! the last journal record when there is one. Its other names come back with the next full scan.
+//! For the same reason a new second name takes the place of the only name the index knew until then:
+//! a change carries one name and the engine can not tell an added link from a rename.
+//!
+//! Waiting is a pending overlapped read (`BytesToWaitFor`), which works without elevation: nothing
+//! wakes up until the journal grows, the timeout passes or the engine interrupts.
 use super::{
-    entry_flags, event, handle, overlapped, own, u16_at, u32_at, u64_at, unix_time, win, EXTEND_RECORD,
-    RECORD_MASK, ROOT_RECORD,
+    entry_flags, event, handle, overlapped, own, request, u16_at, u32_at, u64_at, unix_time, win,
+    EXTEND_RECORD, RECORD_MASK, ROOT_RECORD,
 };
+use crate::fs::wake::Wake;
 use index_engine::provider::{Change, Cursor, OwnedEntry, PollOutcome};
 use search_core::{flags, CancelToken};
 use std::collections::{HashMap, HashSet};
@@ -43,14 +49,16 @@ const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
 const OPEN_FLAGS: u32 = 0x0200_0000 | 0x0020_0000 | 0x0010_0000;
 
 const REASON_DELETE: u32 = 0x200;
-/// Data written/extended/truncated, create, delete, rename, basic info, hard link, reparse point.
-/// Security, object id, named stream, compression, encryption and integrity changes are not asked for.
-const REASONS: u32 = 0x1 | 0x2 | 0x4 | 0x100 | 0x200 | 0x1000 | 0x2000 | 0x8000 | 0x1_0000 | 0x10_0000;
+const REASON_SECURITY: u32 = 0x800;
+/// Data written/extended/truncated, create, delete, rename, security, basic info, hard link, reparse
+/// point. Object id, named stream, compression, encryption and integrity changes are not asked for.
+const REASONS: u32 =
+    0x1 | 0x2 | 0x4 | 0x100 | 0x200 | 0x800 | 0x1000 | 0x2000 | 0x8000 | 0x1_0000 | 0x10_0000;
 
 /// Distinct files resolved in one poll; the rest stays in the journal for the next one.
 const BATCH: usize = 4096;
-/// Lets the records of one operation arrive together.
-const SETTLE: Duration = Duration::from_millis(50);
+/// Lets the records of one operation arrive together, and bounds how often a busy volume wakes us.
+const SETTLE: Duration = Duration::from_millis(250);
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 struct UsnRecord {
@@ -95,10 +103,20 @@ fn parse_usn(buf: &[u8], mut record: impl FnMut(UsnRecord)) -> Option<i64> {
     Some(next)
 }
 
+#[derive(Debug, PartialEq, Clone, Copy)]
+struct Touched {
+    id: u64,
+    /// Of the last record.
+    parent: u64,
+    deleted: bool,
+    /// Any record was about access rights.
+    security: bool,
+}
+
 /// Final state per file id, in order of first appearance.
 #[derive(Default)]
 struct Batch {
-    files: Vec<(u64, u64, bool)>, // id, last parent, deleted
+    files: Vec<Touched>,
     index: HashMap<u64, usize>,
 }
 
@@ -110,12 +128,17 @@ impl Batch {
             return true; // metafiles, and the root, which is never a change
         }
         let deleted = r.reason & REASON_DELETE != 0;
+        let security = r.reason & REASON_SECURITY != 0;
+        let touched = Touched { id: r.file, parent: r.parent, deleted, security };
         match self.index.get(&r.file) {
-            Some(&i) => self.files[i] = (r.file, r.parent, deleted),
+            Some(&i) => {
+                let security = security || self.files[i].security;
+                self.files[i] = Touched { security, ..touched };
+            }
             None if self.files.len() >= BATCH => return false,
             None => {
                 self.index.insert(r.file, self.files.len());
-                self.files.push((r.file, r.parent, deleted));
+                self.files.push(touched);
             }
         }
         true
@@ -146,6 +169,7 @@ pub struct Journal {
     drive: String,
     volume: Option<File>,
     event: OwnedHandle,
+    wake: Wake,
     buf: Vec<u8>,
     /// Scratch for FILE_NAME_INFO.
     name_buf: Vec<u64>,
@@ -184,6 +208,7 @@ impl Journal {
             volume: Some(open_volume(&drive)?),
             drive,
             event: event()?,
+            wake: Wake::new()?,
             buf: vec![0; 64 * 1024],
             name_buf: vec![0; 8200],
         };
@@ -229,15 +254,16 @@ impl Journal {
         }
     }
 
-    /// Reads records from `start` into `self.buf`. With `wait` the request stays pending until the
-    /// journal grows or `give_up`.
+    /// Reads records from `start` into `self.buf`. With `wait_until` the request stays pending until
+    /// the journal grows, that time passes or `cancel` fires.
     fn read(
         &mut self,
         journal_id: u64,
         start: i64,
-        wait: bool,
-        give_up: &mut dyn FnMut() -> bool,
+        wait_until: Option<Instant>,
+        cancel: &CancelToken,
     ) -> io::Result<usize> {
+        let wait = wait_until.is_some();
         // READ_USN_JOURNAL_DATA_V1
         let mut input = [0u8; 48];
         input[0..8].copy_from_slice(&start.to_le_bytes());
@@ -248,8 +274,14 @@ impl Journal {
         input[42..44].copy_from_slice(&3u16.to_le_bytes());
         let file = handle(self.volume()?);
         let buf = &mut self.buf;
-        let n = overlapped(file, &self.event, give_up, |ov| {
-            // SAFETY: `input` and `buf` outlive the request, which `overlapped` finishes.
+        let wake = &self.wake;
+        let until_done = |done| match wait_until {
+            Some(deadline) => wake.wait(Some(done), deadline, cancel),
+            // Without `BytesToWaitFor` the request completes on its own.
+            None => wake.wait(Some(done), Instant::now() + Duration::from_secs(60), cancel),
+        };
+        let n = request(file, &self.event, until_done, |ov| {
+            // SAFETY: `input` and `buf` outlive the request, which `request` finishes.
             unsafe {
                 DeviceIoControl(
                     file,
@@ -307,7 +339,7 @@ impl Journal {
             let mut batch = Batch::default();
             let mut at = cursor.next;
             while at < journal.next && !cancel.is_cancelled() {
-                let n = self.read(journal.id, at, false, &mut || cancel.is_cancelled())?;
+                let n = self.read(journal.id, at, None, cancel)?;
                 let mut full_at = None;
                 let next = parse_usn(&self.buf[..n], |r| {
                     if full_at.is_none() && !batch.add(r) {
@@ -336,10 +368,8 @@ impl Journal {
             if out.len() > had || Instant::now() >= deadline {
                 break;
             }
-            self.read(journal.id, at, true, &mut || cancel.is_cancelled() || Instant::now() >= deadline)?;
-            if !cancel.is_cancelled() {
-                std::thread::sleep(SETTLE);
-            }
+            self.read(journal.id, at, Some(deadline), cancel)?;
+            self.wake.wait(None, Instant::now() + SETTLE, cancel)?;
         }
         Ok(PollOutcome::Ok)
     }
@@ -349,19 +379,27 @@ impl Journal {
         let mut listable = HashMap::new();
         let mut upserts = Vec::new();
         let mut deletes = Vec::new();
-        for &(id, parent, deleted) in &batch.files {
+        let mut listings = Vec::new();
+        for &Touched { id, parent, deleted, security } in &batch.files {
             if cancel.is_cancelled() {
                 return false;
             }
             let state = if deleted { State::Gone } else { self.stat(id, parent, &mut listable) };
             match state {
-                State::Present(e) => upserts.push(e),
+                State::Present(e) => {
+                    // `stat` has found the parent listable: below a closed folder nothing is asked.
+                    if security && e.flags & flags::DIR != 0 {
+                        listings.push(Change::Listing { id, listable: self.can_list(id, &mut listable) });
+                    }
+                    upserts.push(e);
+                }
                 State::Gone => deletes.push(Change::Delete(id)),
                 State::Unknown => {}
             }
         }
         // Parents before children; deletes last so that entries moved out of a folder survive it.
         out.extend(parents_first(upserts).into_iter().map(Change::Upsert));
+        out.append(&mut listings);
         out.append(&mut deletes);
         true
     }
@@ -563,8 +601,9 @@ fn parents_first(entries: Vec<OwnedEntry>) -> Vec<OwnedEntry> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testutil::XorShift;
+    use super::super::testutil::{set_dacl, XorShift};
     use super::*;
+    use index_engine::provider::Interrupter;
     use std::path::{Path, PathBuf};
 
     fn v2(file: u64, parent: u64, usn: i64, reason: u32) -> Vec<u8> {
@@ -632,7 +671,11 @@ mod tests {
         ] {
             assert!(batch.add(record));
         }
-        assert_eq!(batch.files, [(100, 30, false), (101, 20, true)]);
+        let touched = |id, parent, deleted, security| Touched { id, parent, deleted, security };
+        assert_eq!(batch.files, [touched(100, 30, false, false), touched(101, 20, true, false)]);
+        // A security change is not forgotten when the file is written afterwards.
+        assert!(batch.add(r(100, 30, REASON_SECURITY)) && batch.add(r(100, 30, 0x1)));
+        assert_eq!(batch.files[0], touched(100, 30, false, true));
         for i in 0..BATCH as u64 {
             batch.add(r(1000 + i, 20, 1));
         }
@@ -783,6 +826,33 @@ mod tests {
     }
 
     #[test]
+    fn real_journal_reports_lost_and_regained_access() {
+        let Some(mut j) = journal() else {
+            return;
+        };
+        let tmp = TempDir::new("access");
+        let folder = tmp.0.join("hr");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("secret.txt"), b"x").unwrap();
+        let id = id_of(&folder);
+        let mut cursor = j.head().unwrap();
+        let listing = |out: &[Change]| {
+            out.iter().rev().find_map(|c| match c {
+                Change::Listing { id: at, listable } if *at == id => Some(*listable),
+                _ => None,
+            })
+        };
+        // everyone: not FILE_LIST_DIRECTORY, but all else
+        set_dacl(&folder, "D:P(D;;0x1;;;WD)(A;;FA;;;WD)");
+        let mut closed = Vec::new();
+        drain(&mut j, &mut cursor, &mut closed);
+        set_dacl(&folder, "D:P(A;OICI;FA;;;WD)");
+        let mut open = Vec::new();
+        drain(&mut j, &mut cursor, &mut open);
+        assert_eq!((listing(&closed), listing(&open)), (Some(false), Some(true)));
+    }
+
+    #[test]
     fn real_journal_latency_cancel_and_lost() {
         let Some(mut j) = journal() else {
             return;
@@ -812,6 +882,8 @@ mod tests {
             samples.push(seen.duration_since(writer.join().unwrap()));
         }
         samples.sort();
+        // A read that did not complete on new records would take the whole 5 s.
+        assert!(samples[samples.len() / 2] < Duration::from_secs(1), "{samples:?}");
         println!(
             "poll latency after create: median {:?}, max {:?}",
             samples[samples.len() / 2],
@@ -820,9 +892,12 @@ mod tests {
 
         let source = search_core::cancel::CancelSource::default();
         let token = source.next();
+        let interrupter = Interrupter::default();
+        interrupter.install();
         let canceller = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(50));
             source.next();
+            interrupter.fire();
         });
         let start = Instant::now();
         // Other programs may produce changes first; keep waiting until the cancel arrives.

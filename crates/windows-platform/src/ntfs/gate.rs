@@ -115,9 +115,10 @@ impl<'a> Gate<'a> {
     }
 
     /// Checks and passes on the folders. Returns how many can not be listed, or `None` when
-    /// cancelled. Folders with the same security id have the same security descriptor, and this
-    /// process has one token, so one folder that opens speaks for all of them. Id 0 means unknown:
-    /// those folders are checked one by one.
+    /// cancelled. Folders with the same security id had the same security descriptor when the MFT was
+    /// read, and this process has one token, so two folders that open speak for all of them. If one
+    /// opens and one does not, the rights have changed since and each folder is checked. Id 0 means
+    /// unknown: those folders are checked one by one.
     pub fn finish(self, check: &(impl Fn(FileId) -> Listing + Sync), cancel: &CancelToken) -> Option<u64> {
         let Gate { sink, folders, names } = self;
         let mut order: Vec<usize> = (0..folders.len()).collect();
@@ -131,30 +132,39 @@ impl<'a> Gate<'a> {
             }
         }
 
-        let allowed = |group: &Range<usize>| {
-            let mut refusals = 0;
-            for &i in &order[group.clone()] {
+        // The folders of one group that can be listed.
+        let listable = |group: &Range<usize>| -> Vec<usize> {
+            let members = &order[group.clone()];
+            let (mut allowed, mut refused) = (0, 0);
+            for &i in members {
                 if cancel.is_cancelled() {
-                    return false;
+                    return Vec::new();
                 }
                 match check(folders[i].id) {
-                    Listing::Allowed => return true,
-                    Listing::Refused => refusals += 1,
+                    Listing::Allowed => allowed += 1,
+                    Listing::Refused => refused += 1,
                     Listing::Gone => {}
                 }
-                if refusals == REFUSALS {
-                    return false;
+                if allowed > 0 && refused > 0 {
+                    let open =
+                        |&&i: &&usize| !cancel.is_cancelled() && check(folders[i].id) == Listing::Allowed;
+                    return members.iter().filter(open).copied().collect();
+                }
+                if allowed == 2 || refused == REFUSALS {
+                    break;
                 }
             }
-            false
+            if allowed > 0 {
+                members.to_vec()
+            } else {
+                Vec::new()
+            }
         };
         let next = AtomicUsize::new(0);
         let work = || {
             let mut open = Vec::new();
             while let Some(group) = groups.get(next.fetch_add(1, Ordering::Relaxed)) {
-                if allowed(group) {
-                    open.extend_from_slice(&order[group.clone()]);
-                }
+                open.extend(listable(group));
             }
             open
         };
@@ -191,15 +201,13 @@ impl<'a> Gate<'a> {
 #[cfg(test)]
 mod tests {
     use super::super::journal::dir_id;
+    use super::super::testutil::set_dacl;
     use super::*;
     use search_core::cancel::CancelSource;
     use std::collections::HashMap;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::Mutex;
-    use windows::core::{HSTRING, PCWSTR};
-    use windows::Win32::Foundation::{LocalFree, HLOCAL};
-    use windows::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
-    use windows::Win32::Security::{SetFileSecurityW, DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+    use windows::core::HSTRING;
 
     /// Id to flags.
     #[derive(Default)]
@@ -244,6 +252,7 @@ mod tests {
             (10, 7), // open
             (20, 8), // closed
             (11, 7),
+            (12, 7),
             (30, 9), // closed twice
             (31, 9),
             (40, 0), // unknown ids, each on its own
@@ -258,7 +267,21 @@ mod tests {
             let want = if [20, 30, 31, 41, 60].contains(&id) { CLOSED } else { flags::DIR };
             assert_eq!(seen[&id], want, "{id}");
         }
-        assert!(!asked.into_inner().unwrap().contains(&11), "10 answered for it");
+        assert!(!asked.into_inner().unwrap().contains(&12), "10 and 11 answered for it");
+    }
+
+    #[test]
+    fn one_folder_that_opens_does_not_clear_its_group() {
+        let many: Vec<(u64, u32)> = (100..120).map(|id| (id, 1)).collect();
+        // The first was opened by an administrator after the MFT was read; and one further down.
+        for opened in [[100, 100], [103, 117]] {
+            let check = |id| if opened.contains(&id) { Listing::Allowed } else { Listing::Refused };
+            let (closed, seen) = run(&many, check, &CancelToken::never());
+            for (id, _) in &many {
+                assert_eq!(seen[id] == flags::DIR, opened.contains(id), "{id}");
+            }
+            assert_eq!(closed, Some(20 - if opened[0] == opened[1] { 1 } else { 2 }));
+        }
     }
 
     #[test]
@@ -289,24 +312,6 @@ mod tests {
         source.next();
         let (closed, seen) = run(&[(10, 1)], |_| Listing::Allowed, &old);
         assert_eq!((closed, seen.len()), (None, 0));
-    }
-
-    fn set_dacl(path: &Path, sddl: &str) {
-        let mut descriptor = PSECURITY_DESCRIPTOR::default();
-        // SAFETY: the strings are nul terminated; the descriptor is freed once, after its last use.
-        unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                &HSTRING::from(sddl),
-                1,
-                &mut descriptor,
-                None,
-            )
-            .unwrap();
-            let path = HSTRING::from(path.as_os_str());
-            let set = SetFileSecurityW(PCWSTR(path.as_ptr()), DACL_SECURITY_INFORMATION, descriptor);
-            LocalFree(Some(HLOCAL(descriptor.0)));
-            set.ok().unwrap();
-        }
     }
 
     /// A folder below the temp folder in which `closed` can not be listed by anyone until dropped.

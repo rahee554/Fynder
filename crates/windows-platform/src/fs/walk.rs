@@ -331,6 +331,7 @@ pub fn walk_folder(
     sink: &mut dyn EntrySink,
     cancel: &CancelToken,
 ) -> io::Result<ScanOutcome> {
+    crate::ntfs::refuse_raised()?;
     let relative = below(&info.root, path)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "folder is not below the root"))?;
     let start = Some((relative, id));

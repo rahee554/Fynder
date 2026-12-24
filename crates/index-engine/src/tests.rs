@@ -510,6 +510,11 @@ struct Script {
     scans: u32,
     offline: bool,
     lost: bool,
+    /// A scan waits while this is set, and is cut short if its token is cancelled.
+    hold: bool,
+    /// The next poll returns at once: with an error, or with nothing.
+    error: bool,
+    nothing: bool,
 }
 
 struct Fake {
@@ -526,10 +531,16 @@ impl Provider for Fake {
         &mut self,
         sink: &mut dyn EntrySink,
         progress: &dyn Fn(u64),
-        _: &CancelToken,
+        cancel: &CancelToken,
     ) -> io::Result<ScanOutcome> {
-        let mut s = self.script.lock();
-        s.scans += 1;
+        self.script.lock().scans += 1;
+        while self.script.lock().hold {
+            if cancel.is_cancelled() {
+                return Ok(ScanOutcome { cursor: None, complete: false, skipped: 0 });
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let s = self.script.lock();
         s.entries.iter().for_each(|e| push(sink, e));
         progress(s.entries.len() as u64);
         let cursor = self.journal.then_some(Cursor { journal_id: 1, next: s.log.len() as i64 });
@@ -547,6 +558,12 @@ impl Provider for Fake {
             let mut s = self.script.lock();
             if s.offline {
                 return Ok(PollOutcome::Offline);
+            }
+            if std::mem::take(&mut s.error) {
+                return Err(io::Error::other("scripted"));
+            }
+            if std::mem::take(&mut s.nothing) {
+                return Ok(PollOutcome::Ok);
             }
             if std::mem::take(&mut s.lost) {
                 return Ok(PollOutcome::Lost);
@@ -569,7 +586,8 @@ impl Provider for Fake {
         sink: &mut dyn EntrySink,
         _: &CancelToken,
     ) -> io::Result<()> {
-        if String::from_utf16_lossy(path).ends_with("moved-in") {
+        let path = String::from_utf16_lossy(path);
+        if path.ends_with("moved-in") || path.ends_with("reopened") {
             push(sink, &entry(901, id, "came-along.txt", false));
         }
         Ok(())
@@ -840,4 +858,216 @@ fn the_last_scan_command_wins() {
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(s.lock().scans, 2, "the rebuild was replaced");
     assert_eq!(hits(&e, "elevated").len(), 1);
+}
+
+fn status(e: &Engine) -> VolumeState {
+    e.status()[0].state.clone()
+}
+
+/// An engine with one ready volume: `docs\alpha.txt`.
+fn one_volume(dir: &TempDir, journal: bool) -> (Engine, u16, Shared) {
+    let s = script([entry(10, ROOT, "docs", true), entry(11, 10, "alpha.txt", false)]);
+    let e = engine(dir);
+    let slot = add(&e, "E:", 1, &s, journal);
+    wait("ready", || ready(&e, slot));
+    (e, slot, s)
+}
+
+fn scans(s: &Shared) -> u32 {
+    s.lock().scans
+}
+
+fn pause_for_a_moment(e: &Engine, slot: u16) {
+    e.pause(slot);
+    wait("paused", || status(e) == VolumeState::Paused);
+}
+
+#[test]
+fn resume_and_unchanged_rules_leave_a_scan_running() {
+    let dir = TempDir::new();
+    let (e, slot, s) = one_volume(&dir, true);
+    s.lock().hold = true;
+    e.rebuild(slot);
+    wait("scanning", || scans(&s) == 2);
+    e.resume(slot);
+    e.configure(|_| {});
+    std::thread::sleep(Duration::from_millis(50));
+    s.lock().hold = false;
+    wait("finished", || status(&e) == VolumeState::Ready);
+    assert_eq!(scans(&s), 2);
+}
+
+#[test]
+fn an_interrupted_rescan_runs_after_resume() {
+    let dir = TempDir::new();
+    let (e, slot, s) = one_volume(&dir, true);
+    s.lock().hold = true;
+    e.configure(|c| c.exclusions.names.push("docs".into()));
+    wait("rescanning", || scans(&s) == 2);
+    pause_for_a_moment(&e, slot);
+    s.lock().hold = false;
+    e.resume(slot);
+    wait("the exclusion applies", || scans(&s) == 3 && hits(&e, "alpha").is_empty() && ready(&e, slot));
+}
+
+#[test]
+fn an_interrupted_replacement_scan_gives_way_to_the_own_scan() {
+    let dir = TempDir::new();
+    let (e, slot, s) = one_volume(&dir, true);
+    let (started, is_started) = std::sync::mpsc::channel();
+    e.scan_with(
+        slot,
+        Box::new(move |_, _, cancel| {
+            started.send(()).unwrap();
+            while !cancel.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Ok(ScanOutcome { cursor: None, complete: false, skipped: 0 })
+        }),
+    );
+    is_started.recv().unwrap();
+    pause_for_a_moment(&e, slot);
+    e.resume(slot);
+    wait("own scan", || scans(&s) == 2 && ready(&e, slot));
+}
+
+#[test]
+fn a_rebuild_does_not_end_a_pause() {
+    let dir = TempDir::new();
+    let (e, slot, s) = one_volume(&dir, true);
+    pause_for_a_moment(&e, slot);
+    e.rebuild(slot);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!((status(&e), scans(&s)), (VolumeState::Paused, 1));
+    e.resume(slot);
+    wait("rebuilt", || scans(&s) == 2 && ready(&e, slot));
+}
+
+#[test]
+fn a_command_does_not_cancel_the_scan_it_asked_for() {
+    let dir = TempDir::new();
+    let (e, slot, _) = one_volume(&dir, true);
+    let (started, is_started) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    e.scan_with(
+        slot,
+        Box::new(move |_, _, _| {
+            started.send(()).unwrap();
+            released.recv().unwrap();
+            Ok(ScanOutcome { cursor: None, complete: false, skipped: 0 })
+        }),
+    );
+    is_started.recv().unwrap();
+    // The next command is in the inbox long before it interrupts.
+    e.stall_sends(slot, 300);
+    let (told, was_cancelled) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            e.scan_with(
+                slot,
+                Box::new(move |_, _, cancel| {
+                    std::thread::sleep(Duration::from_millis(500));
+                    told.send(cancel.is_cancelled()).unwrap();
+                    Ok(ScanOutcome { cursor: None, complete: true, skipped: 0 })
+                }),
+            );
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        release.send(()).unwrap();
+        assert!(!was_cancelled.recv_timeout(Duration::from_secs(10)).unwrap());
+    });
+}
+
+#[test]
+fn repeated_losses_are_rescanned_with_growing_delays() {
+    let dir = TempDir::new();
+    let (e, slot, s) = one_volume(&dir, true);
+    let started = Instant::now();
+    s.lock().lost = true;
+    wait("first loss: at once", || scans(&s) == 2 && ready(&e, slot));
+    assert!(started.elapsed() < Duration::from_millis(250));
+    let again = Instant::now();
+    s.lock().lost = true;
+    wait("taken", || !s.lock().lost);
+    s.lock().log.push(Change::Upsert(entry(12, 10, "beta.txt", false)));
+    wait("changes still arrive", || hits(&e, "beta").len() == 1);
+    wait("held back", || scans(&s) == 3 && ready(&e, slot));
+    assert!(again.elapsed() >= Duration::from_millis(300), "{:?}", again.elapsed());
+    let third = Instant::now();
+    s.lock().lost = true;
+    wait("longer", || scans(&s) == 4);
+    assert!(third.elapsed() >= Duration::from_millis(600), "{:?}", third.elapsed());
+}
+
+#[test]
+fn a_failure_is_cleared_by_an_empty_poll() {
+    let dir = TempDir::new();
+    let (e, slot, s) = one_volume(&dir, true);
+    e.scan_with(slot, Box::new(|_, _, _| Err(io::Error::from(io::ErrorKind::PermissionDenied))));
+    wait("failed", || matches!(status(&e), VolumeState::Failed(_)));
+    s.lock().nothing = true;
+    wait("ready again", || status(&e) == VolumeState::Ready);
+    assert_eq!(scans(&s), 1);
+}
+
+#[test]
+fn an_abbreviation_and_a_parent_match_report_a_record_once() {
+    let dir = TempDir::new();
+    let mut st = build(
+        &dir,
+        1,
+        collect([entry(10, ROOT, "abc", true), entry(11, 10, "a_b_c report", false)]),
+        &Rules::default(),
+    );
+    let fuzzy = SearchOptions { fuzzy: true, ..all() };
+    let once = (vec![r"\abc\a_b_c report".to_string()], 1);
+    assert_eq!(find(&st, "abc report", vec![0], &fuzzy), once);
+    // The same for a changed record, which is searched on its own.
+    st.apply(Change::Upsert(entry(11, 10, "a_b_c report 2", false)), &mut Vec::new());
+    assert_eq!(find(&st, "abc report", vec![0], &fuzzy).1, 1);
+}
+
+#[test]
+fn new_folders_know_whether_they_have_content() {
+    let dir = TempDir::new();
+    let mut st = build(&dir, 1, collect([entry(10, ROOT, "docs", true)]), &Rules::default());
+    let mut new = Vec::new();
+    st.apply(Change::Upsert(entry(20, 10, "unzipped", true)), &mut new);
+    let v = st.base.clone();
+    assert!(!st.has_children(&v.view(), new[0]));
+    st.apply(Change::Upsert(entry(21, 20, "f", false)), &mut new);
+    assert!(st.has_children(&v.view(), new[0]));
+    st.apply(Change::Delete(21), &mut new);
+    assert!(!st.has_children(&v.view(), new[0]));
+}
+
+#[test]
+fn a_closed_folder_loses_its_content_and_gets_it_back() {
+    let dir = TempDir::new();
+    let s = script([
+        entry(10, ROOT, "reopened", true),
+        entry(11, 10, "secret.txt", false),
+        entry(12, 10, "sub", true),
+        entry(13, 12, "deeper.txt", false),
+    ]);
+    let e = engine(&dir);
+    let slot = add(&e, "E:", 1, &s, true);
+    wait("ready", || ready(&e, slot));
+    s.lock().log.push(Change::Listing { id: 10, listable: false });
+    wait("closed", || hits(&e, "secret").is_empty() && hits(&e, "deeper").is_empty());
+    assert!(hits(&e, "sub").is_empty());
+    assert_eq!(hits(&e, "reopened").len(), 1, "the folder itself stays");
+    s.lock().log.push(Change::Listing { id: 10, listable: true });
+    wait("listed again", || hits(&e, "came-along").len() == 1);
+}
+
+#[test]
+fn snapshots_of_the_first_format_are_refused() {
+    let dir = TempDir::new();
+    drop(build(&dir, 1, collect([entry(10, ROOT, "a", false)]), &Rules::default()));
+    let path = dir.0.join("1.idx");
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes[8..16].copy_from_slice(&1u64.to_le_bytes());
+    std::fs::write(&path, bytes).unwrap();
+    assert!(base::Base::open(&path).is_err());
 }

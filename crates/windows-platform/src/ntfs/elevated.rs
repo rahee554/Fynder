@@ -459,6 +459,10 @@ fn grants_any(path: &Path, rights: &[u32]) -> bool {
 }
 
 fn is_protected(exe: &Path) -> bool {
+    protected_by(exe, grants_any)
+}
+
+fn protected_by(exe: &Path, grants: impl Fn(&Path, &[u32]) -> bool) -> bool {
     const DELETE: u32 = 0x1_0000;
     const WRITE_DAC: u32 = 0x4_0000;
     const WRITE_OWNER: u32 = 0x8_0000;
@@ -467,11 +471,18 @@ fn is_protected(exe: &Path) -> bool {
     const APPEND: u32 = 0x4;
     const DELETE_CHILD: u32 = 0x40;
     let Some(folder) = exe.parent() else { return false };
-    !grants_any(exe, &[WRITE, APPEND, DELETE, WRITE_DAC, WRITE_OWNER])
-        && !grants_any(folder, &[WRITE, APPEND, DELETE_CHILD, DELETE, WRITE_DAC, WRITE_OWNER])
+    // A folder further up that can be renamed, or lets its children be, allows a swap of the whole
+    // path. A drive root can not be renamed.
+    let swappable = |up: &Path| {
+        let own = if up.parent().is_some() { DELETE } else { DELETE_CHILD };
+        grants(up, &[DELETE_CHILD, WRITE_DAC, WRITE_OWNER, own])
+    };
+    !grants(exe, &[WRITE, APPEND, DELETE, WRITE_DAC, WRITE_OWNER])
+        && !grants(folder, &[WRITE, APPEND, DELETE_CHILD, DELETE, WRITE_DAC, WRITE_OWNER])
+        && !folder.ancestors().skip(1).any(swappable)
 }
 
-/// Whether neither our exe nor its folder can be changed by this unelevated user, and so not by other
+/// Whether neither our exe, its folder nor a folder above can be changed by this unelevated user, and so not by other
 /// programs of the user either. If false, what a turbo scan elevates could have been swapped: the
 /// settings page then recommends the installation for all users. False in an elevated process.
 pub fn exe_is_protected() -> bool {
@@ -592,6 +603,7 @@ impl Session {
         progress: &dyn Fn(u64),
         cancel: &CancelToken,
     ) -> io::Result<ScanOutcome> {
+        super::refuse_raised()?;
         let root = gate::open_root(volume);
         let check = root.map(|root| move |id| gate::listing(&root, id));
         self.scan_checked(volume, sink, progress, cancel, check)
@@ -942,6 +954,16 @@ mod tests {
         assert!(got.0.is_empty());
         drop(c);
         helper.join().unwrap();
+    }
+
+    #[test]
+    fn a_writable_folder_far_up_leaves_the_exe_unprotected() {
+        let exe = Path::new(r"D:\apps\tools\fynder\fynder.exe");
+        assert!(protected_by(exe, |_, _| false));
+        for up in [r"D:\apps\tools", r"D:\apps", r"D:\"] {
+            // DELETE_CHILD alone
+            assert!(!protected_by(exe, |p, rights| p == Path::new(up) && rights.contains(&0x40)), "{up}");
+        }
     }
 
     #[test]

@@ -3,6 +3,7 @@ mod filter;
 mod nt;
 pub mod provider;
 pub mod volumes;
+pub(crate) mod wake;
 pub mod walk;
 pub mod watch;
 

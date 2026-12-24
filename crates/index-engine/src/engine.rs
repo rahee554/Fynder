@@ -3,7 +3,7 @@ use crate::base::{self, unpack_size, unpack_time, Meta};
 use crate::builder::Collector;
 use crate::persist::Store;
 use crate::provider::{
-    Change, Cursor, EngineConfig, EntrySink, PollOutcome, Provider, ScanOutcome, VolumeInfo,
+    Change, Cursor, EngineConfig, EntrySink, Interrupter, PollOutcome, Provider, ScanOutcome, VolumeInfo,
 };
 use crate::rules::{self, Rules};
 use crate::search::{self, Ranked, SearchOptions, Target};
@@ -27,6 +27,11 @@ const APPLY_BATCH: usize = 2_000;
 const COMPACT_MIN: usize = 20_000;
 /// Save the delta when the journal has moved this many bytes (it holds 32 MB by default).
 const SAVE_DISTANCE: i64 = 4 << 20;
+/// A share that keeps losing changes is rescanned after this wait, doubled each time up to the
+/// maximum. The first loss after a quiet period is rescanned at once.
+const BACKOFF: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 30_000 });
+const BACKOFF_MAX: Duration = Duration::from_secs(600);
+const QUIET: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum VolumeState {
@@ -109,13 +114,28 @@ struct Volume {
     commands: Sender<Command>,
     /// Interrupts the worker's current wait or scan.
     interrupt: CancelSource,
+    interrupter: Interrupter,
+    /// Held while a command is sent and interrupts, and while the worker takes a token: a token
+    /// taken after a command was sent is never cancelled by that command.
+    gate: Mutex<()>,
+    /// Hash of the rules last sent to the worker.
+    rules: AtomicU64,
+    #[cfg(test)]
+    pub(crate) send_stall_ms: AtomicU64,
 }
 
 impl Volume {
     fn send(&self, c: Command) {
-        // Order matters: the worker takes its token first and then looks for commands.
+        let _gate = self.gate.lock();
+        // Nothing has to stop for a resume: a scan that is running goes on.
+        let interrupts = !matches!(c, Command::Resume);
         let _ = self.commands.send(c);
-        self.interrupt.next();
+        #[cfg(test)]
+        std::thread::sleep(Duration::from_millis(self.send_stall_ms.load(Relaxed)));
+        if interrupts {
+            self.interrupt.next();
+            self.interrupter.fire();
+        }
     }
 }
 
@@ -172,6 +192,7 @@ impl Engine {
         let slot = self.slots.fetch_add(1, Relaxed) as u16;
         let store = Store::new(&self.config.lock().data_dir, info.key)?;
         let (commands, inbox) = unbounded();
+        let rules = self.rules(&info);
         let volume = Arc::new(Volume {
             slot,
             state: RwLock::new(None),
@@ -188,13 +209,18 @@ impl Engine {
             scanned: AtomicU64::new(0),
             commands,
             interrupt: CancelSource::default(),
+            interrupter: Interrupter::default(),
+            gate: Mutex::new(()),
+            rules: AtomicU64::new(rules.hash),
+            #[cfg(test)]
+            send_stall_ms: AtomicU64::new(0),
             info: info.clone(),
         });
         let worker = Worker {
             volume: volume.clone(),
             provider,
             store,
-            rules: self.rules(&info),
+            rules,
             inbox,
             on_event: self.on_event.clone(),
             generations: self.generations.clone(),
@@ -203,6 +229,12 @@ impl Engine {
             cursor: None,
             saved: None,
             dirty: false,
+            due: false,
+            replacement: None,
+            stopped: false,
+            rescan_at: None,
+            backoff: Duration::ZERO,
+            scanned_at: None,
         };
         self.volumes.write().push(volume);
         let thread =
@@ -231,6 +263,13 @@ impl Engine {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn stall_sends(&self, slot: u16, ms: u64) {
+        if let Some(v) = self.volume(slot) {
+            v.send_stall_ms.store(ms, Relaxed);
+        }
+    }
+
     fn volume(&self, slot: u16) -> Option<Arc<Volume>> {
         self.volumes.read().iter().find(|v| v.slot == slot).cloned()
     }
@@ -249,7 +288,8 @@ impl Engine {
         self.command(slot, Command::Resume);
     }
     /// Rebuilds from another source. If it fails, the volume's own scan is not started: the previous
-    /// index stays and the status says why.
+    /// index stays and the status says why. If it is interrupted, it can not run again, so the
+    /// volume's own scan takes its place.
     pub fn scan_with(&self, slot: u16, scan: ScanFn) {
         self.command(slot, Command::ScanWith(scan));
     }
@@ -258,7 +298,10 @@ impl Engine {
     pub fn configure(&self, change: impl FnOnce(&mut EngineConfig)) {
         change(&mut self.config.lock());
         for v in self.volumes.read().iter() {
-            v.send(Command::Rules(self.rules(&v.info)));
+            let rules = self.rules(&v.info);
+            if v.rules.swap(rules.hash, Relaxed) != rules.hash {
+                v.send(Command::Rules(rules));
+            }
         }
     }
 
@@ -479,29 +522,36 @@ struct Worker {
     saved: Option<Cursor>,
     /// Changes applied since the files were written.
     dirty: bool,
-}
-
-/// What the worker does next.
-enum Next {
-    Poll,
-    Scan(Option<ScanFn>),
-    /// The index is out of date: any scan will do.
-    Refresh,
-    Stop,
+    /// The volume's own scan is wanted and has not succeeded yet.
+    due: bool,
+    /// A replacement scan that has not started yet. It runs before the volume's own.
+    replacement: Option<ScanFn>,
+    stopped: bool,
+    /// When the rescan for lost changes is to run, while it is held back.
+    rescan_at: Option<Instant>,
+    /// Wait before the next rescan for lost changes.
+    backoff: Duration,
+    /// End of the last successful scan.
+    scanned_at: Option<Instant>,
 }
 
 impl Worker {
     fn run(mut self) {
-        let mut next = self.load();
-        loop {
-            next = match next {
-                Next::Stop => break,
-                Next::Scan(source) => self.scan(source),
-                Next::Refresh => self.scan(None),
-                Next::Poll => self.poll(),
-            };
+        self.volume.interrupter.install();
+        self.load();
+        while !self.stopped {
+            if self.due || self.replacement.is_some() {
+                self.scan();
+            } else {
+                self.poll();
+            }
         }
         self.save_delta();
+    }
+
+    fn token(&self) -> CancelToken {
+        let _gate = self.volume.gate.lock();
+        self.volume.interrupt.next()
     }
 
     fn set(&self, state: VolumeState) {
@@ -530,15 +580,16 @@ impl Worker {
     }
 
     /// Opens the saved index. It answers searches before it has been checked or brought up to date.
-    fn load(&mut self) -> Next {
+    fn load(&mut self) {
         let (found, next_seq) = self.store.load();
         self.next_seq = next_seq;
-        let Some((base, seq)) = found else { return Next::Scan(None) };
+        self.due = true;
+        let Some((base, seq)) = found else { return };
         let same_root = base.meta.root_id == self.volume.info.root_id;
         if !same_root || base.meta.rules != self.rules.hash {
             drop(base);
             self.store.remove(seq);
-            return Next::Scan(None);
+            return;
         }
         self.seq = seq;
         self.cursor = base.meta.cursor;
@@ -556,72 +607,75 @@ impl Worker {
         if !base.is_some_and(|b| b.verify()) {
             *self.volume.state.write() = None;
             self.store.remove(seq);
-            return Next::Scan(None);
+            return;
         }
         // Without a persistent change stream nobody knows what happened since the last run.
-        if self.cursor.is_none() {
-            Next::Scan(None)
-        } else {
-            Next::Poll
+        self.due = self.cursor.is_none();
+    }
+
+    fn command(&mut self, c: Command) {
+        match c {
+            Command::Pause => self.pause(),
+            c => self.note(c),
         }
     }
 
-    fn command(&mut self, c: Command) -> Option<Next> {
-        Some(match c {
-            Command::Stop => Next::Stop,
-            Command::Rebuild => Next::Scan(None),
-            Command::ScanWith(f) => Next::Scan(Some(f)),
+    /// Records what a command asks for.
+    fn note(&mut self, c: Command) {
+        match c {
+            Command::Stop => self.stopped = true,
+            // The last scan that was asked for wins.
+            Command::Rebuild => (self.due, self.replacement) = (true, None),
+            Command::ScanWith(f) => self.replacement = Some(f),
             Command::Rules(r) => {
-                if r.hash == self.rules.hash {
-                    return None;
-                }
-                self.rules = r;
-                Next::Refresh
-            }
-            Command::Resume => return None,
-            Command::Pause => {
-                self.save_delta();
-                self.set(VolumeState::Paused);
-                loop {
-                    match self.inbox.recv() {
-                        Ok(Command::Pause) => {}
-                        Ok(Command::Resume) => {
-                            self.set(VolumeState::Ready);
-                            // The gap is replayed from the journal; without one a scan is needed.
-                            return Some(if self.cursor.is_some() { Next::Poll } else { Next::Refresh });
-                        }
-                        Ok(Command::Rules(r)) => {
-                            // Remember that a scan is due after resuming.
-                            if r.hash != self.rules.hash {
-                                (self.rules, self.cursor) = (r, None);
-                            }
-                        }
-                        Ok(c) => return self.command(c),
-                        Err(_) => return Some(Next::Stop),
-                    }
+                if r.hash != self.rules.hash {
+                    (self.rules, self.due) = (r, true);
                 }
             }
-        })
+            Command::Pause | Command::Resume => {}
+        }
     }
 
-    fn scan(&mut self, mut source: Option<ScanFn>) -> Next {
-        // The last scan that was asked for wins. Commands that came after the token have cancelled it,
-        // so it is only good once the inbox was found empty.
-        let token = loop {
-            let token = self.volume.interrupt.next();
-            let mut waiting = false;
-            while let Ok(c) = self.inbox.try_recv() {
-                waiting = true;
-                match self.command(c) {
-                    Some(Next::Scan(wanted)) => source = wanted,
-                    Some(Next::Stop) => return Next::Stop,
-                    _ => {}
+    /// Scans that are asked for meanwhile wait for the resume.
+    fn pause(&mut self) {
+        self.save_delta();
+        self.set(VolumeState::Paused);
+        while !self.stopped {
+            match self.inbox.recv() {
+                Ok(Command::Resume) => {
+                    // The gap is replayed from the journal; without one a scan is needed.
+                    self.due |= self.cursor.is_none();
+                    self.set(VolumeState::Ready);
+                    return;
                 }
+                Ok(c) => self.note(c),
+                Err(_) => self.stopped = true,
             }
-            if !waiting {
+        }
+    }
+
+    /// Handles every waiting command; true if there was one.
+    fn drain(&mut self) -> bool {
+        let mut any = false;
+        while !self.stopped {
+            let Ok(c) = self.inbox.try_recv() else { break };
+            self.command(c);
+            any = true;
+        }
+        any
+    }
+
+    fn scan(&mut self) {
+        // Commands that are already waiting come first; the scan's token must be newer than them.
+        let token = loop {
+            let token = self.token();
+            if !self.drain() {
                 break token;
             }
         };
+        if self.stopped {
+            return;
+        }
         let started = Instant::now();
         let volume = self.volume.clone();
         volume.scanned.store(0, Relaxed);
@@ -630,6 +684,7 @@ impl Worker {
             volume.scanned.store(n, Relaxed);
             (self.on_event)(EngineEvent::Status(volume.slot));
         };
+        let source = self.replacement.take();
         let own_scan = source.is_none();
         let mut entries = Collector::default();
         let result = match source {
@@ -638,47 +693,45 @@ impl Worker {
         };
         let outcome = match result {
             Ok(o) if o.complete => o,
-            Ok(_) => return self.after_failed_scan(None, own_scan),
-            Err(e) => return self.after_failed_scan(Some(e), own_scan),
+            Ok(_) => return self.after_failed_scan(None, own_scan, &token),
+            Err(e) => return self.after_failed_scan(Some(e), own_scan, &token),
         };
         let columns = entries.finish(volume.info.root_id, &self.rules, volume.info.is_drive());
         let written = self.write(&columns, outcome.cursor);
         drop(columns);
         if let Err(e) = written {
-            return self.after_failed_scan(Some(e), own_scan);
+            return self.after_failed_scan(Some(e), own_scan, &token);
         }
+        (self.due, self.rescan_at, self.scanned_at) = (false, None, Some(Instant::now()));
         {
             let mut s = volume.status.lock();
             (s.last_scan, s.skipped) = (Some(started.elapsed()), outcome.skipped);
         }
         self.set(VolumeState::Ready);
         (self.on_event)(EngineEvent::Changed(volume.slot));
-        Next::Poll
     }
 
-    fn after_failed_scan(&mut self, error: Option<io::Error>, own_scan: bool) -> Next {
+    fn after_failed_scan(&mut self, error: Option<io::Error>, own_scan: bool, token: &CancelToken) {
+        let indexed = self.volume.state.read().is_some();
+        // A replacement can not run again, so the volume's own scan stands in for one that was cut
+        // short, or when there is no index at all.
+        if !own_scan && (error.is_none() || !indexed) {
+            self.due = true;
+        }
+        if token.is_cancelled() {
+            return; // by a command, which is handled next
+        }
         let Some(e) = error else {
-            // Interrupted by a command, which `poll` picks up. If there is no index yet, a new scan
-            // follows from there.
-            return if self.volume.state.read().is_some() { Next::Poll } else { self.wait_or_scan() };
+            if own_scan {
+                self.wait(Duration::from_secs(30));
+            }
+            return;
         };
         let gone = matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotConnected);
         self.set(if gone { VolumeState::Offline } else { VolumeState::Failed(e.to_string()) });
-        if !own_scan && self.volume.state.read().is_some() {
-            return Next::Poll;
-        }
-        // Try again later, or as soon as someone asks for it.
-        match self.inbox.recv_timeout(Duration::from_secs(if gone { 30 } else { 300 })) {
-            Ok(c) => self.command(c).unwrap_or(Next::Scan(None)),
-            Err(RecvTimeoutError::Timeout) => Next::Scan(None),
-            Err(RecvTimeoutError::Disconnected) => Next::Stop,
-        }
-    }
-
-    fn wait_or_scan(&mut self) -> Next {
-        match self.inbox.try_recv() {
-            Ok(c) => self.command(c).unwrap_or(Next::Scan(None)),
-            Err(_) => Next::Scan(None),
+        if own_scan {
+            // Try again later, or as soon as someone asks for it.
+            self.wait(Duration::from_secs(if gone { 30 } else { 300 }));
         }
     }
 
@@ -729,7 +782,7 @@ impl Worker {
                 }));
             }
         }
-        let token = self.volume.interrupt.next();
+        let token = self.token();
         for node in dirs {
             let known = {
                 let guard = self.volume.state.read();
@@ -738,7 +791,7 @@ impl Worker {
                     let node = st.current(node)?;
                     let r = RecordRef { generation: st.generation, slot: self.volume.slot, index: node };
                     let h = hit(st, &v, r, st.rel_path(&v, node)?);
-                    st.children(&v, node).is_empty().then_some((h.path_wide, h.id.file))
+                    (!st.has_children(&v, node)).then_some((h.path_wide, h.id.file))
                 })
             };
             let Some((path, id)) = known else { continue };
@@ -754,19 +807,24 @@ impl Worker {
         }
     }
 
-    fn poll(&mut self) -> Next {
-        let token = self.volume.interrupt.next();
-        while let Ok(c) = self.inbox.try_recv() {
-            if let Some(next) = self.command(c) {
-                return next;
-            }
+    fn poll(&mut self) {
+        let token = self.token();
+        self.drain();
+        if self.stopped || self.due || self.replacement.is_some() || token.is_cancelled() {
+            return;
         }
-        if token.is_cancelled() {
-            return Next::Poll;
+        let mut timeout = POLL;
+        if let Some(at) = self.rescan_at {
+            let left = at.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                (self.rescan_at, self.due) = (None, true);
+                return;
+            }
+            timeout = timeout.min(left);
         }
         let mut cursor = self.cursor.unwrap_or_default();
         let mut changes = Vec::new();
-        match self.provider.poll(&mut cursor, &mut changes, POLL, &token) {
+        match self.provider.poll(&mut cursor, &mut changes, timeout, &token) {
             Ok(PollOutcome::Ok) => {
                 if self.cursor.is_some() {
                     self.cursor = Some(cursor);
@@ -777,28 +835,46 @@ impl Worker {
                     self.housekeeping();
                     self.set(VolumeState::Ready);
                     (self.on_event)(EngineEvent::Changed(self.volume.slot));
-                } else if self.volume.status.lock().state == VolumeState::Offline {
+                } else if !token.is_cancelled() {
+                    // Working again after being offline or failing.
                     self.set(VolumeState::Ready);
                 }
-                Next::Poll
             }
-            Ok(PollOutcome::Lost) => Next::Scan(None),
+            Ok(PollOutcome::Lost) => match self.rescan_at {
+                // Already held back: some sources keep saying so until the rescan.
+                Some(at) => self.wait(at.saturating_duration_since(Instant::now())),
+                None => self.lost(),
+            },
             Ok(PollOutcome::Offline) => {
                 self.set(VolumeState::Offline);
-                self.wait(Duration::from_secs(10))
+                self.wait(Duration::from_secs(10));
             }
             Err(e) => {
                 self.set(VolumeState::Failed(e.to_string()));
-                self.wait(Duration::from_secs(60))
+                self.wait(Duration::from_secs(60));
             }
         }
     }
 
-    fn wait(&mut self, time: Duration) -> Next {
+    /// Schedules the rescan for lost changes.
+    fn lost(&mut self) {
+        if self.scanned_at.is_none_or(|t| t.elapsed() > QUIET) {
+            self.backoff = Duration::ZERO;
+        }
+        if self.backoff.is_zero() {
+            self.due = true;
+        } else {
+            self.rescan_at = Some(Instant::now() + self.backoff);
+        }
+        self.backoff = (self.backoff * 2).clamp(BACKOFF, BACKOFF_MAX);
+    }
+
+    /// Sleeps until a command arrives, at most `time`.
+    fn wait(&mut self, time: Duration) {
         match self.inbox.recv_timeout(time) {
-            Ok(c) => self.command(c).unwrap_or(Next::Poll),
-            Err(RecvTimeoutError::Timeout) => Next::Poll,
-            Err(RecvTimeoutError::Disconnected) => Next::Stop,
+            Ok(c) => self.command(c),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => self.stopped = true,
         }
     }
 
