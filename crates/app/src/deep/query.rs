@@ -1,0 +1,342 @@
+//! The deep search query: filter chips, saved searches and the worker thread that runs the query.
+//! The newest request wins and cancels the one before.
+use index_engine::{Ranked, SortKey};
+use parking_lot::{Condvar, Mutex};
+use search_core::cancel::CancelSource;
+use search_core::parser::{parse, CustomFilter};
+use search_core::query::{Query, Term};
+use search_core::{kinds, CancelToken};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use super::selection::{locate, Mark};
+use crate::core::Core;
+use crate::search::{apply_scope, nothing, options, parse_context, sentence, Message};
+
+/// Rows that are searched by id for a remembered row whose record changed.
+const LOOK_DEEP: usize = 50_000;
+const MAX_SAVED: usize = 50;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Chip {
+    All,
+    /// A filter keyword with its colon.
+    Token(String),
+    Saved(usize),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Saved {
+    pub name: String,
+    /// Empty: everywhere.
+    pub scope: String,
+    pub query: String,
+}
+
+/// The chips with their labels; `custom` marks the ones the user made.
+pub fn chips(filters: &[CustomFilter], saved: &[Saved]) -> Vec<(String, Chip, bool)> {
+    let token = |label: &str, t: &str| (label.to_string(), Chip::Token(t.to_string()), false);
+    let mut out = vec![
+        ("All".to_string(), Chip::All, false),
+        token("Folders", "folder:"),
+        token("Files", "file:"),
+        token("Documents", "doc:"),
+        token("Pictures", "pic:"),
+        token("Video", "video:"),
+        token("Audio", "audio:"),
+        token("Apps", "app:"),
+    ];
+    out.extend(filters.iter().map(|f| (f.keyword.clone(), Chip::Token(format!("{}:", f.keyword)), true)));
+    out.extend(saved.iter().enumerate().map(|(i, s)| (s.name.clone(), Chip::Saved(i), true)));
+    out
+}
+
+/// Narrows the typed query by the chip: both have to hold. False: nothing can match both.
+pub fn combine(query: &mut Query, chip: Query) -> bool {
+    let (q, c) = (&mut query.filters, chip.filters);
+    if q.dirs.is_some() && c.dirs.is_some() && q.dirs != c.dirs {
+        return false;
+    }
+    q.dirs = q.dirs.or(c.dirs);
+    if q.exts.is_empty() {
+        q.exts = c.exts;
+    } else if !c.exts.is_empty() {
+        q.exts.retain(|e| c.exts.contains(e));
+        if q.exts.is_empty() {
+            return false;
+        }
+    }
+    q.app |= c.app;
+    // The engine adds the program extensions to the others, which would widen instead of narrow.
+    if q.app && !q.exts.is_empty() {
+        q.exts.retain(|e| kinds::APP.contains(&e.as_str()));
+        q.app = false;
+        if q.exts.is_empty() {
+            return false;
+        }
+    }
+    query.within.extend(chip.within);
+    true
+}
+
+fn one_line(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
+}
+
+/// Adds a search, replacing one of the same name.
+pub fn remember(list: &mut Vec<Saved>, name: &str, scope: &str, query: &str) {
+    let new = Saved { name: one_line(name), scope: one_line(scope), query: one_line(query) };
+    list.retain(|s| !s.name.eq_ignore_ascii_case(&new.name));
+    list.push(new);
+    let extra = list.len().saturating_sub(MAX_SAVED);
+    list.drain(..extra);
+}
+
+pub fn parse_saved(text: &str) -> Vec<Saved> {
+    let line = |l: &str| {
+        let mut parts = l.splitn(3, '\t');
+        let (name, scope, query) = (parts.next()?, parts.next()?, parts.next()?);
+        (!name.is_empty()).then(|| Saved { name: name.into(), scope: scope.into(), query: query.into() })
+    };
+    text.lines().filter_map(line).take(MAX_SAVED).collect()
+}
+
+pub fn write_saved(path: &Path, list: &[Saved]) -> std::io::Result<()> {
+    let text: String = list.iter().map(|s| format!("{}\t{}\t{}\n", s.name, s.scope, s.query)).collect();
+    let next = path.with_extension("tmp");
+    std::fs::write(&next, text)?;
+    std::fs::rename(next, path)
+}
+
+/// What to keep when the list is made again for the same question.
+#[derive(Default)]
+pub struct Keep {
+    pub all: bool,
+    /// The selection, then the anchor and the current row if they are there.
+    pub marks: Vec<Mark>,
+    pub selected: usize,
+    pub anchor: Option<usize>,
+    pub current: Option<usize>,
+}
+
+pub struct Kept {
+    pub all: bool,
+    pub selected: Vec<usize>,
+    pub anchor: Option<usize>,
+    pub current: Option<usize>,
+}
+
+pub struct Request {
+    pub seq: u64,
+    pub text: String,
+    pub scope: Option<String>,
+    /// Filter keyword of the active chip.
+    pub chip: Option<String>,
+    pub sort: SortKey,
+    pub descending: bool,
+    pub keep: Option<Keep>,
+}
+
+pub struct Answer {
+    pub seq: u64,
+    pub hits: Arc<Vec<Ranked>>,
+    pub terms: Vec<Term>,
+    pub message: Message,
+    /// False: there was nothing to search for.
+    pub asked: bool,
+    pub elapsed: Duration,
+    pub kept: Option<Kept>,
+}
+
+#[derive(Default)]
+struct Slot {
+    next: Option<(Request, CancelToken)>,
+    stop: bool,
+}
+
+pub struct Worker {
+    slot: Arc<(Mutex<Slot>, Condvar)>,
+    source: CancelSource,
+}
+
+impl Worker {
+    pub fn new(core: Arc<Core>, deliver: impl Fn(Answer) + Send + 'static) -> std::io::Result<Worker> {
+        let slot = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
+        let inbox = slot.clone();
+        std::thread::Builder::new().name("deep queries".into()).spawn(move || loop {
+            let (request, cancel) = {
+                let mut slot = inbox.0.lock();
+                loop {
+                    if slot.stop {
+                        return;
+                    }
+                    match slot.next.take() {
+                        Some(next) => break next,
+                        None => inbox.1.wait(&mut slot),
+                    }
+                }
+            };
+            let answer = run(&core, request, &cancel);
+            if !cancel.is_cancelled() {
+                deliver(answer);
+            }
+        })?;
+        Ok(Worker { slot, source: CancelSource::default() })
+    }
+
+    pub fn submit(&self, request: Request) {
+        let mut slot = self.slot.0.lock();
+        slot.next = Some((request, self.source.next()));
+        self.slot.1.notify_one();
+    }
+
+    pub fn cancel(&self) {
+        self.source.next();
+        self.slot.0.lock().next = None;
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.cancel();
+        self.slot.0.lock().stop = true;
+        self.slot.1.notify_one();
+    }
+}
+
+fn warning(title: String) -> Message {
+    Message { title, detail: String::new(), warning: true }
+}
+
+fn run(core: &Core, request: Request, cancel: &CancelToken) -> Answer {
+    let started = Instant::now();
+    let mut answer = Answer {
+        seq: request.seq,
+        hits: Arc::default(),
+        terms: Vec::new(),
+        message: Message::default(),
+        asked: false,
+        elapsed: Duration::ZERO,
+        kept: None,
+    };
+    let settings = core.settings();
+    let context = parse_context(&settings);
+    let typed = request.text.trim();
+    let mut query = match parse(typed, &context) {
+        Ok(q) => q,
+        Err(e) => {
+            answer.message = warning(sentence(&e.0));
+            return answer;
+        }
+    };
+    if let Some(scope) = &request.scope {
+        apply_scope(&mut query, scope);
+    }
+    let mut possible = true;
+    if let Some(chip) = &request.chip {
+        match parse(chip, &context) {
+            Ok(chip) => possible = combine(&mut query, chip),
+            Err(e) => {
+                answer.message = warning(sentence(&e.0));
+                return answer;
+            }
+        }
+    }
+    if query.is_blank() {
+        answer.message = Message {
+            title: "Search files and folders".into(),
+            detail: "Type part of a name, or choose a filter above.".into(),
+            warning: false,
+        };
+        return answer;
+    }
+    answer.asked = true;
+    let mut hits = Vec::new();
+    let mut status = Default::default();
+    if possible {
+        let mut opts = options(core, &settings, &query, typed, usize::MAX);
+        (opts.sort, opts.descending) = (request.sort, request.descending);
+        let found = core.engine.search(&query, &opts, cancel);
+        (hits, status) = (found.hits, found.scope);
+    }
+    if let Some(w) = query.warnings.first() {
+        answer.message = warning(sentence(w));
+    } else if hits.is_empty() {
+        answer.message = nothing(&query, status, core.summary().busy);
+    }
+    answer.kept = request.keep.map(|keep| {
+        let id_of = |r| core.engine.resolve(r).map(|h| h.id);
+        let found = locate(hits.iter().map(|h| h.record), &keep.marks, id_of, LOOK_DEEP);
+        let at = |i: Option<usize>| i.and_then(|i| found.get(i).copied().flatten());
+        Kept {
+            all: keep.all,
+            selected: found.iter().take(keep.selected).copied().flatten().collect(),
+            anchor: at(keep.anchor),
+            current: at(keep.current),
+        }
+    });
+    answer.hits = Arc::new(hits);
+    answer.terms = query.terms;
+    answer.elapsed = started.elapsed();
+    answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use search_core::parser::ParseContext;
+
+    fn q(text: &str) -> Query {
+        let context = ParseContext { custom_filters: Vec::new(), now: 1_800_000_000, utc_offset: 0 };
+        parse(text, &context).expect("query")
+    }
+
+    fn joined(typed: &str, chip: &str) -> Option<Query> {
+        let mut query = q(typed);
+        combine(&mut query, q(chip)).then_some(query)
+    }
+
+    #[test]
+    fn every_built_in_chip_filters() {
+        for (label, chip, custom) in chips(&[], &[]) {
+            assert!(!custom);
+            match chip {
+                Chip::Token(t) => assert!(!q(&t).filters.is_empty(), "{label}"),
+                _ => assert_eq!(chip, Chip::All),
+            }
+        }
+    }
+
+    #[test]
+    fn chip_and_typed_text_both_hold() {
+        let both = joined("E: report", "doc:").expect("possible");
+        assert_eq!(both.scope, q("E: report").scope);
+        assert_eq!(both.terms, q("report").terms);
+        assert_eq!(both.filters.exts, q("doc:").filters.exts);
+        assert_eq!(joined("*.pdf", "doc:").expect("pdf is a document").filters.exts, ["pdf"]);
+        assert_eq!(joined("*.pdf", "pic:"), None);
+        assert_eq!(joined("folder:", "file:"), None);
+        assert_eq!(joined("*.txt", "app:"), None);
+        let programs = joined("*.exe", "app:").expect("possible");
+        assert_eq!((programs.filters.exts, programs.filters.app), (vec!["exe".to_string()], false));
+        assert!(joined("setup", "app:").expect("possible").filters.app);
+    }
+
+    #[test]
+    fn saved_searches_survive_the_file() {
+        let mut list = Vec::new();
+        remember(&mut list, "Invoices", r"D:\Work", "invoice *.pdf");
+        remember(&mut list, "a\tb\nc", "", "size:>10mb");
+        remember(&mut list, "invoices", "", "invoice");
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "a b c");
+        let dir = std::env::temp_dir().join(format!("fynder-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp folder");
+        let file = dir.join("saved.txt");
+        write_saved(&file, &list).expect("written");
+        assert_eq!(parse_saved(&std::fs::read_to_string(&file).expect("read")), list);
+        std::fs::remove_dir_all(dir).expect("removed");
+        assert!(parse_saved("broken\n\t\t\nx\ty").is_empty());
+    }
+}
