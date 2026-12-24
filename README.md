@@ -7,19 +7,27 @@
   </a>
 </p>
 
-<p align="center">File search and launcher for Windows. Type a few letters, open the file.</p>
+<h3 align="center">Type a few letters. Open the file.</h3>
+
+<p align="center">A fast, light file search and launcher for Windows. It works right inside File Explorer.</p>
 
 <p align="center">
+  <a href="https://github.com/rahee554/Fynder/releases"><img src="https://img.shields.io/github/v/release/rahee554/Fynder?include_prereleases&label=release&color=2463ff" alt="Latest release"></a>
   <a href="https://github.com/rahee554/Fynder/actions/workflows/ci.yml"><img src="https://github.com/rahee554/Fynder/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2463ff" alt="Windows 10 and 11">
+  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/made%20with-Rust-2463ff?logo=rust&logoColor=white" alt="Made with Rust"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-2463ff" alt="Licence: MIT"></a>
-  <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/Rust-1.93%2B-2463ff" alt="Rust 1.93 or newer"></a>
+  <br>
+  <a href="https://github.com/rahee554"><img src="https://img.shields.io/badge/author-Raheel%20Ahmad-12182b" alt="Author: Raheel Ahmad"></a>
+  <a href="https://www.facebook.com/artflow.pk"><img src="https://img.shields.io/badge/powered%20by-Artflow%20Studio-12182b" alt="Powered by Artflow Studio"></a>
 </p>
 
 <p align="center">
+  <a href="https://github.com/rahee554/Fynder/releases"><b>Download</b></a> ·
   <a href="https://rahee554.github.io/Fynder/">Website</a> ·
   <a href="https://rahee554.github.io/Fynder/docs.html">User guide</a> ·
-  <a href="docs/README.md">Design documents</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a>
+  <a href="docs/README.md">Developer docs</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
 <p align="center">
@@ -29,19 +37,22 @@
   </picture>
 </p>
 
-<p align="center"><sub>All pictures show the real interface with made-up files. The window behind the search bar is a drawing.</sub></p>
+## Why Fynder
 
-> [!NOTE]
-> Fynder is **pre-release**. There is no download yet; the first version will appear under [Releases](https://github.com/rahee554/Fynder/releases). You can [build it from source](#build-from-source) today and should expect gaps. See [Status](#status).
+| | |
+|---|---|
+| **Type in Explorer** | Click into a folder and type. Results open in the corner of that window: this folder first, then this drive, then the others. |
+| **Launcher anywhere** | Tap <kbd>Ctrl</kbd> twice. Files, folders, apps, commands, web searches and sums share one list. |
+| **Quick Switch** | <kbd>Ctrl</kbd>+<kbd>G</kbd> moves an open or save dialog to the folder you have open in Explorer. |
+| **Deep search** | A full window with columns, filters, a preview, multiple selection and saved searches. |
+| **Remembers for you** | Files you opened and folders you visited rise to the top. One switch turns that off. |
+| **Private** | No account, no telemetry, no ads. Everything stays on your computer. |
 
-## Features
+## Light on your computer
 
-- **Type in Explorer.** Click into a folder and type. Results open in the corner of that window: this folder first, then this drive, then the others. It works on the desktop and in standard open and save dialogs too.
-- **Launcher.** Tap Ctrl twice, anywhere. Files, folders, apps, commands, web searches and sums share one list. Before you type, it shows favorites, recent files, recent folders and apps.
-- **Quick Switch.** Ctrl+G moves an open or save dialog to the folder you have open in Explorer.
-- **Actions.** Open with, show in folder, copy the path, open a terminal, rename, favorites, the Windows menu, your own programs. Delete means the Recycle Bin, after a question.
-- **An index that keeps up.** Fynder follows the NTFS change journal, without administrator rights and without a service.
-- **Native.** Rust and [Slint](https://slint.dev). No browser engine, no account, no telemetry.
+<!-- numbers -->
+
+## A closer look
 
 <table>
   <tr>
@@ -50,14 +61,14 @@
         <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/launcher-dark.png">
         <img src="assets/screenshots/launcher-light.png" alt="The launcher with results for report, matching letters in colour">
       </picture>
-      <br><sub>The launcher</sub>
+      <br><sub><b>The launcher</b></sub>
     </td>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/launcher-actions-dark.png">
         <img src="assets/screenshots/launcher-actions-light.png" alt="The list of actions beside the results">
       </picture>
-      <br><sub>Actions for a result</sub>
+      <br><sub><b>Actions</b> for a result, with →</sub>
     </td>
   </tr>
   <tr>
@@ -66,69 +77,62 @@
         <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/launcher-preview-dark.png">
         <img src="assets/screenshots/launcher-preview-light.png" alt="A document preview beside the results">
       </picture>
-      <br><sub>Preview with Alt+P</sub>
+      <br><sub><b>Preview</b> with Alt+P</sub>
     </td>
     <td>
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/deep-search-dark.png">
         <img src="assets/screenshots/deep-search-light.png" alt="The deep search window with filters, a table and a preview pane">
       </picture>
-      <br><sub>Deep search</sub>
+      <br><sub><b>Deep search</b> with Ctrl+F</sub>
     </td>
   </tr>
 </table>
 
-[More features and pictures](https://rahee554.github.io/Fynder/features.html)
+<p align="center"><sub>The real interface with made-up files. The Explorer window behind the search bar is a drawing. <a href="https://rahee554.github.io/Fynder/features.html">All features and pictures</a></sub></p>
 
-## Status
+## Install
 
-| | |
-|---|---|
-| In the code | Launcher, Explorer bar, Quick Switch, index with live updates, search syntax, history and favorites, apps, commands, web keywords, calculator, actions, previews, deep search window, settings window, optional turbo scan, tray icon, desktop search box |
-| In progress | Fixes from the first security and correctness reviews |
-| Before the first release | Tests on more machines and with screen readers, security review, installer tests. The files are not code signed yet |
-| Later | ARM64 |
+1. Download the installer or the portable zip from [Releases](https://github.com/rahee554/Fynder/releases).
+2. Start Fynder. It indexes your drives and waits in the notification area.
+3. Tap <kbd>Ctrl</kbd> twice, or type in any Explorer window.
 
-Tasks are tracked in [docs/TASKS.md](docs/TASKS.md).
-
-## Search syntax
-
-| Type | To get |
-|---|---|
-| `budget 2025` | Names that contain both, in any order |
-| `qrep` | “Quarterly report”: first letters of words are enough |
-| `"exact phrase"` | This text, spaces included |
-| `-draft` | Leave out names with this word |
-| `*.pdf`, `img_??.jpg` | Wildcards |
-| `E: report` | Only drive E |
-| `"D:\My Work" invoice` | Only this folder and everything below it |
-| `folder:` `file:` `doc:` `pic:` `video:` `audio:` `app:` | A kind of thing |
-| `recent:` `fav:` | What you opened lately, your favorites |
-| `ext:rs;toml` | These extensions |
-| `size:>100mb`, `size:1mb..5mb` | Size |
-| `modified:7d`, `modified:today`, `modified:2026-07` | Date of the last change |
-
-Everything combines: `E: doc: report modified:month -draft`. The [full reference](https://rahee554.github.io/Fynder/docs.html#syntax) also lists the commands (`lock`, `terminal`, `mkdir name`) and web keywords (`wiki fjord`, `gh slint`).
+> [!NOTE]
+> Version 0.1 is a first public preview. The files are not code signed yet, so Windows SmartScreen may ask before the first start: choose **More info**, then **Run anyway**. Each download has a SHA-256 file to compare with.
 
 ## Shortcuts
 
 | Press | To |
 |---|---|
-| <kbd>Ctrl</kbd> twice | Open the launcher |
-| Type in a file list | Open the search bar in that window |
-| <kbd>Ctrl</kbd>+<kbd>G</kbd> | In a file dialog: go to the Explorer folder |
+| <kbd>Ctrl</kbd> twice | Open the launcher; twice again for deep search |
+| Letters, in a file list | Search from that folder outwards |
 | <kbd>Enter</kbd> | Open |
-| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Show in folder |
+| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Show the file in its folder |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | Open that result |
-| <kbd>→</kbd> or <kbd>Ctrl</kbd>+<kbd>O</kbd> | Actions |
+| <kbd>→</kbd> or <kbd>Ctrl</kbd>+<kbd>O</kbd> | Actions: copy path, rename, terminal, recycle and more |
 | <kbd>Tab</kbd> | Go into a folder, or complete the text |
-| <kbd>Alt</kbd>+<kbd>P</kbd> | Preview (launcher) |
-| <kbd>Ctrl</kbd>+<kbd>,</kbd> | Settings (launcher) |
-| <kbd>Esc</kbd> | Go back, then close |
+| <kbd>Alt</kbd>+<kbd>P</kbd> / <kbd>Ctrl</kbd>+<kbd>F</kbd> / <kbd>Ctrl</kbd>+<kbd>,</kbd> | Preview / deep search / settings |
+| <kbd>Ctrl</kbd>+<kbd>G</kbd>, in a file dialog | Go to the folder that is open in Explorer |
+
+## Search syntax
+
+| Type | To get |
+|---|---|
+| `budget 2025` | Names with both words, in any order |
+| `qrep` | “Quarterly report”: first letters are enough |
+| `"exact phrase"`, `-draft` | This text exactly; without this word |
+| `E: report`, `"D:\My Work" invoice` | Only this drive; only below this folder |
+| `ext:rs;toml`, `*.pdf`, `doc:` `pic:` `video:` `folder:` | A kind of file |
+| `size:>100mb`, `modified:7d` | Size and date |
+| `recent:` `fav:` | What you opened lately, your favorites |
+| `(1240 + 380) * 1.2`, `5 ft in cm` | A sum, a unit |
+| `lock`, `terminal`, `g slint`, `gh slint` | Commands and web searches |
+
+Everything combines: `E: doc: report modified:month -draft`. See the [full reference](https://rahee554.github.io/Fynder/docs.html#syntax).
 
 ## Build from source
 
-You need Windows 10 22H2 or Windows 11 (x64), [Git](https://git-scm.com), [Rust](https://rustup.rs) 1.93 or newer with the MSVC toolchain, and the Visual Studio Build Tools with “Desktop development with C++”.
+You need Windows 10 1809 or later (x64), [Rust](https://rustup.rs) 1.93 or newer with the MSVC toolchain, and the Visual Studio Build Tools with “Desktop development with C++”.
 
 ```sh
 git clone https://github.com/rahee554/Fynder.git
@@ -136,11 +140,10 @@ cd Fynder
 cargo run --release -p fynder
 ```
 
-The program is written to `target\release\fynder.exe`. How the installer and the zip are made is in [docs/PACKAGING.md](docs/PACKAGING.md).
+<details>
+<summary>How it is built</summary>
 
-## Architecture
-
-One process per user, a native UI thread and worker threads. Each drive has its own index: a snapshot file mapped into memory, plus the changes since. Results come from a scan of the names, so nothing reads the disk on each key press. More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/DECISIONS.md](docs/DECISIONS.md).
+One process per user, a native interface thread and worker threads. Each drive has its own index: a snapshot file mapped into memory, plus the changes since, which come from the NTFS change journal without administrator rights and without a service. Results come from a scan of the names, so nothing reads the disk on each key press.
 
 | Crate | Role |
 |---|---|
@@ -148,26 +151,26 @@ One process per user, a native UI thread and worker threads. Each drive has its 
 | `index-engine` | The index of each drive: storage, snapshots, changes, search |
 | `launcher-core` | Settings, commands, web keywords, calculator, saved history |
 | `windows-platform` | Everything that calls Windows: file systems, keyboard, Explorer, shell |
-| `app` (package `fynder`) | The program and its Slint interface |
+| `app` (package `fynder`) | The program and its [Slint](https://slint.dev) interface |
 | `bench` | Benchmarks |
+
+More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DECISIONS.md](docs/DECISIONS.md) and [docs/PACKAGING.md](docs/PACKAGING.md).
+</details>
 
 ## Privacy
 
-- Everything stays on your computer. There is no account, no telemetry and no update check. A web keyword opens your browser, and only when you press Enter.
-- The index holds names, folders, sizes and dates, never the contents of files. It is in `%LOCALAPPDATA%\Fynder`, with your settings and history. History holds what you open, the folders you visit in Explorer and what Windows lists as recently used. One switch turns it off.
-- Fynder uses a low-level keyboard hook for double Ctrl and for typing in Explorer. Windows shows such a hook every key press. Fynder turns keys into text only when a file list has the focus, and never logs or stores them.
-- Fynder does not load code into other programs.
+- The index holds names, folders, sizes and dates, never the contents of files. It stays in `%LOCALAPPDATA%\Fynder` with your settings and history.
+- Fynder never goes online by itself. A web keyword opens your browser, and only when you press Enter.
+- A low-level keyboard hook makes double Ctrl and typing in Explorer possible. Windows shows such a hook every key press. Fynder turns keys into text only when a file list has the focus, and never logs or stores them.
 
-The details are on the [privacy page](https://rahee554.github.io/Fynder/privacy.html) and in [docs/SECURITY.md](docs/SECURITY.md). Please report security problems [in private](SECURITY.md).
+Details: [privacy page](https://rahee554.github.io/Fynder/privacy.html) and [docs/SECURITY.md](docs/SECURITY.md). Please report security problems [in private](SECURITY.md).
 
 ## Contributing
 
-Reports from real machines help most right now: odd drives, unusual dialogs, keyboard layouts, screen readers. Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. The project follows a [Code of Conduct](CODE_OF_CONDUCT.md).
+Reports from real machines help most: odd drives, unusual dialogs, keyboard layouts, screen readers. Start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). The state of each feature is in [docs/PARITY.md](docs/PARITY.md).
 
-## Licence
+## Author and licence
 
-Fynder is released under the [MIT licence](LICENSE).
+Made by [Raheel Ahmad](https://github.com/rahee554), powered by [Artflow Studio](https://www.facebook.com/artflow.pk). Released under the [MIT licence](LICENSE).
 
-The interface is made with [Slint](https://slint.dev), which has its own licences. The wordmark is set in Outfit (SIL Open Font License 1.1).
-
-Fynder is an independent project. It is not affiliated with Listary or voidtools. Windows is a trademark of Microsoft.
+The interface is made with [Slint](https://slint.dev), which has its own licences. The wordmark is set in Outfit (SIL Open Font License 1.1). Fynder is an independent project and is not affiliated with Listary or voidtools. Windows is a trademark of Microsoft.

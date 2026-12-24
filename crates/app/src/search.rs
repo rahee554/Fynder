@@ -583,6 +583,7 @@ fn bar(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Vec<Ite
     let found = [here.len(), same_drive.len(), elsewhere.len()];
     let sections = found.iter().filter(|n| **n > 0).count();
     let shares = if sections > 1 { share(r.rows, found) } else { [limit; 3] };
+    let offline = core.offline_slots();
     for (i, hits) in [here, same_drive, elsewhere].into_iter().enumerate() {
         let title = match i {
             _ if sections < 2 => "",
