@@ -63,12 +63,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let controller = input::start(app::input_config(&core.settings()), sender, app::wake)?;
     let _ = core.input.set(controller);
     let app = App::start(core.clone(), events)?;
+    let at_end = core.clone();
+    input::on_end_session(move || at_end.save_pending());
     core.spawn_maintenance();
     let result = slint::run_event_loop_until_quit();
     drop(app);
     App::forget();
     core.shutdown();
     Ok(result?)
+}
+
+/// Not for the starts that nobody is watching.
+fn shows_errors(args: &[String]) -> bool {
+    !args.first().is_some_and(|a| matches!(a.as_str(), "--background" | "--quit" | "--start-with-windows"))
 }
 
 fn main() -> ExitCode {
@@ -88,8 +95,24 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("Fynder could not start: {e}");
+            let message = format!("Fynder could not start: {e}");
+            eprintln!("{message}");
+            if shows_errors(&args) {
+                window::error_box("Fynder", &message);
+            }
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unattended_starts_show_no_error_box() {
+        let shows = |a: &str| shows_errors(&[a.to_string()]);
+        assert!(shows_errors(&[]) && shows("--settings"));
+        assert!(!shows("--background") && !shows("--quit") && !shows("--start-with-windows"));
     }
 }

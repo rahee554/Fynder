@@ -107,11 +107,21 @@ pub fn parse_saved(text: &str) -> Vec<Saved> {
     text.lines().filter_map(line).take(MAX_SAVED).collect()
 }
 
+/// Only a file that is not there means that there are none: one that can not be read must not be
+/// replaced.
+pub fn read_saved(path: &Path) -> std::io::Result<Vec<Saved>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(parse_saved(&text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
 pub fn write_saved(path: &Path, list: &[Saved]) -> std::io::Result<()> {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _writing = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let text: String = list.iter().map(|s| format!("{}\t{}\t{}\n", s.name, s.scope, s.query)).collect();
-    let next = path.with_extension("tmp");
-    std::fs::write(&next, text)?;
-    std::fs::rename(next, path)
+    launcher_core::write_atomic(path, text.as_bytes())
 }
 
 /// What to keep when the list is made again for the same question.
@@ -345,5 +355,22 @@ mod tests {
         assert_eq!(parse_saved(&std::fs::read_to_string(&file).expect("read")), list);
         std::fs::remove_dir_all(dir).expect("removed");
         assert!(parse_saved("broken\n\t\t\nx\ty").is_empty());
+    }
+
+    #[test]
+    fn a_locked_file_of_saved_searches_is_not_taken_for_empty() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("fynder-saved-locked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp folder");
+        let file = dir.join("saved-searches.txt");
+        assert!(read_saved(&file).expect("not there yet").is_empty());
+        let mut list = Vec::new();
+        remember(&mut list, "Invoices", "", "invoice");
+        write_saved(&file, &list).expect("written");
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&file).expect("locked");
+        assert!(read_saved(&file).is_err());
+        drop(held);
+        assert_eq!(read_saved(&file).expect("read"), list);
+        std::fs::remove_dir_all(dir).expect("removed");
     }
 }

@@ -79,6 +79,10 @@ pub struct Core {
     pub input: OnceLock<Controller>,
     settings: RwLock<Arc<Settings>>,
     save_lock: Mutex<()>,
+    /// Changed settings that are not written yet.
+    settings_dirty: AtomicBool,
+    /// Held while changed settings are applied to the index.
+    apply_lock: Mutex<()>,
     history: Mutex<History>,
     history_dirty: AtomicBool,
     apps: RwLock<Arc<Vec<App>>>,
@@ -115,21 +119,23 @@ fn priority_folders(s: &Settings) -> Vec<String> {
 /// backup for example, is tried again; if it stays unreadable or is damaged, nothing is remembered in
 /// this session, because the user may have turned that off.
 fn load_settings(path: &Path) -> (Settings, LoadNote) {
-    let mut tries = 0;
-    loop {
-        let (mut settings, note) = Settings::load(path);
-        match note {
-            LoadNote::Unreadable { .. } if tries < 10 => {
-                tries += 1;
-                std::thread::sleep(Duration::from_millis(100));
-            }
-            LoadNote::Unreadable { .. } | LoadNote::Corrupt { .. } => {
-                settings.privacy.history_enabled = false;
-                return (settings, note);
-            }
-            _ => return (settings, note),
-        }
+    let (mut settings, note) = retrying(|| Settings::load(path));
+    if matches!(note, LoadNote::Unreadable { .. } | LoadNote::Corrupt { .. }) {
+        settings.privacy.history_enabled = false;
     }
+    (settings, note)
+}
+
+/// Loads again for about a second while another program holds the file.
+fn retrying<T>(mut load: impl FnMut() -> (T, LoadNote)) -> (T, LoadNote) {
+    for _ in 0..10 {
+        let (value, note) = load();
+        if !matches!(note, LoadNote::Unreadable { .. }) {
+            return (value, note);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    load()
 }
 
 impl Core {
@@ -139,7 +145,7 @@ impl Core {
         // Windows decides this one: the installer or the Task Manager may have changed it.
         settings.general.start_with_windows = window::autostart_enabled();
         let (mut history, _) =
-            history::load_history(&data.join("history.json"), settings.privacy.history_enabled);
+            retrying(|| history::load_history(&data.join("history.json"), settings.privacy.history_enabled));
         let start_problem = match note {
             LoadNote::Unreadable { .. } => {
                 Some("Another program holds the settings file. Nothing is indexed or saved until Fynder is started again.")
@@ -174,6 +180,8 @@ impl Core {
             input: OnceLock::new(),
             settings: RwLock::new(Arc::new(settings)),
             save_lock: Mutex::new(()),
+            settings_dirty: AtomicBool::new(false),
+            apply_lock: Mutex::new(()),
             history_dirty: AtomicBool::new(history.purge),
             history: Mutex::new(history),
             apps: RwLock::default(),
@@ -211,6 +219,7 @@ impl Core {
         if *old == *new {
             return (old, new);
         }
+        self.settings_dirty.store(true, Relaxed);
         if old.privacy != new.privacy {
             let mut h = self.history.lock();
             history::apply_privacy(&mut h, new.privacy.history_enabled);
@@ -223,15 +232,17 @@ impl Core {
         self.run("settings", move || {
             core.save_settings();
             let (a, b) = (&before.index, &after.index);
-            if a.exclusions != b.exclusions || a.priority_folders != b.priority_folders {
-                core.engine.configure(|c| {
-                    c.exclusions = engine_exclusions(&after);
-                    c.high_priority = priority_folders(&after);
-                });
-            }
-            if a != b {
-                core.sync_volumes();
-            }
+            core.apply_in_order(|now| {
+                if a.exclusions != b.exclusions || a.priority_folders != b.priority_folders {
+                    core.engine.configure(|c| {
+                        c.exclusions = engine_exclusions(now);
+                        c.high_priority = priority_folders(now);
+                    });
+                }
+                if a != b {
+                    core.sync_volumes();
+                }
+            });
         });
         (old, new)
     }
@@ -241,10 +252,35 @@ impl Core {
             return self.tell("Settings are not saved", "The settings file could not be read at the start.");
         }
         let _one_at_a_time = self.save_lock.lock();
-        let now = self.settings();
-        if let Err(e) = now.save(&self.data.join("settings.json")) {
+        self.write_settings();
+    }
+
+    /// The caller holds `save_lock`.
+    fn write_settings(&self) {
+        if !self.settings_dirty.swap(false, Relaxed) {
+            return;
+        }
+        if let Err(e) = self.settings().save(&self.data.join("settings.json")) {
+            self.settings_dirty.store(true, Relaxed);
             self.tell("Settings could not be saved", &e.to_string());
         }
+    }
+
+    /// One change at a time, each with the settings of the moment, so that a thread that runs late
+    /// can not bring older ones back.
+    fn apply_in_order(&self, apply: impl FnOnce(&Settings)) {
+        let _in_order = self.apply_lock.lock();
+        apply(&self.settings());
+    }
+
+    /// Writes what is not on the disk yet, at quit and at sign-out. Waits a little for a save that is
+    /// running.
+    pub fn save_pending(&self) {
+        if self.may_save {
+            let Some(_one_at_a_time) = self.save_lock.try_lock_for(Duration::from_secs(2)) else { return };
+            self.write_settings();
+        }
+        self.save_history();
     }
 
     // ---- background work ----------------------------------------------------------------------
@@ -272,6 +308,12 @@ impl Core {
     fn maintain(&self) {
         if let Some(why) = self.start_problem {
             self.tell("The settings could not be read", why);
+        }
+        if self.history.lock().unread {
+            self.tell(
+                "The history could not be read",
+                "Another program may hold the file. It is left as it is, and nothing is remembered until Fynder is started again.",
+            );
         }
         let mut drives = sys::drive_mask();
         self.sync_volumes();
@@ -362,7 +404,7 @@ impl Core {
         if let Some(input) = self.input.get() {
             input.shutdown();
         }
-        self.save_history();
+        self.save_pending();
         self.engine.shutdown();
     }
 
@@ -683,12 +725,14 @@ impl Core {
         Some((id, path))
     }
 
-    pub fn clear_history(&self) {
-        if !self.may_save {
-            return self.tell(
+    /// Whether the history is gone from the disk too.
+    pub fn clear_history(&self) -> bool {
+        if !self.may_save || self.history.lock().unread {
+            self.tell(
                 "The history was not cleared",
-                "Another program holds the settings file. Start Fynder again.",
+                "Another program holds the settings or the history file. Start Fynder again.",
             );
+            return false;
         }
         {
             let mut h = self.history.lock();
@@ -696,24 +740,27 @@ impl Core {
             h.seen_until = format::now();
         }
         self.history_dirty.store(true, Relaxed);
-        self.save_history();
+        self.save_history()
     }
 
-    fn save_history(&self) {
-        // Without the settings it is not known whether there may be a history.
-        if !self.may_save {
-            return;
+    /// False if something could not be written.
+    fn save_history(&self) -> bool {
+        // Without the settings it is not known whether there may be a history, and a file that could not
+        // be read is not replaced.
+        if !self.may_save || self.history.lock().unread {
+            return false;
         }
         // An older copy must not be written over a newer one, for example over a cleared history.
         let _one_at_a_time = self.save_lock.lock();
         if !self.history_dirty.swap(false, Relaxed) {
-            return;
+            return true;
         }
         let copy = self.history.lock().clone();
         match history::save_history(&self.data.join("history.json"), &copy) {
             Ok(()) => {
                 self.history.lock().purge &= !copy.purge;
                 self.history_told.store(false, Relaxed);
+                true
             }
             Err(e) => {
                 // Tried again soon, but told once.
@@ -721,6 +768,7 @@ impl Core {
                 if !self.history_told.swap(true, Relaxed) {
                     self.tell("The history could not be saved", &e.to_string());
                 }
+                false
             }
         }
     }
@@ -773,5 +821,109 @@ mod tests {
         assert!(matches("PowerPoint", "ppt"));
         assert!(matches("LibreOffice Writer", "office"));
         assert!(!matches("Brave Portable", "report"));
+    }
+
+    fn folder(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fynder-core-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp folder");
+        dir
+    }
+
+    /// No volumes are mounted and nothing is shown: that needs `spawn_maintenance` and the windows.
+    fn core(dir: &Path) -> Arc<Core> {
+        Core::start(dir.to_path_buf(), Arc::new(|_| {})).expect("core")
+    }
+
+    fn lock(path: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).share_mode(0).open(path).expect("locked")
+    }
+
+    #[test]
+    fn a_file_that_is_briefly_held_is_read_after_a_retry() {
+        let dir = folder("retry");
+        let path = dir.join("history.json");
+        std::fs::write(&path, "{}").expect("written");
+        let held = lock(&path);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            drop(held);
+        });
+        let (history, note) = retrying(|| history::load_history(&path, true));
+        release.join().expect("released");
+        assert!(matches!(note, LoadNote::Loaded { .. }) && !history.unread);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unreadable_history_is_left_as_it_is() {
+        let dir = folder("unread");
+        let path = dir.join("history.json");
+        let stored = r#"{"version":1,"queries":{"queries":["kept"]}}"#;
+        std::fs::write(&path, stored).expect("written");
+        let held = lock(&path);
+        let core = core(&dir);
+        drop(held);
+        core.history_dirty.store(true, Relaxed);
+        assert!(!core.clear_history());
+        core.shutdown();
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), stored);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn clearing_says_whether_it_worked() {
+        let dir = folder("clear");
+        let core = core(&dir);
+        assert!(core.clear_history());
+        // A folder in the place of the file can not be replaced.
+        let path = dir.join("history.json");
+        std::fs::remove_file(&path).expect("removed");
+        std::fs::create_dir(&path).expect("in the way");
+        assert!(!core.clear_history());
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn quitting_writes_settings_that_are_still_pending() {
+        let dir = folder("pending");
+        let core = core(&dir);
+        let path = dir.join("settings.json");
+        // As if the thread that saves had not run yet, while another save holds the lock.
+        let mut next = (*core.settings()).clone();
+        next.general.max_rows = 11;
+        *core.settings.write() = Arc::new(next);
+        core.settings_dirty.store(true, Relaxed);
+        let running = core.save_lock.lock();
+        let quitting = {
+            let core = core.clone();
+            std::thread::spawn(move || core.shutdown())
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!quitting.is_finished(), "waits for the running save");
+        drop(running);
+        quitting.join().expect("shut down");
+        assert_eq!(Settings::load(&path).0.general.max_rows, 11);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_late_thread_applies_the_newest_settings() {
+        let dir = folder("order");
+        let core = core(&dir);
+        let set = |rows| {
+            let mut next = (*core.settings()).clone();
+            next.general.max_rows = rows;
+            *core.settings.write() = Arc::new(next);
+        };
+        set(5);
+        set(9);
+        // The thread of the first change, running after the second one.
+        core.apply_in_order(|now| assert_eq!(now.general.max_rows, 9));
+        core.apply_in_order(|_| assert!(core.apply_lock.try_lock().is_none(), "one at a time"));
+        core.shutdown();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

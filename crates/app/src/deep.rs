@@ -47,6 +47,8 @@ struct State {
     chips: Vec<(String, Chip, bool)>,
     active: usize,
     saved: Vec<Saved>,
+    /// The file of saved searches could not be read, so `saved` is not all of them.
+    saved_unread: bool,
     scope: Option<String>,
     sort: SortKey,
     descending: bool,
@@ -170,9 +172,10 @@ impl Deep {
             refresh: Timer::default(),
             sizes: CancelSource::default(),
         });
-        // A missing or unreadable file means no saved searches.
-        let saved = std::fs::read_to_string(deep.saved_path()).unwrap_or_default();
-        deep.state.borrow_mut().saved = query::parse_saved(&saved);
+        match query::read_saved(&deep.saved_path()) {
+            Ok(saved) => deep.state.borrow_mut().saved = saved,
+            Err(_) => deep.state.borrow_mut().saved_unread = true,
+        }
         deep.show_chips();
         deep.wire();
         Ok(deep)

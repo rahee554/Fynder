@@ -60,19 +60,19 @@
 <p>Windows calls such a hook for every key press on your desktop. So Fynder <em>could</em> see all of them. This is what it does with them:</p>
 <ul class="dots">
 <li>It checks whether the key belongs to a clean double tap of Ctrl. It remembers when the last tap was, not what you type.</li>
-<li>For a letter or digit, it checks whether a file list has the focus in Explorer, on the desktop or in a file dialog. If not, the key passes on untouched and Fynder turns it into no text.</li>
+<li>For a letter, digit or punctuation key, it checks whether a file list has the focus in Explorer, on the desktop or in a file dialog. If not, the key passes on untouched and Fynder turns it into no text.</li>
 <li>If so, that key opens the search bar. Keys go to the bar until it has the focus itself, and then this ends.</li>
 </ul>
 <p>Keys are never logged, stored or sent. Password prompts of Windows run on a separate, secure desktop that no hook can see. Windows also hides the keys typed into programs that run as administrator.</p>
 <p>You can check this: the code is in <a href="https://github.com/rahee554/Fynder/tree/main/crates/windows-platform/src/input"><code>crates/windows-platform/src/input</code></a>. You can turn both features off with <code>hotkeys.double_ctrl</code> and <code>explorer.type_to_search</code> in <a href="docs.html#settings">the settings</a>, and exclude single programs.</p>
 </section>
 <section id="stored" aria-labelledby="stored-h"><h2 id="stored-h">What is stored</h2>
-<p>All of it is in your own user folder, under <code>%LOCALAPPDATA%\Fynder</code>.</p>
+<p>All of it is in your own user folder, under <code>%LOCALAPPDATA%\Fynder</code>. The portable version keeps it in its <code>fynder-data</code> folder next to the program.</p>
 <ul class="dots">
 <li><strong>The index:</strong> names, folders, sizes and dates. Never what is inside a file. A preview reads a file when you open the preview, and does not keep it.</li>
 <li><strong>The history:</strong> which files, folders and apps you opened from Fynder, when, and the search you used. It makes the ranking better. Searches are recorded when you open something, not as you type.</li>
 <li><strong>Visited folders and recent files:</strong> the folder in the front Explorer window, once it has been there for a moment, and the items that Windows itself lists as recently used. Only items that are in the index are kept.</li>
-<li><strong>Settings and favorites.</strong></li>
+<li><strong>Settings, favorites and saved searches.</strong></li>
 </ul>
 <p>Set <code>privacy.history_enabled</code> to <code>false</code> and the history is deleted and no longer kept. Favorites stay.</p>
 </section>

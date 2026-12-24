@@ -867,8 +867,9 @@ impl Worker {
             // The folder may be gone again; whatever was read is still right.
             let _ = self.provider.scan_folder(&path, id, &mut found, &token);
             if token.is_cancelled() {
-                // A command cut it short: only a scan finds the rest.
-                self.due = true;
+                // A command cut it short: only a scan finds the rest. Without a cursor, so that
+                // a quit before that scan leads to one at the next start.
+                (self.due, self.cursor) = (true, None);
             }
             // `scan_folder` is recursive, so new folders among these need no further look.
             for batch in found.0.chunks(APPLY_BATCH) {

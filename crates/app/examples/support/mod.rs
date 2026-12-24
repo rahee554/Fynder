@@ -207,7 +207,7 @@ pub fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
 
 pub const FILES: &[(RowKind, &str, &str, &str, &str)] = &[
     (RowKind::Folder, "Reports", r"D:\Clients\Northwind", "", "Today 09:12"),
-    (RowKind::File, "Quarterly report Q3.docx", r"D:\Clients\Northwind\Reports", "1.8 MB", "Today 08:47"),
+    (RowKind::File, "Quarterly report Q3.png", r"D:\Clients\Northwind\Reports", "1.8 MB", "Today 08:47"),
     (RowKind::File, "report-template.xlsx", r"C:\Users\sam\Documents\Templates", "212 KB", "Yesterday 17:20"),
     (
         RowKind::File,
@@ -242,7 +242,7 @@ pub fn suggestions(hit: Hit) -> Vec<ResultRow> {
         vec![
             r(RowKind::Folder, "Northwind", r"D:\Clients"),
             r(RowKind::File, "Budget 2027.xlsx", r"C:\Users\sam\Documents\Finance"),
-            r(RowKind::File, "Quarterly report Q3.docx", r"D:\Clients\Northwind\Reports"),
+            r(RowKind::File, "Quarterly report Q3.png", r"D:\Clients\Northwind\Reports"),
             r(RowKind::File, "wireframes.fig", r"D:\Projects\tracker\design"),
             r(RowKind::Folder, "Downloads", r"C:\Users\sam"),
             r(RowKind::Folder, "tracker", r"D:\Projects"),
@@ -337,7 +337,7 @@ pub fn actions() -> Vec<ActionItem> {
 }
 
 pub fn preview() -> Preview {
-    // A plausible page thumbnail: paper with text lines and a chart.
+    // A picture of a page: paper with text lines and a chart. The facts are those of src/preview.rs.
     let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(240, 300);
     for (i, px) in buf.make_mut_slice().iter_mut().enumerate() {
         let (x, y) = ((i % 240) as i32, (i / 240) as i32);
@@ -362,15 +362,15 @@ pub fn preview() -> Preview {
     }
     let f = |l: &str, v: &str| Fact { label: l.into(), value: v.into() };
     Preview {
-        name: "Quarterly report Q3.docx".into(),
-        kind: "Word document".into(),
+        name: "Quarterly report Q3.png".into(),
+        kind: "PNG file".into(),
         image: Image::from_rgba8(buf),
         text: Default::default(),
         facts: model(vec![
+            f("Preview", "240 × 300"),
             f("Size", "1.8 MB"),
             f("Modified", "Today 08:47"),
             f("Created", "14 Oct 2026"),
-            f("Folder", r"D:\Clients\Northwind\Reports"),
         ]),
     }
 }
@@ -457,7 +457,7 @@ pub fn rename_prompt() -> Prompt {
 pub fn delete_prompt() -> Prompt {
     Prompt {
         title: "Move 3 items to the recycle bin?".into(),
-        detail: "Quarterly report Q3.docx, report-template.xlsx and 1 more".into(),
+        detail: "Quarterly report Q3.png, report-template.xlsx and 1 more".into(),
         confirm: "Move to recycle bin".into(),
         danger: true,
         input: false,

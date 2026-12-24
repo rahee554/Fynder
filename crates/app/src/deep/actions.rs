@@ -302,14 +302,21 @@ impl Deep {
     }
 
     fn change_saved(&self, change: impl FnOnce(&mut Vec<query::Saved>, &str)) {
+        let path = self.saved_path();
         let list = {
             let mut s = self.state.borrow_mut();
+            // Never write over searches that were not read.
+            if s.saved_unread {
+                match query::read_saved(&path) {
+                    Ok(saved) => (s.saved, s.saved_unread) = (saved, false),
+                    Err(e) => return self.core.tell("The search was not saved", &e.to_string()),
+                }
+            }
             let scope = s.scope.clone().unwrap_or_default();
             change(&mut s.saved, &scope);
             s.saved.clone()
         };
         self.show_chips();
-        let path = self.saved_path();
         let core = self.core.clone();
         self.core.run("save search", move || {
             if let Err(e) = query::write_saved(&path, &list) {

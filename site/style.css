@@ -225,7 +225,7 @@ main > .feat.wide { grid-template-columns: minmax(0, 1fr); } .feat.wide .side { 
   .n:not(.res)::after { left: 50%; top: calc(100% + 1px); width: 13px; height: 2.5rem; margin: 0 0 0 -6.5px; clip-path: polygon(5.5px 6px, 5.5px 28px, 0 28px, 6.5px 34px, 13px 28px, 7.5px 28px, 7.5px 6px); }
 }
 @media (max-width: 620px) {
-  .top { flex-wrap: wrap; gap: .5rem 1rem; } .top nav { gap: 1.15rem; } .top nav a:last-child { display: none; }
+  .top { flex-wrap: wrap; gap: .5rem 1rem; } .top nav { flex-wrap: wrap; gap: 0 min(1.15rem, 3.4vw); } .top nav a:last-child { display: none; }
   .c-date, .c-type, .heads :nth-child(2), .heads :nth-child(3) { display: none; }
   .heads { grid-template-columns: minmax(0, 1fr) 4.5rem; } .f { grid-template-columns: 16px minmax(0, 1fr) 4.5rem; }
   .win { height: 27rem; }
@@ -236,7 +236,7 @@ main > .feat.wide { grid-template-columns: minmax(0, 1fr); } .feat.wide .side { 
 }
 @media (max-width: 460px) {
   .where { grid-template-columns: 1fr; } .where li { display: grid; grid-template-columns: 6.5rem 1fr; gap: 0 1rem; } .where li > * { grid-column: 2; } .where .screen { grid-area: 1 / 1 / 3 / 2; margin: .3rem 0 .5rem; } .where li > p:last-child { grid-column: 1 / -1; }
-  table { table-layout: fixed; } tbody th { padding-right: .75rem; } tbody th code { white-space: normal; }
+  table { table-layout: fixed; } tbody th { padding-right: .75rem; } tbody th code, .prose code { white-space: normal; overflow-wrap: anywhere; }
   .hints span:nth-child(2) { display: none; } .n { padding: .75rem .8rem; } }
 @media (hover: none) { .bar { bottom: 1.9rem; box-shadow: 0 0 0 1px var(--a-line); } .listen { display: none; } .switch .keys { display: none; } .hints { display: none; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

@@ -3,6 +3,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -169,6 +170,29 @@ struct Service {
     dialog: Option<(isize, u8)>,
     /// A click that only came as a plain mouse message so far, and where it was.
     tray_click: Option<(u32, Option<(i32, i32)>)>,
+}
+
+type Job = Arc<dyn Fn() + Send + Sync>;
+
+static END_SESSION: OnceLock<Job> = OnceLock::new();
+const END_SESSION_LIMIT: Duration = Duration::from_secs(2);
+
+/// `save` runs when Windows ends the session, before the answer to Windows; it gets two seconds. The
+/// first call counts.
+pub fn on_end_session(save: impl Fn() + Send + Sync + 'static) {
+    let _ = END_SESSION.set(Arc::new(save));
+}
+
+/// Runs `job` on a thread of its own and waits for it, at most `limit`.
+fn run_bounded(job: Job, limit: Duration) {
+    let (done, finished) = bounded(1);
+    let spawned = std::thread::Builder::new().name("end session".into()).spawn(move || {
+        job();
+        let _ = done.send(());
+    });
+    if spawned.is_ok() {
+        let _ = finished.recv_timeout(limit);
+    }
 }
 
 thread_local! {
@@ -614,7 +638,16 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
         WM_QUERYENDSESSION => return LRESULT(1),
         // Sign-out, or an installer that asks through the Restart Manager.
         WM_ENDSESSION if wparam.0 == 0 => {}
-        WM_ENDSESSION | WM_CLOSE => emit(PlatformEvent::Tray(TrayCommand::Exit)),
+        WM_ENDSESSION | WM_CLOSE => {
+            // Windows may end the process as soon as this returns, so what must be kept is written
+            // here. The quit that is queued below does the same again if there is still time.
+            if message == WM_ENDSESSION {
+                if let Some(save) = END_SESSION.get() {
+                    run_bounded(save.clone(), END_SESSION_LIMIT);
+                }
+            }
+            emit(PlatformEvent::Tray(TrayCommand::Exit));
+        }
         _ => {
             if with_service(|s| s.taskbar_created) == Some(message) {
                 with_service(|s| {
@@ -714,5 +747,26 @@ mod tests {
             }
         }
         controller.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod end_session_tests {
+    use super::*;
+
+    #[test]
+    fn the_end_of_the_session_waits_for_a_save_but_not_for_long() {
+        let saved = Arc::new(AtomicBool::new(false));
+        let flag = saved.clone();
+        let job: Job = Arc::new(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            flag.store(true, Ordering::SeqCst);
+        });
+        run_bounded(job, Duration::from_secs(5));
+        assert!(saved.load(Ordering::SeqCst));
+        let stuck: Job = Arc::new(|| std::thread::sleep(Duration::from_secs(30)));
+        let started = Instant::now();
+        run_bounded(stuck, Duration::from_millis(100));
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 }

@@ -12,7 +12,7 @@ mod tray;
 pub mod window;
 
 pub use hotkey::{Hotkey, HotkeySpec};
-pub use service::{start, Controller};
+pub use service::{on_end_session, start, Controller};
 pub use tray::TrayStatus;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

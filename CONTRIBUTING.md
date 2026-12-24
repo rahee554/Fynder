@@ -6,11 +6,11 @@
 
 # Contributing to Fynder
 
-Thank you for helping. Fynder is pre-release. The task list in [docs/TASKS.md](docs/TASKS.md) shows what is planned and what is done.
+Thank you for helping. Fynder is at version 0.1, a first public preview. The task list in [docs/TASKS.md](docs/TASKS.md) shows what is planned and what is done.
 
 ## Set up
 
-1. Install Windows 10 22H2 or Windows 11 (x64), Git, Rust 1.93 or newer with the MSVC toolchain, and the Visual Studio Build Tools with the "Desktop development with C++" workload.
+1. Install Windows 10 (1809 or later) or Windows 11 (x64), Git, Rust 1.93 or newer with the MSVC toolchain, and the Visual Studio Build Tools with the "Desktop development with C++" workload.
 2. Clone the repository and start the program:
 
    ```sh
