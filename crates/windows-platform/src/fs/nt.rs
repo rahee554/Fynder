@@ -373,7 +373,7 @@ mod tests {
         for gone in [0xC000_00C4, 0xC000_0203, 0xC000_020D, 0xC000_035C_u32] {
             assert!(is_device_gone(gone as i32), "{gone:#x}");
         }
-        // Access denied, not found, a damaged folder, a bad block.
+        // A failed read, access denied, not found, a damaged folder, a bad block.
         for folder in [0xC000_0185, 0xC000_0022, 0xC000_0034, 0xC000_0102, 0xC000_003F_u32] {
             assert!(!is_device_gone(folder as i32), "{folder:#x}");
         }

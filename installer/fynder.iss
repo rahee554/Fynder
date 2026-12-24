@@ -59,8 +59,9 @@ WizardSmallImageFile=wizard-small-100.bmp,wizard-small-150.bmp,wizard-small-200.
 CloseApplications=yes
 RestartApplications=no
 ; Together with "checkedonce" the tasks are on for a first installation and off for an upgrade, which
-; leaves existing shortcuts and settings alone and never turns "start with Windows" back on.
-UsePreviousTasks=no
+; leaves existing shortcuts and settings alone and never turns "start with Windows" back on. With "no"
+; that flag has no effect.
+UsePreviousTasks=yes
 
 OutputDir=..\dist
 ; The same name for every version, so that links to the latest release stay valid.
