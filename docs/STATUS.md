@@ -38,6 +38,25 @@ Private working set unless noted, release build of 9d12679, Windows 11 build 263
 - Real C: drive, walker only, no admin, first scan: 4.57 million entries in 50.6 s and 23.5 s (two runs, a5ae8e7).
 - Turbo scan with real elevation: not run.
 
+## Speed
+`bench synth` (benchmarks/README.md) at 7c2d2bf on a GitHub Actions server: AMD EPYC 7763, 4 threads, 16 GB, Windows Server 2025, Rust 1.101.0. Made-up names on two drives, three runs of 200 repetitions; worst p95 of the three runs. Times are of the engine: no window, no reading of a real drive.
+
+| | 100,000 | 1 million | 5 million | Target at 1 million |
+|---|---|---|---|---|
+| Common word | 0.2 ms | 0.7 ms | 4.2 ms | 50 ms |
+| Two words | 0.3 ms | 1.3 ms | 9.1 ms | 50 ms |
+| One letter (65 % of all names match) | 3.3 ms | 21.0 ms | 127 ms | 50 ms |
+| Size and date filters | 1.2 ms | 11.3 ms | 58 ms | 50 ms |
+| One folder | 0.3 ms | 1.2 ms | 16.4 ms | 20 ms |
+| Typing: last key to result | 0.3 ms | 0.9 ms | 3.4 ms | |
+| A change on the drive can be found after | 0.7 ms | 1.1 ms | 4.3 ms | |
+| Start with a saved index, to the first answer (longest) | 3 ms | 7 ms | 27 ms | |
+| First index (longest) | 0.15 s | 1.0 s | 5.3 s | |
+| Private working set after all queries | 1.5 MiB | 2.4 MiB | 4.0 MiB | 50 MiB |
+| Index files | 6 MiB | 63 MiB | 313 MiB | |
+
+Idle CPU of the engine: 0 to 0.16 % of one core over 20 s, target 0.5 %. The time from a key press to the picture on the screen is not measured.
+
 ## Evidence log
 | Commit | Command or action | Result | Scope |
 |---|---|---|---|
@@ -62,4 +81,4 @@ Private working set unless noted, release build of 9d12679, Windows 11 build 263
 - Protection of release tags: anyone with push rights can publish a release by pushing a tag (GitHub setting for the owner).
 - Screen reader, IME and touch tests.
 - SF-19 round 3: L3 (two external disks under one letter), L9 ("Safely remove" with open handles) and L10 (one portable folder used by two signed-in users).
-- Benchmarks at 100k, 1M and 5M records.
+- The time until a window is drawn, and the idle CPU of the whole program over 5 minutes, on a quiet computer.

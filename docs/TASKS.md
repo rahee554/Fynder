@@ -32,7 +32,7 @@ Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 10
 | SF-12 | Settings, history, privacy | settings | Merged | 223e4ff, cda8d15, 4b2c8e5 | launcher-core 89 passed at 4b2c8e5; settings window live run | none known |
 | SF-13 | Integration vertical slice | integrator | Merged | 1d3277e, f8c6336, a5ae8e7, 14805d3, e6a47f5 | live run at 9b8c972; SF-19 round 2 review | Explorer and dialog paths not run live; a38b67c was noted as not compiling after its merge (fixed by 0e39a9c, not checked) |
 | SF-14 | Fixtures and property tests | test-writer | Planned | none tagged | tests sit in SF-02 and SF-04 commits | no dedicated task output |
-| SF-15 | Performance benchmarks | benchmark | Merged | 4af126b, c9ab7f6 | harness; real drives measured, see STATUS | targets at 100k, 1M, 5M not run |
+| SF-15 | Performance benchmarks | benchmark | Merged | 4af126b, c9ab7f6 | three runs at 100k, 1M and 5M on GitHub, all targets for searches met; real drives measured (STATUS) | time until a window is drawn not measured |
 | SF-16 | Security review and fixes | security-reviewer | In progress | b43e9e5, 81da7a7, 0b0e10c, 4b2c8e5, 2f6e5d0, 96756b7, e574104, 92f8274 | rounds 1 to 3 (docs/reviews); no High, critical or Medium open per SF-16a round 3 | fixes of the last low findings not looked at by a reviewer; R1 accepted (DECISIONS) |
 | SF-17 | UX and parity review | ui-designer | In progress | inside SF-07 critique, live run | live run | screen reader, IME, touch not tested |
 | SF-17a | Lean index: build in pieces, compare instead of rebuild | storage | Merged | ecafd81, d2cc570, 867719f | reviewed twice, no lost entries; index-engine 42 passed; measurements in STATUS | one low finding accepted (DECISIONS) |
