@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { DeepRow, Column, Filter, Modifiers, Status, Notice, Preview, Prompt, IconName } from "../types.slint";
 import { Icon } from "../components/icon.slint";
-import { Label, HitText, PathText, Hairline, StatusText, ProgressLine, NoticeView, ScrollBar } from "../components/basics.slint";
+import { Label, HitText, PathText, Edge, KeyHint, StatusText, ProgressLine, NoticeView, ScrollBar } from "../components/basics.slint";
 import { QueryField, ScopeChip, Nav } from "../components/query.slint";
 import { RowIcon, PreviewPane } from "../components/results.slint";
 import { PromptOverlay } from "../components/prompt.slint";
@@ -14,8 +14,8 @@ component FilterChip inherits Rectangle {
     height: 28px * Theme.font-scale;
     border-radius: 14px * Theme.font-scale;
     background: on ? Theme.selection : ta.has-hover ? Theme.hover : transparent;
-    border-width: on && Theme.high-contrast ? 0px : 1px;
-    border-color: on ? Theme.fill : Theme.line;
+    border-width: Theme.high-contrast && !on ? 1px : 0px;
+    border-color: Theme.outline;
     accessible-role: radio-button;
     accessible-label: root.text;
     accessible-checked: root.on;
@@ -69,7 +69,7 @@ component HeaderCell inherits Rectangle {
     if resizable: Rectangle {
         x: -11px;
         width: 9px;
-        Rectangle { width: 1px; height: 14px; background: edge.has-hover || edge.pressed ? Theme.fill : Theme.line; }
+        Rectangle { width: 1px; height: 14px; background: edge.has-hover || edge.pressed ? Theme.fill : Theme.high-contrast ? Theme.line : transparent; }
         edge := TouchArea {
             mouse-cursor: col-resize;
             moved => { root.resize(self.mouse-x - self.pressed-x); }
@@ -242,7 +242,7 @@ export component DeepSearchWindow inherits Window {
         padding-left: Theme.s4;
         padding-right: 10px;
         spacing: 8px;
-        VerticalLayout { alignment: center; Icon { name: IconName.search; size: 16px * Theme.font-scale; color: Theme.text-accent; } }
+        VerticalLayout { alignment: center; Icon { name: IconName.search; size: 16px * Theme.font-scale; color: Theme.text-dim; } }
         if root.scope != "": VerticalLayout {
             alignment: center;
             ScopeChip { text: root.scope; removed => { root.scope-removed(); field.focus(); } }
@@ -276,7 +276,7 @@ export component DeepSearchWindow inherits Window {
         padding: 8px * Theme.font-scale;
         padding-left: Theme.s4;
         padding-right: Theme.s4;
-        spacing: 6px;
+        spacing: 2px;
         for f[i] in root.filters: HorizontalLayout {
             padding-left: f.custom && !root.filters[i - 1].custom ? 12px : 0px;
             FilterChip { text: f.label; on: i == root.active-filter; clicked => { root.filter-chosen(i); field.focus(); } }
@@ -298,10 +298,9 @@ export component DeepSearchWindow inherits Window {
         x: 0;
         width: grid.width;
         height: 28px * Theme.font-scale;
-        background: Theme.base;
         clip: true;
-        Hairline { y: 0; }
-        Hairline { y: parent.height - 1px; }
+        Edge { y: 0; }
+        Edge { y: parent.height - 1px; }
         HeaderCell {
             x: 16px; width: root.name-width; text: "Name"; resizable: false;
             sorted: root.sort-column == Column.name; descending: root.sort-descending;
@@ -385,11 +384,17 @@ export component DeepSearchWindow inherits Window {
                 Rectangle {
                     x: 6px;
                     width: parent.width - 12px;
-                    y: 0;
-                    height: parent.height;
+                    y: 1px;
+                    height: parent.height - 2px;
+                    border-radius: Theme.r-small;
                     background: back;
-                    border-width: cursor ? 1px : 0px;
-                    border-color: Theme.high-contrast ? Theme.selection-text : Theme.fill;
+                }
+                if cursor: Rectangle {
+                    x: 6px;
+                    width: 3px;
+                    height: 14px;
+                    border-radius: 1.5px;
+                    background: Theme.high-contrast && item.selected ? Theme.selection-text : Theme.fill;
                 }
                 RowIcon { x: 16px; size: 16px * Theme.font-scale; source: item.icon; kind: item.kind; ink: dim; }
                 HitText {
@@ -441,25 +446,26 @@ export component DeepSearchWindow inherits Window {
         width: min(300px * Theme.font-scale, root.width * 0.4);
         height: footer.y - self.y;
         preview: root.preview;
-        Hairline { y: 0; }
+        Edge { y: 0; }
     }
     footer := Rectangle {
         y: root.height - self.height;
         height: 28px * Theme.font-scale;
         background: Theme.base;
-        Hairline { y: 0; }
+        Edge { y: 0; }
         HorizontalLayout {
             padding-left: Theme.s4;
             padding-right: Theme.s4;
             spacing: 18px;
+            StatusText { status: root.status; horizontal-stretch: 0; }
             Label {
-                text: root.selection-summary != "" ? root.selection-summary : "Enter opens, Ctrl+Enter shows in folder, Alt+P previews";
-                color: root.selection-summary != "" ? Theme.text : Theme.text-dim;
+                text: root.selection-summary;
                 font-size: Theme.t-caption;
                 horizontal-stretch: 1;
                 overflow: elide;
             }
-            StatusText { width: self.preferred-width; status: root.status; }
+            if rows.length > 0: KeyHint { keys: "Enter"; label: "Open"; }
+            if rows.length > 0: KeyHint { keys: "Ctrl+O"; label: "Actions"; }
         }
     }
     Rectangle {

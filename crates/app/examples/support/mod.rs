@@ -240,10 +240,11 @@ pub fn suggestions(hit: Hit) -> Vec<ResultRow> {
             r(RowKind::File, "Quarterly report Q3.docx", r"D:\Clients\Northwind\Reports"),
             r(RowKind::File, "wireframes.fig", r"D:\Projects\tracker\design"),
             r(RowKind::Folder, "Downloads", r"C:\Users\sam"),
+            r(RowKind::Folder, "tracker", r"D:\Projects"),
             r(RowKind::App, "Visual Studio Code", "App"),
             r(RowKind::App, "Windows Terminal", "App"),
         ],
-        &[("Favorites", 2), ("Recent", 3), ("Apps", 2)],
+        &[("Favorites", 2), ("Recent files", 2), ("Recent folders", 2), ("Apps", 2)],
     )
 }
 

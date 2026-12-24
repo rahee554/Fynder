@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { IconName, HotkeyRow, HotkeyModifiers } from "../types.slint";
 import { Icon } from "icon.slint";
-import { Label, FocusRing, KeyCap } from "basics.slint";
+import { Label, FocusRing } from "basics.slint";
 
 /// Mouse shortcut for something that also has a key; not a tab stop.
 export component IconButton inherits Rectangle {
@@ -12,7 +12,7 @@ export component IconButton inherits Rectangle {
     width: size;
     height: size;
     border-radius: Theme.r-small;
-    background: ta.has-hover ? Theme.hover : transparent;
+    background: ta.has-hover ? Theme.control-hover : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { ta.clicked(); }
@@ -37,20 +37,22 @@ export component Button inherits Rectangle {
     in property <IconName> icon: IconName.none;
     in property <bool> primary;
     in property <bool> danger;
+    /// Repeated in every row of a list: no background until it is pointed at.
+    in property <bool> quiet;
     in property <bool> enabled: true;
     out property <bool> has-focus <=> p.has-focus;
     callback clicked <=> p.clicked;
     forward-focus: p;
-    property <color> fg: primary ? Theme.on-fill : danger ? Theme.danger : enabled ? Theme.text : Theme.text-dim;
+    property <color> fg: primary ? Theme.on-fill : danger ? Theme.danger : enabled && (!quiet || p.hover || p.has-focus) ? Theme.text : Theme.text-dim;
     height: 32px * Theme.font-scale;
     min-width: 80px;
     preferred-width: lay.preferred-width;
     horizontal-stretch: 0;
     vertical-stretch: 0;
     border-radius: Theme.r-small;
-    border-width: primary ? 0px : 1px;
+    border-width: Theme.high-contrast && !primary ? 1px : 0px;
     border-color: Theme.outline;
-    background: primary ? Theme.fill : p.pressed || p.hover ? Theme.hover : Theme.raised;
+    background: primary ? Theme.fill : p.pressed || p.hover ? Theme.control-hover : quiet ? transparent : Theme.control;
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: enabled;
@@ -111,9 +113,9 @@ export component Segmented inherits Rectangle {
     preferred-width: lay.preferred-width + 6px;
     horizontal-stretch: 0;
     border-radius: Theme.r-row;
-    border-width: 1px;
+    border-width: Theme.high-contrast ? 1px : 0px;
     border-color: Theme.outline;
-    background: Theme.surface;
+    background: Theme.control;
     accessible-role: radio-group;
     accessible-label: root.label;
     f := FocusScope {
@@ -128,7 +130,7 @@ export component Segmented inherits Rectangle {
         for o[i] in root.options: Rectangle {
             property <bool> on: i == root.current;
             border-radius: Theme.r-small;
-            background: on ? Theme.selection : ta.has-hover ? Theme.hover : transparent;
+            background: on ? Theme.selection : ta.has-hover ? Theme.control-hover : transparent;
             accessible-role: radio-button;
             accessible-label: o;
             accessible-checked: self.on;
@@ -208,9 +210,9 @@ export component KeyCapture inherits Rectangle {
     width: 180px * Theme.font-scale;
     height: 32px * Theme.font-scale;
     border-radius: Theme.r-small;
-    border-width: recording ? 2px : 1px;
+    border-width: recording ? 2px : item.problem != "" || Theme.high-contrast ? 1px : 0px;
     border-color: recording ? Theme.fill : item.problem != "" ? Theme.warning : Theme.outline;
-    background: Theme.raised;
+    background: recording ? Theme.raised : Theme.control;
     accessible-role: button;
     accessible-label: item.label + ": " + (item.keys == "" ? "not set" : item.keys);
     accessible-description: recording ? "Press the new shortcut" : item.problem;
@@ -271,7 +273,7 @@ export component TabRail inherits Rectangle {
         width: root.width - 16px;
         height: 34px * Theme.font-scale;
         border-radius: Theme.r-row;
-        background: on ? Theme.selection : ta.has-hover ? Theme.hover : transparent;
+        background: on ? Theme.selection : ta.has-hover ? Theme.control-hover : transparent;
         accessible-role: tab;
         accessible-label: t.label;
         accessible-item-selectable: true;
