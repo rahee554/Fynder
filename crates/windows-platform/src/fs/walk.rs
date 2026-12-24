@@ -13,6 +13,9 @@ use crossbeam_channel::{bounded, RecvTimeoutError, Sender};
 use index_engine::provider::{EntrySink, Exclusions, FileId, RawEntry, ScanOutcome, VolumeInfo};
 use parking_lot::{Condvar, Mutex};
 use search_core::{flags, CancelToken};
+use windows::Win32::System::Threading::{
+    GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN, THREAD_MODE_BACKGROUND_END,
+};
 
 use super::filter::{extend_hash, folded, synthetic_id, Filter, Trail, FNV_SEED};
 use super::nt::{self, Class};
@@ -29,11 +32,14 @@ pub struct WalkOptions<'a> {
     pub threads: usize,
     pub exclusions: &'a Exclusions,
     pub skip: Option<Skip<'a>>,
+    /// The walk only checks an index that is already in use: low CPU and I/O priority, and few
+    /// threads when `threads` is 0.
+    pub background: bool,
 }
 
 impl Default for WalkOptions<'_> {
     fn default() -> Self {
-        WalkOptions { threads: 0, exclusions: &NO_EXCLUSIONS, skip: None }
+        WalkOptions { threads: 0, exclusions: &NO_EXCLUSIONS, skip: None, background: false }
     }
 }
 
@@ -86,7 +92,38 @@ struct Batch {
     entries: Vec<Ent>,
 }
 
+impl Batch {
+    fn clear(&mut self) {
+        self.names.clear();
+        self.entries.clear();
+    }
+}
+
+/// Entries handed over at once, also from the middle of a huge folder.
 const BATCH: usize = 4096;
+/// Full batches waiting for the consumer, at most. It is far faster than the disk.
+const IN_FLIGHT: usize = 8;
+
+/// The calling thread is in background mode (low CPU, I/O and memory priority) until dropped.
+pub(super) struct Background(bool);
+
+impl Background {
+    pub fn begin(wanted: bool) -> Self {
+        // SAFETY: changes only the calling thread; the pseudo handle is always valid.
+        let on =
+            wanted && unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) }.is_ok();
+        Background(on)
+    }
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: as in `begin`, on the same thread.
+            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END) };
+        }
+    }
+}
 
 #[derive(Default)]
 struct Queue {
@@ -95,6 +132,9 @@ struct Queue {
     outstanding: usize,
     waiting: usize,
     stop: bool,
+    /// Most folders queued at once, for measurement.
+    #[cfg(test)]
+    peak: usize,
 }
 
 struct Shared<'a> {
@@ -107,6 +147,9 @@ struct Shared<'a> {
     skip: Option<Skip<'a>>,
     cancel: &'a CancelToken,
     method: Method,
+    background: bool,
+    /// Batches that the consumer has emptied, to be filled again.
+    spare: Mutex<Vec<Batch>>,
 }
 
 impl Shared<'_> {
@@ -140,6 +183,10 @@ impl Shared<'_> {
             self.wake.notify_one();
         }
         q.jobs.append(children);
+        #[cfg(test)]
+        {
+            q.peak = q.peak.max(q.jobs.len());
+        }
         if q.outstanding == 0 {
             self.wake.notify_all();
         }
@@ -166,6 +213,17 @@ impl Shared<'_> {
         }
     }
 
+    /// Hands `batch` to the consumer and leaves an empty one. Stops the walk if nobody takes it.
+    fn send(&self, batch: &mut Batch, out: &Sender<Batch>) -> bool {
+        let empty = self.spare.lock().pop().unwrap_or_default();
+        let sent = out.send(std::mem::replace(batch, empty)).is_ok();
+        if !sent {
+            self.stop();
+        }
+        sent
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn list(
         &self,
         dir: Arc<OwnedHandle>,
@@ -173,6 +231,7 @@ impl Shared<'_> {
         class: &mut Class,
         buf: &mut [u64],
         batch: &mut Batch,
+        out: &Sender<Batch>,
         children: &mut Vec<Job>,
     ) {
         let result = nt::list(
@@ -198,6 +257,9 @@ impl Shared<'_> {
                     modified: e.modified,
                 });
                 batch.names.extend_from_slice(e.name);
+                if batch.entries.len() >= BATCH {
+                    self.send(batch, out);
+                }
                 if !descend {
                     return;
                 }
@@ -224,21 +286,20 @@ impl Shared<'_> {
     }
 
     fn work(&self, root: Option<(Job, Arc<OwnedHandle>)>, out: Sender<Batch>) {
+        let _background = Background::begin(self.background);
         let mut buf = vec![0u64; self.method.buffer / 8];
         let mut class = self.method.class;
         let mut batch = Batch::default();
         let mut children = Vec::new();
         let mut next = None;
         if let Some((job, dir)) = root {
-            self.list(dir, &job, &mut class, &mut buf, &mut batch, &mut children);
+            self.list(dir, &job, &mut class, &mut buf, &mut batch, &out, &mut children);
             next = self.done(&mut children);
         }
         loop {
             // Hand over what is there before going idle, so progress keeps moving.
-            let full = batch.entries.len() >= BATCH
-                || (next.is_none() && !batch.entries.is_empty() && self.queue.lock().jobs.is_empty());
-            if full && out.send(std::mem::take(&mut batch)).is_err() {
-                self.stop();
+            let idle = next.is_none() && !batch.entries.is_empty() && self.queue.lock().jobs.is_empty();
+            if idle && !self.send(&mut batch, &out) {
                 return;
             }
             let Some(job) = next.take().or_else(|| self.pop()) else {
@@ -249,7 +310,9 @@ impl Shared<'_> {
                 return;
             }
             match self.open(&job) {
-                Ok(dir) => self.list(Arc::new(dir), &job, &mut class, &mut buf, &mut batch, &mut children),
+                Ok(dir) => {
+                    self.list(Arc::new(dir), &job, &mut class, &mut buf, &mut batch, &out, &mut children)
+                }
                 Err(status) => self.fail(status),
             }
             next = self.done(&mut children);
@@ -298,9 +361,11 @@ fn seek_penalty(root: &str) -> bool {
     ok.is_ok() && answer.IncursSeekPenalty != 0
 }
 
-pub(super) fn auto_threads(info: &VolumeInfo) -> usize {
+pub(super) fn auto_threads(info: &VolumeInfo, background: bool) -> usize {
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-    if info.network {
+    if background {
+        (cores / 4).clamp(2, 4)
+    } else if info.network {
         16
     } else if seek_penalty(&info.root) {
         4
@@ -399,7 +464,7 @@ fn run_from(
     }
     let top = Arc::new(open_top()?);
     let threads = match opts.threads {
-        0 => auto_threads(info),
+        0 => auto_threads(info, opts.background),
         n => n,
     };
     let job = Job {
@@ -426,10 +491,12 @@ fn run_from(
         skip: opts.skip,
         cancel,
         method,
+        background: opts.background,
+        spare: Mutex::default(),
     };
     let mut count = 0u64;
     std::thread::scope(|scope| -> io::Result<()> {
-        let (tx, rx) = bounded::<Batch>(threads * 2);
+        let (tx, rx) = bounded::<Batch>(threads.min(IN_FLIGHT));
         let mut first = Some((job, top));
         for i in 0..threads {
             let (tx, shared, top) = (tx.clone(), &shared, first.take());
@@ -446,7 +513,7 @@ fn run_from(
         let mut reported = 0;
         while !cancel.is_cancelled() {
             match rx.recv_timeout(Duration::from_millis(10)) {
-                Ok(batch) => {
+                Ok(mut batch) => {
                     for e in &batch.entries {
                         let start = e.start as usize;
                         let is_dir = e.flags & flags::DIR != 0;
@@ -460,6 +527,8 @@ fn run_from(
                         });
                     }
                     count += batch.entries.len() as u64;
+                    batch.clear();
+                    shared.spare.lock().push(batch);
                     if count - reported >= 50_000 {
                         reported = count;
                         progress(count);
@@ -473,6 +542,8 @@ fn run_from(
         Ok(())
     })?;
     progress(count);
+    #[cfg(test)]
+    super::tests::PEAK_QUEUE.fetch_max(shared.queue.lock().peak, Relaxed);
     // A drive pulled mid-walk shows up as countless unreadable folders, not as one error.
     let complete = !cancel.is_cancelled() && !shared.failed.load(Relaxed) && open_top().is_ok();
     Ok(ScanOutcome { cursor: None, complete, skipped: shared.skipped.load(Relaxed) })

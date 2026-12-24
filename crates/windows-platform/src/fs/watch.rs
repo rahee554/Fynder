@@ -28,6 +28,9 @@ const BUFFER: usize = 64 * 1024; // the most SMB accepts
 /// Bytes kept while nobody polls (during a scan) before giving up. Counted in bytes because one
 /// read may carry a single notification.
 const BACKLOG: usize = 8 * 1024 * 1024;
+/// Changes that one poll hands out before it leaves the rest for the next one. A read or a folder
+/// that is begun is finished, so a poll can give somewhat more.
+const CHANGES: usize = 4096;
 /// FILE_NAME | DIR_NAME | ATTRIBUTES | SIZE | LAST_WRITE | CREATION
 const NOTIFY: FILE_NOTIFY_CHANGE = FILE_NOTIFY_CHANGE(0x1 | 0x2 | 0x4 | 0x8 | 0x10 | 0x40);
 
@@ -240,6 +243,11 @@ pub struct Watcher {
     state: State,
     pub(super) extended: bool,
     backlog: VecDeque<Vec<u64>>,
+    /// Bytes in `backlog`.
+    held: usize,
+    /// Folders that appeared whole and are still to be listed, parents before children.
+    trees: VecDeque<Vec<u16>>,
+    pub(super) limit: usize,
     lost: bool,
     /// Made by the first poll.
     wake: Option<Wake>,
@@ -253,6 +261,9 @@ impl Watcher {
             state: State::Idle,
             extended: true,
             backlog: VecDeque::new(),
+            held: 0,
+            trees: VecDeque::new(),
+            limit: CHANGES,
             lost: false,
             wake: None,
         }
@@ -264,8 +275,13 @@ impl Watcher {
         Ok(())
     }
 
+    /// Drops everything not yet handed out, and the memory it was held in.
+    fn forget(&mut self) {
+        (self.backlog, self.held, self.trees) = (VecDeque::new(), 0, VecDeque::new());
+    }
+
     fn go_offline(&mut self, delay: Duration) {
-        self.backlog.clear();
+        self.forget();
         self.state = State::Offline { retry_at: Instant::now() + delay, delay };
     }
 
@@ -280,10 +296,10 @@ impl Watcher {
                 return;
             };
             let ok = result.and_then(|buffer| {
-                let held: usize = self.backlog.iter().map(|b| b.len() * 8).sum();
-                if buffer.is_empty() || held + buffer.len() * 8 > BACKLOG {
+                if buffer.is_empty() || self.held + buffer.len() * 8 > BACKLOG {
                     self.lost = true;
                 } else {
+                    self.held += buffer.len() * 8;
                     self.backlog.push_back(buffer);
                 }
                 listen.arm(&mut self.extended)
@@ -334,15 +350,18 @@ impl Watcher {
     }
 
     /// A folder that appears whole (moved in, or renamed without ids) raises one notification, so
-    /// its contents are listed here, parents before children.
-    fn add_tree(&self, top: &[u16], out: &mut Vec<Change>, cancel: &CancelToken) {
-        let mut queue = VecDeque::from([top.to_vec()]);
+    /// its contents are listed here, parents before children, until `out` reaches `until`.
+    fn list_trees(&mut self, out: &mut Vec<Change>, until: usize, cancel: &CancelToken) {
+        if self.trees.is_empty() {
+            return;
+        }
         let mut buf = vec![0u64; BUFFER / 8];
         let mut class = Class::IdFull;
-        while let Some(folder) = queue.pop_front() {
-            if cancel.is_cancelled() {
+        while out.len() < until && !cancel.is_cancelled() {
+            let Some(folder) = self.trees.pop_front() else {
+                self.trees = VecDeque::new();
                 return;
-            }
+            };
             if self.filter.excludes(components(&folder)) {
                 continue;
             }
@@ -353,6 +372,7 @@ impl Watcher {
             ) else {
                 continue;
             };
+            let trees = &mut self.trees;
             // A failed listing means the folder is changing; more notifications will follow.
             let _ = nt::list(
                 &dir,
@@ -373,14 +393,42 @@ impl Watcher {
                     };
                     out.push(Change::UpsertPath { entry: entry(&path, &meta), path: path.clone() });
                     if meta.is_real_folder() {
-                        queue.push_back(path);
+                        trees.push_back(path);
                     }
                 },
             );
         }
     }
 
-    fn translate(&self, mut events: Vec<Event>, out: &mut Vec<Change>, cancel: &CancelToken) {
+    /// The events of as many reads as make up one poll's worth. A removal at the end stays with the
+    /// read after it, where the other half of a move would be.
+    fn next_events(&mut self) -> Vec<Event> {
+        let mut events = Vec::new();
+        while let Some(buffer) = self.backlog.pop_front() {
+            self.held -= buffer.len() * 8;
+            parse(&buffer, self.extended, &mut events);
+            let half = events.last().is_some_and(|e| matches!(e.action, REMOVED | RENAMED_OLD));
+            if events.len() >= self.limit && (!half || events.len() >= self.limit * 2) {
+                break;
+            }
+        }
+        if self.backlog.is_empty() {
+            self.backlog = VecDeque::new();
+        }
+        events
+    }
+
+    /// Folders still to be listed keep their place when a folder above them is moved.
+    fn follow_move(&mut self, from: &[u16], to: &[u16]) {
+        for folder in &mut self.trees {
+            let below = folder.strip_prefix(from);
+            if let Some(rest) = below.filter(|r| r.first().is_none_or(|&c| c == u16::from(b'\\'))) {
+                *folder = [to, rest].concat();
+            }
+        }
+    }
+
+    fn translate(&mut self, mut events: Vec<Event>, out: &mut Vec<Change>) {
         // What happens below an excluded folder is not indexed, so it did not happen.
         events.retain(|e| {
             let parts = components(&e.path).count();
@@ -389,7 +437,7 @@ impl Watcher {
         // A move is a removal and an addition of the same file id (a rename, likewise).
         let mut removals: HashMap<FileId, usize> = HashMap::new();
         let mut moved_from = HashSet::new();
-        let mut moves = HashSet::new();
+        let mut moves = HashMap::new();
         for (i, e) in events.iter().enumerate() {
             let Some(id) = e.meta.map(|m| m.id).filter(|&id| id != 0 && id != u64::MAX) else {
                 continue;
@@ -403,7 +451,7 @@ impl Watcher {
                         // A formerly excluded folder has no indexed children to keep.
                         if !self.filter.excludes(components(&events[old].path)) {
                             moved_from.insert(old);
-                            moves.insert(i);
+                            moves.insert(i, old);
                         }
                     }
                 }
@@ -422,12 +470,13 @@ impl Watcher {
                         continue;
                     };
                     let mut entry = entry(&e.path, &meta);
-                    if moves.contains(&i) {
+                    if let Some(&old) = moves.get(&i) {
                         if components(&e.path).count() == 1 {
                             // A network drive has a made-up root id, unlike the one in the event.
                             entry.parent = self.info.root_id;
                         }
                         out.push(Change::Upsert(entry));
+                        self.follow_move(&events[old].path, &e.path);
                         continue;
                     }
                     let change = Change::UpsertPath { path: e.path.clone(), entry };
@@ -443,7 +492,7 @@ impl Watcher {
                         _ => out.push(change),
                     }
                     if matches!(action, ADDED | RENAMED_NEW) && meta.is_real_folder() {
-                        self.add_tree(&e.path, out, cancel);
+                        self.trees.push_back(e.path.clone());
                     }
                 }
             }
@@ -458,7 +507,7 @@ impl ChangeStream for Watcher {
             self.start()?;
         }
         // The scan that follows covers everything seen so far.
-        self.backlog.clear();
+        self.forget();
         self.lost = false;
         Ok(None)
     }
@@ -510,19 +559,25 @@ impl ChangeStream for Watcher {
                 State::Watching(_) => {
                     self.drain();
                     if std::mem::take(&mut self.lost) {
-                        self.backlog.clear();
+                        self.forget();
                         return Ok(PollOutcome::Lost);
                     }
+                    let until = before + self.limit;
                     if !self.backlog.is_empty() {
-                        let mut events = Vec::new();
-                        for buffer in self.backlog.drain(..) {
-                            parse(&buffer, self.extended, &mut events);
-                        }
-                        self.translate(events, out, cancel);
+                        let events = self.next_events();
+                        self.translate(events, out);
+                    }
+                    // Folders are listed once every event read so far is applied: a rename among
+                    // them moves a folder that is still to be listed.
+                    if self.backlog.is_empty() {
+                        self.list_trees(out, until, cancel);
                     }
                     let now = Instant::now();
                     if out.len() > before || now >= deadline || cancel.is_cancelled() {
                         return Ok(PollOutcome::Ok);
+                    }
+                    if !self.backlog.is_empty() || !self.trees.is_empty() {
+                        continue;
                     }
                     if let (State::Watching(listen), Some(wake)) = (&self.state, &self.wake) {
                         wake.wait(Some(nt::handle(&listen.event)), deadline, cancel)?;

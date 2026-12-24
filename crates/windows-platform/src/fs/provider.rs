@@ -7,6 +7,7 @@ use index_engine::provider::{
 };
 use search_core::CancelToken;
 
+use super::disk::{self, DISKS};
 use super::walk::{self, Method, WalkOptions};
 use super::watch::Watcher;
 
@@ -34,11 +35,15 @@ pub struct Composite<S> {
     info: VolumeInfo,
     exclusions: Exclusions,
     stream: S,
+    /// As told by [`Provider::quiet`].
+    checking: bool,
+    /// Replaced by tests.
+    pub(super) disk_of: fn(&VolumeInfo) -> Option<u32>,
 }
 
 impl<S: ChangeStream> Composite<S> {
     pub fn with_stream(info: VolumeInfo, exclusions: Exclusions, stream: S) -> Self {
-        Composite { info, exclusions, stream }
+        Composite { info, exclusions, stream, checking: false, disk_of: disk::disk_of }
     }
 }
 
@@ -47,6 +52,11 @@ impl<S: ChangeStream> Provider for Composite<S> {
         &self.info
     }
 
+    fn quiet(&mut self, checking_only: bool) {
+        self.checking = checking_only;
+    }
+
+    /// One walk at a time per physical disk; the wait for the disk ends with `cancel`.
     fn scan(
         &mut self,
         sink: &mut dyn EntrySink,
@@ -54,8 +64,17 @@ impl<S: ChangeStream> Provider for Composite<S> {
         cancel: &CancelToken,
     ) -> io::Result<ScanOutcome> {
         crate::ntfs::refuse_raised()?;
+        let _permit = match (self.disk_of)(&self.info) {
+            Some(disk) => match DISKS.acquire(disk, self.checking, cancel) {
+                Some(permit) => Some(permit),
+                None => return Ok(ScanOutcome { cursor: None, complete: false, skipped: 0 }),
+            },
+            None => None,
+        };
+        // Only now: a stream that must be drained would overflow during the wait.
         let cursor = self.stream.head()?;
-        let options = WalkOptions { exclusions: &self.exclusions, ..Default::default() };
+        let options =
+            WalkOptions { exclusions: &self.exclusions, background: self.checking, ..Default::default() };
         let stream = &mut self.stream;
         let outcome =
             walk::run(&self.info, &options, Method::default(), sink, progress, cancel, &mut || {

@@ -170,10 +170,14 @@ pub struct Journal {
     volume: Option<File>,
     event: OwnedHandle,
     wake: Wake,
-    buf: Vec<u8>,
-    /// Scratch for FILE_NAME_INFO.
-    name_buf: Vec<u64>,
 }
+
+/// Holds the records of one read while a batch is collected. Nothing this size stays allocated
+/// while the journal is idle.
+const READ: usize = 64 * 1024;
+/// The pending read of an idle volume. It only signals that the journal grew; the records are then
+/// read again.
+const WAIT_READ: usize = 1024;
 
 fn open_volume(drive: &str) -> io::Result<File> {
     OpenOptions::new()
@@ -204,14 +208,8 @@ impl Journal {
         if String::from_utf16_lossy(&fs).trim_end_matches('\0') != "NTFS" {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "not NTFS"));
         }
-        let journal = Journal {
-            volume: Some(open_volume(&drive)?),
-            drive,
-            event: event()?,
-            wake: Wake::new()?,
-            buf: vec![0; 64 * 1024],
-            name_buf: vec![0; 8200],
-        };
+        let journal =
+            Journal { volume: Some(open_volume(&drive)?), drive, event: event()?, wake: Wake::new()? };
         journal.query()?;
         Ok(journal)
     }
@@ -254,10 +252,11 @@ impl Journal {
         }
     }
 
-    /// Reads records from `start` into `self.buf`. With `wait_until` the request stays pending until
+    /// Reads records from `start` into `buf`. With `wait_until` the request stays pending until
     /// the journal grows, that time passes or `cancel` fires.
     fn read(
-        &mut self,
+        &self,
+        buf: &mut [u8],
         journal_id: u64,
         start: i64,
         wait_until: Option<Instant>,
@@ -273,7 +272,6 @@ impl Journal {
         input[40..42].copy_from_slice(&2u16.to_le_bytes());
         input[42..44].copy_from_slice(&3u16.to_le_bytes());
         let file = handle(self.volume()?);
-        let buf = &mut self.buf;
         let wake = &self.wake;
         let until_done = |done| match wait_until {
             Some(deadline) => wake.wait(Some(done), deadline, cancel),
@@ -295,7 +293,7 @@ impl Journal {
                 )
             }
         })?;
-        Ok((n.unwrap_or(0) as usize).min(self.buf.len()))
+        Ok((n.unwrap_or(0) as usize).min(buf.len()))
     }
 
     /// Appends the changes after `cursor` to `out` and advances it, waiting up to `timeout` for the
@@ -331,6 +329,7 @@ impl Journal {
             self.volume = Some(open_volume(&self.drive)?);
         }
         let had = out.len();
+        let mut buf = Vec::new();
         while !cancel.is_cancelled() {
             let journal = self.query()?;
             if journal.id != cursor.journal_id || cursor.next < journal.first || cursor.next > journal.next {
@@ -339,9 +338,10 @@ impl Journal {
             let mut batch = Batch::default();
             let mut at = cursor.next;
             while at < journal.next && !cancel.is_cancelled() {
-                let n = self.read(journal.id, at, None, cancel)?;
+                buf.resize(READ, 0);
+                let n = self.read(&mut buf, journal.id, at, None, cancel)?;
                 let mut full_at = None;
-                let next = parse_usn(&self.buf[..n], |r| {
+                let next = parse_usn(&buf[..n], |r| {
                     if full_at.is_none() && !batch.add(r) {
                         full_at = Some(r.usn);
                     }
@@ -368,23 +368,27 @@ impl Journal {
             if out.len() > had || Instant::now() >= deadline {
                 break;
             }
-            self.read(journal.id, at, Some(deadline), cancel)?;
+            buf = Vec::new();
+            self.read(&mut [0; WAIT_READ], journal.id, at, Some(deadline), cancel)?;
             self.wake.wait(None, Instant::now() + SETTLE, cancel)?;
         }
         Ok(PollOutcome::Ok)
     }
 
     /// False when cancelled part way.
-    fn resolve(&mut self, batch: &Batch, out: &mut Vec<Change>, cancel: &CancelToken) -> bool {
+    fn resolve(&self, batch: &Batch, out: &mut Vec<Change>, cancel: &CancelToken) -> bool {
         let mut listable = HashMap::new();
         let mut upserts = Vec::new();
         let mut deletes = Vec::new();
         let mut listings = Vec::new();
+        // Scratch for FILE_NAME_INFO: the longest path there is.
+        let mut name_buf = vec![0u64; if batch.files.is_empty() { 0 } else { 8200 }];
         for &Touched { id, parent, deleted, security } in &batch.files {
             if cancel.is_cancelled() {
                 return false;
             }
-            let state = if deleted { State::Gone } else { self.stat(id, parent, &mut listable) };
+            let state =
+                if deleted { State::Gone } else { self.stat(id, parent, &mut listable, &mut name_buf) };
             match state {
                 State::Present(e) => {
                     // `stat` has found the parent listable: below a closed folder nothing is asked.
@@ -432,7 +436,7 @@ impl Journal {
             .or_insert_with(|| self.open_id(dir, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES).is_ok())
     }
 
-    fn stat(&mut self, id: u64, parent: u64, listable: &mut HashMap<u64, bool>) -> State {
+    fn stat(&self, id: u64, parent: u64, listable: &mut HashMap<u64, bool>, name_buf: &mut [u64]) -> State {
         let file = match self.open_id(id, FILE_READ_ATTRIBUTES) {
             Ok(f) => f,
             // gone (also reported as "invalid parameter"), or not ours to see
@@ -448,10 +452,10 @@ impl Journal {
         if std_info.DeletePending != 0 {
             return State::Gone;
         }
-        if info(&file, FileNameInfo, &mut self.name_buf[..]).is_err() {
+        if info(&file, FileNameInfo, &mut name_buf[..]).is_err() {
             return State::Unknown;
         }
-        let path = volume_path(&self.name_buf);
+        let path = volume_path(name_buf);
         if path.is_empty() || starts_with_extend(&path) {
             return State::Gone;
         }

@@ -1,4 +1,5 @@
 //! Volume discovery, directory walk and watchers for any file system. Owner: SF-06.
+mod disk;
 mod filter;
 mod nt;
 pub mod provider;
