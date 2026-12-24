@@ -11,7 +11,7 @@
    `CHANGELOG.md`; it becomes the text of the release.
 2. After a change of `Cargo.lock` run `python scripts/licenses.py` (licence texts of the libraries).
    Check locally: `.\scripts\package.ps1` (options `-Version`, `-SkipBuild`, `-OutDir`; default `dist`).
-   It writes `Fynder-Setup.exe` (if Inno Setup 6.3 or later is installed), `Fynder-Portable.zip` and
+   It writes `Fynder-Setup.exe` (if Inno Setup 6.7 or later is installed), `Fynder-Portable.zip` and
    `SHA256SUMS.txt`. The names have no version, so that
    `https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe` always works.
 3. Push to `main`. When the packaging changed, `.github/workflows/release.yml` builds the files and runs
@@ -22,12 +22,13 @@
 
 ## Code signing
 The files are not code signed yet. Windows SmartScreen may warn when they are downloaded or started
-("More info", then "Run anyway"), and the administrator prompt says "Unknown publisher". Compare a download
-with `SHA256SUMS.txt`: `Get-FileHash <file>`.
+("More info", then "Run anyway"), and the administrator prompt says "Unknown publisher". `SHA256SUMS.txt`
+shows whether a download is damaged: `Get-FileHash <file>`. It lies next to the files, so it is no proof of
+where they come from.
 
 ## What the installer changes
-Setup installs for the whole computer, after one administrator prompt. Fynder itself always runs with the
-rights of the user. No other program of the user can replace it in `C:\Program Files`, which the turbo scan
+Setup installs for the whole computer, after one administrator prompt. It starts Fynder through Explorer, so
+Fynder runs with the rights of the user. No other program of the user can replace it in `C:\Program Files`, which the turbo scan
 needs (see [DECISIONS.md](DECISIONS.md)). There is no service, driver or file association. Requires
 x64-compatible Windows 10 1809 or later.
 
@@ -36,7 +37,7 @@ x64-compatible Windows 10 1809 or later.
 | Program (`fynder.exe`, `LICENSE`, `THIRD-PARTY-LICENSES.txt`, uninstaller `unins000.exe`) | `C:\Program Files\Fynder` |
 | Start menu shortcut | all users |
 | Desktop shortcut (optional, on) | all users |
-| Start with Windows, waiting in the notification area (optional, on) | user who ran Setup: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Fynder` = `"<exe>" --background` |
+| Start with Windows, waiting in the notification area (optional, on) | user who ran Setup (the administrator, if Setup was started as administrator): `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Fynder` = `"<exe>" --background` |
 | Entry under Installed apps | `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall` |
 
 Settings, history and the index are written by the app to `%LOCALAPPDATA%\Fynder`, not by the installer.
@@ -46,7 +47,8 @@ Manager is the fallback. No process is forced to end. For an upgrade the optiona
 which keeps the existing shortcut and start-with-Windows setting.
 
 `/CURRENTUSER` installs without administrator rights into `%LOCALAPPDATA%\Programs\Fynder`, with everything
-under the current user. The turbo scan is not available then.
+under the current user. The turbo scan is not available then. Such a copy has to be updated with
+`/CURRENTUSER` again. Without that switch, `/DIR` is accepted only below `C:\Program Files`.
 
 ## Silent switches
     Fynder-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
@@ -63,12 +65,13 @@ Settings > Apps > Installed apps > Fynder > Uninstall, or silently:
     "C:\Program Files\Fynder\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 
 This removes the program, the shortcuts and the start-with-Windows entry of every signed-in user. Settings,
-history and index stay in `%LOCALAPPDATA%\Fynder`, and the uninstaller names that folder: it runs as
+history and index of each user stay in `%LOCALAPPDATA%\Fynder`, and the uninstaller says so: it runs as
 administrator and must not delete in a place that other programs can change. After `/CURRENTUSER` it offers to
 delete the folder. If Fynder can not be closed, a silent uninstall stops without removing anything.
 
 The portable zip keeps settings, history and index in its folder `fynder-data`, next to `fynder.exe`. Without
-that folder they go to `%LOCALAPPDATA%\Fynder`. To remove it, turn off "start with Windows" in Fynder, quit it and
+that folder they go to `%LOCALAPPDATA%\Fynder`. Unpack it in a folder of your own and do not share it between
+accounts: whoever can open the folder, or has the USB stick, can read the names of your files. To remove it, turn off "start with Windows" in Fynder, quit it and
 delete the folder.
 
 ## What is tested

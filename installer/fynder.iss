@@ -1,6 +1,10 @@
-; Fynder installer (Inno Setup 6.3 or later). See docs/PACKAGING.md.
+; Fynder installer. See docs/PACKAGING.md.
 ;   ISCC [/DAppVersion=v0.1.0] [/DSourceExe=<path to fynder.exe>] [/O<folder>] installer\fynder.iss
 
+; Earlier versions protect the temporary folder of the uninstaller, which runs as administrator, less.
+#if Ver < EncodeVer(6, 7, 0)
+  #error Inno Setup 6.7 or later is needed
+#endif
 #ifndef AppVersion
   #define AppVersion "0.1.0"
 #endif
@@ -86,7 +90,8 @@ Name: "{autodesktop}\Fynder"; Filename: "{app}\fynder.exe"; Comment: "Find files
 ; Writes the Run entry of the user who started Setup, not of the administrator who allowed it.
 ; Removed in [Code].
 Filename: "{app}\fynder.exe"; Parameters: "--start-with-windows"; Flags: runasoriginaluser; Tasks: autostart
-Filename: "{app}\fynder.exe"; Description: "Start Fynder"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; Explorer starts it with the rights of the user, even if Setup itself was started as administrator.
+Filename: "{win}\explorer.exe"; Parameters: """{app}\fynder.exe"""; Description: "Start Fynder"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 const
@@ -145,8 +150,7 @@ begin
   end;
 end;
 
-{ Lets Fynder shut down by itself and waits up to five seconds for it. Only call while the file is
-  in use: with nothing running, --quit would start the program first. }
+{ Lets Fynder shut down by itself and waits up to five seconds for it. }
 procedure QuitRunning(const FileName: String);
 var
   Code, Tries: Integer;
@@ -171,6 +175,14 @@ var
   Exe: String;
 begin
   Result := '';
+  { The uninstaller runs as administrator from there, so /DIR must not name a folder of the user. }
+  if IsAdminInstallMode and
+    (Pos(Lowercase(ExpandConstant('{autopf}\')), Lowercase(ExpandFileName(ExpandConstant('{app}')))) <> 1) then
+  begin
+    Result := 'Fynder can only be installed below ' + ExpandConstant('{autopf}') +
+      '. For another folder, use the portable version or add /CURRENTUSER.';
+    exit;
+  end;
   Exe := ExpandConstant('{app}\fynder.exe');
   if InUse(Exe) then
     QuitRunning(Exe);
@@ -234,16 +246,19 @@ procedure OfferDataRemoval();
 var
   Data: String;
 begin
-  Data := ExpandConstant('{localappdata}\Fynder');
-  if UninstallSilent or not DirExists(Data) then
+  if UninstallSilent then
     exit;
-  { Not as administrator: programs of the user can write there and could lead the deletion astray. }
+  { Not as administrator: programs of the user can write there and could lead the deletion astray, and
+    the administrator may be somebody else. }
   if IsAdminInstallMode then
   begin
-    MsgBox('Fynder was removed. Your settings, history and search index are still here:' + #13#10 + #13#10 +
-      Data + #13#10 + #13#10 + 'Delete this folder if you no longer need them.', mbInformation, MB_OK);
+    MsgBox('Fynder was removed. The settings, history and search index of each user are kept in' + #13#10 + #13#10 +
+      '%LOCALAPPDATA%\Fynder' + #13#10 + #13#10 + 'Delete that folder if you no longer need them.', mbInformation, MB_OK);
     exit;
   end;
+  Data := ExpandConstant('{localappdata}\Fynder');
+  if not DirExists(Data) then
+    exit;
   if SuppressibleMsgBox('Also delete your Fynder settings, history and search index?' + #13#10 + #13#10 +
     Data + #13#10 + #13#10 + 'Choose No to keep them for a later installation.',
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then

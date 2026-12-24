@@ -42,6 +42,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         instance::set_profile(&dir.to_string_lossy().to_lowercase());
     }
     let _guard = match instance::acquire(&args)? {
+        // Nothing to quit. Setup and the uninstaller ask as administrator: nothing of the user, such as
+        // the data folder, may be touched with those rights.
+        instance::Instance::Primary(_) if args.first().is_some_and(|a| a == "--quit") => return Ok(()),
         instance::Instance::Primary(guard) => guard,
         instance::Instance::Forwarded => return Ok(()),
     };

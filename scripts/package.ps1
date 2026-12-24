@@ -40,7 +40,7 @@ if (-not $SkipBuild) {
     try {
         # cargo reports progress on stderr, which must not count as an error.
         $ErrorActionPreference = 'Continue'
-        cargo build --release -p fynder
+        cargo build --release --locked -p fynder
         $code = $LASTEXITCODE
     } finally {
         $ErrorActionPreference = 'Stop'
@@ -68,7 +68,8 @@ $stage = Join-Path ([IO.Path]::GetTempPath()) "fynder-$([Guid]::NewGuid().ToStri
 # A folder of this name next to the program makes Fynder keep everything in it.
 $data = New-Item -ItemType Directory -Path (Join-Path $stage 'fynder-data')
 try {
-    'Fynder keeps its settings, history and index here. Without this folder it uses %LOCALAPPDATA%\Fynder.' |
+    'Fynder keeps its settings, history and index here. Without this folder it uses %LOCALAPPDATA%\Fynder.',
+    'Unpack it in a folder of your own: whoever can open this folder can read the names of your files.' |
         Set-Content -Encoding ascii -LiteralPath (Join-Path $data.FullName 'README.txt')
     $texts = 'LICENSE', 'THIRD-PARTY-LICENSES.txt', 'README.md' | ForEach-Object { Join-Path $repo $_ }
     Copy-Item -LiteralPath (@($exe) + $texts) -Destination $stage

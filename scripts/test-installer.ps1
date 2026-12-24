@@ -82,6 +82,10 @@ function Start-Quietly {
     'memory: {0:N1} MB private' -f ($p.PrivateMemorySize64 / 1MB)
 }
 
+'--- refuses a folder that programs of the user can write to'
+$p = Start-Process (Resolve-Path $Setup) -ArgumentList ($quiet + "/DIR=C:\FynderElsewhere") -Wait -PassThru
+Assert "setup ends with $($p.ExitCode)" ($p.ExitCode -ne 0 -and -not (Test-Path 'C:\FynderElsewhere\fynder.exe'))
+
 '--- first installation'
 Install 'install.log'
 Assert $exe (Test-Path $exe)
@@ -107,6 +111,14 @@ Assert 'the running program was closed' (-not (Get-Fynder))
 Assert 'program is there' (Test-Path $exe)
 Assert 'start with Windows stays off' ($null -eq (Get-RunEntry))
 Assert 'the deleted desktop shortcut stays away' (-not (Test-Path $desktop))
+
+'--- quit with nothing running'
+$data = "$env:LOCALAPPDATA\Fynder"
+if (Test-Path "$data.away") { Remove-Item "$data.away" -Recurse }
+Move-Item $data "$data.away"
+Start-Process $exe -ArgumentList '--quit' -Wait
+Assert 'touches no data folder' (-not (Test-Path $data))
+Move-Item "$data.away" $data
 
 '--- uninstall while it runs'
 Start-Process $exe -ArgumentList '--start-with-windows' -Wait
