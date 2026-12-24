@@ -25,7 +25,7 @@ Describes the tree at 96756b7. Decisions are in docs/DECISIONS.md; where this pa
 
 ## Index storage
 - Decided at SF-01 (docs/DECISIONS.md): an own format, one immutable snapshot per volume (memory-mapped, folder pre-order) plus a small in-memory delta with tombstones. Compaction rewrites the snapshot in the background.
-- The decision was taken without a recorded benchmark against SQLite or redb. Benchmarks at target sizes are not run (docs/STATUS.md).
+- The decision was taken without a recorded benchmark against SQLite or redb. Fynder itself is measured at 100 thousand, 1 million and 5 million items (docs/STATUS.md).
 - Stable volume and file identity: file reference plus sequence, as the design says. Path reconstruction, hard links and parent renames are handled in the engine; the open cases are in docs/reviews (SF-19 M and low items).
 
 ## Access model

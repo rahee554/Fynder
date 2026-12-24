@@ -6,7 +6,7 @@
 
 # Windows integration
 
-What the code does at 96756b7, with the file that does it. "Not run" means no Windows run is recorded for that part.
+What the code does, with the file that does it (written at 96756b7, evidence from the live test on GitHub at 21533d9, see [STATUS](STATUS.md)). "Not run" means no Windows run is recorded for that part.
 
 ## Files and volumes
 - Volumes are found with `GetVolumeInformation` and drive types, including `DRIVE_REMOTE` (`windows-platform/src/fs/volumes.rs`). Drive letters are used as names; the volume GUID is the identity in the index.
@@ -23,6 +23,8 @@ What the code does at 96756b7, with the file that does it. "Not run" means no Wi
 - One poll returns a bounded number of changes: up to 4096 distinct files from the journal; about 4096 from a watcher, plus the read or folder that was begun. The rest stays for the next poll, which follows at once.
 
 ## Hotkey and input
+- winit asks for raw keyboard events by default. Windows then skips the keyboard hook of the same process while its window is in front, so `app/src/main.rs` turns them off (`DeviceEvents::Never`).
+- Keys that other programs send are not taken for typing. Only the build feature `live-input`, used by the live test, counts them.
 - Double Ctrl is the default activation. The state machine (`input/state.rs`, `DoubleCtrl::new(350)`) counts two clean taps within 350 ms; repeats, combinations and long holds do not count (tested in `input/state.rs`).
 - A low-level keyboard hook (`SetWindowsHookExW` in `input/service.rs`) observes keys and does not block them, except in type-to-search where the key starts the search (see below).
 - Fallback chord and all shortcuts are configurable (settings, `hotkey_taken`).
@@ -36,7 +38,7 @@ What the code does at 96756b7, with the file that does it. "Not run" means no Wi
 - Focus and caret: `GetGUIThreadInfo` and window class names (`explorer/focus.rs`). The code states it uses no COM and no UI Automation for focus.
 - Type-to-search is started only when a file list, the desktop or a standard file dialog has focus (DECISIONS, `input/hook.rs`, `input/state.rs`). Text typed elsewhere is not read into a buffer. The key that starts the search is swallowed; other keys are not.
 - Standard dialogs are found by their window class (`#32770`) and read through their controls (`explorer/dialogs.rs`, `is_file_dialog`).
-- Quick Switch (Ctrl+G) is registered only while a file dialog is in front (`app/src/app.rs`). It navigates the dialog to the Explorer folder (`navigate_dialog`) and can select a file name (`pick_file`). Confirmation buttons are not pressed by the code read; not verified on dialogs.
+- Quick Switch (Ctrl+G) is registered only while a file dialog is in front (`app/src/app.rs`). It navigates the dialog to the Explorer folder (`navigate_dialog`) and can select a file name (`pick_file`). Fynder never presses Open or Save. Live tested in new, old and save dialogs; dialogs with an old template are left alone.
 - Compatibility matrix for custom dialogs and elevated Explorer windows: not written.
 
 ## Actions and shell
@@ -47,6 +49,6 @@ What the code does at 96756b7, with the file that does it. "Not run" means no Wi
 - Administrator actions and system folder: system folder from the Windows API, not `%SystemRoot%`, per commit 81da7a7 (not re-reviewed).
 
 ## Not verified on Windows
-- Hook and tray behaviour in a real session, Explorer restart, full-screen exclusion, Quick Switch in real dialogs, DPI scaling, screen readers, IME (docs/UI.md).
+- Explorer restart, Explorer tabs of Windows 11, elevated windows, full-screen exclusion, DPI scaling and several monitors, other keyboard layouts, screen readers, IME (docs/UI.md).
 - Journal reset and wrap handling, and drives that disconnect during a scan.
-- Installer behaviour (docs/PACKAGING.md checklist not run).
+- The installer on Windows 10 and 11 and as a standard user (the checklist in docs/PACKAGING.md). On Windows Server it is tested.

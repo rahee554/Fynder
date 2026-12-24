@@ -12,7 +12,8 @@ Release 0.1.0, 2026-12-25. The gates and what was left out are in [TASKS.md](TAS
 - Live run on a hidden Windows 11 desktop (build 26300), release build of 9b8c972, 105-item sample index: launcher typing and arrow keys; Ctrl+, opens settings with all nine pages; closing hides it; tray menu opens and closes with Esc; tray > Settings works; a second start shows the launcher; Alt+F4 hides the launcher and it comes back; Ctrl+F opens deep search and typing gives results.
 - Same run repeated with the release build of 9d12679: launcher, settings, second start, Alt+F4 and deep search work.
 - Installer: installed, started, upgraded while running, quit and removed on a clean Windows Server of GitHub Actions (`scripts/test-installer.ps1`, f0d0f93). That run starts Fynder in the background as sign-in does and checks that no window shows.
-- Not run live: Explorer type-to-search, Quick Switch in real dialogs, double Ctrl, drag and drop, the widget, the installer on a personal PC.
+- Live test with real keys and clicks (`scripts/test-live.ps1`, workflow Live) on Windows Server 2025 of GitHub Actions, 21533d9, three runs, 80 checks each, all passed ([one of them](https://github.com/rahee554/Fynder/actions/runs/51679375320)): double Ctrl and what must not trigger it; open, reveal, previews and actions in the launcher; typing in an Explorer folder, in This PC and on the desktop; no reaction in the address bar, the search box and while renaming; Ctrl+G and picking in new, old and save dialogs; deep search, settings and the tray menu. Only difference to the released program: it takes the keys that the test sends for typed ones. Before them, one run of the same program missed its very first double Ctrl, on a machine that had just started; the cause is not known.
+- Not run live: Explorer tabs of Windows 11, Quick Switch without Ctrl+G, drag and drop, the widget, the installer on a personal PC.
 - Review status: no critical, high or medium finding is open in the latest round for each review track (docs/reviews). The low findings of the last rounds are fixed too; what is accepted is listed in docs/SECURITY.md.
 
 ## Memory and CPU
@@ -70,8 +71,9 @@ Idle CPU of the engine: 0 to 0.16 % of one core over 20 s, target 0.5 %. The tim
 | d2cc570 | index-engine, bench, windows-platform tests | 42; 5; 156 passed (19 ignored) | SF-17a |
 | 54497fc | `cargo test -p windows-platform` | 159 passed, 0 failed, 19 ignored | SF-17b |
 | 5efcb5a and app changes | `cargo test --workspace`, clippy, fmt | 341 passed, 0 failed, 20 ignored; clean | whole workspace |
-| 0c17e60 | GitHub Actions, CI workflow: fmt, clippy, tests, release build | all passed | whole workspace |
+| 0c17e60, 807ff09, 7c2d2bf, 0109fda | GitHub Actions, CI workflow: fmt, clippy, tests, release build | all passed | whole workspace |
 | f0d0f93 | GitHub Actions, Release workflow: package and installer test | passed | setup, zip, install, upgrade, uninstall |
+| 21533d9 | GitHub Actions, Live workflow: launcher, Explorer bar, dialogs, windows, Explorer functions | all passed | real keys and clicks |
 | a32620d | Installer build by `scripts/package.ps1` | setup 7.11 MB, zip 6.97 MB | not installed or published; the build after 4ee06d2 no longer needs the Visual C++ runtime |
 
 ## Not done for 0.1.0

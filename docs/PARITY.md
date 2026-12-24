@@ -12,7 +12,7 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 
 | Capability | State | Proof (crates/) | Gap or note |
 |---|---|---|---|
-| Activation by double Ctrl | Implemented | `windows-platform/src/input/state.rs`, `input/hook.rs` | Not run live |
+| Activation by double Ctrl | Implemented | `windows-platform/src/input/state.rs`, `input/hook.rs` | Live test on GitHub |
 | Configurable shortcuts | Implemented | `app/src/settings_ui/model.rs`, `launcher-core/src/settings.rs` | Settings window run live |
 | Full-screen exclusion | Implemented | `app/src/app.rs` (`disable_in_fullscreen`) | Not run live |
 | File and folder search (fuzzy, prefix, substring) | Implemented | `index-engine/src/search.rs`, `search-core/src/matcher.rs` | Live: typing and highlights |
@@ -26,11 +26,11 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Calculator | Implemented | `launcher-core/src/calc.rs` | Live at a5ae8e7 |
 | Installed apps | Implemented | `windows-platform/src/shell/apps.rs` | |
 | Custom commands with explicit execution | Partly | `launcher-core/src/commands.rs`, `app/src/exec.rs` | Editor and confirmations not all run |
-| Open, reveal, copy path | Implemented | `windows-platform/src/shell/actions.rs`, `app/src/deep/actions.rs` | Deep search run live (typing) |
+| Open, reveal, copy path | Implemented | `windows-platform/src/shell/actions.rs`, `app/src/deep/actions.rs` | Live test on GitHub: open and reveal from the launcher and the Explorer bar |
 | Windows shell context menu | Implemented | `windows-platform/src/shell/context_menu.rs`, `app/src/deep/actions.rs` | Not run live |
 | Recycle Bin delete with confirmation | Implemented | `windows-platform/src/shell/recycle_sink.rs`, `app/src/deep/actions.rs` | Cancel is the default; no permanent delete |
 | Terminal in folder | Implemented | `app/src/exec.rs` | Not run live |
-| Previews on demand | Implemented | `app/src/preview.rs`, `windows-platform/src/shell/preview.rs` | Image codecs run in-process (SECURITY.md) |
+| Previews on demand | Implemented | `app/src/preview.rs`, `windows-platform/src/shell/preview.rs` | Live test on GitHub. Image codecs run in-process (SECURITY.md) |
 | Action panel | Implemented | `app/src/overlay.rs`, `app/ui/components/controls.slint` | Live at a5ae8e7 |
 | History | Implemented | `launcher-core/src/history.rs`, `app/src/core.rs` | Query history recorded, not read |
 | Favorites | Implemented | `app/src/overlay.rs` (`toggle_favorite`), `search-core/src/usage.rs` | Ctrl+D or the action panel; not run live |
@@ -47,16 +47,16 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Exclusions | Implemented | `index-engine/src/rules.rs`, `app/src/settings_ui/model.rs` | Settings run live |
 | Offline markers | Implemented | `app/src/item.rs` (`Item::found`), `app/src/search.rs` | "Offline" badge in the launcher, the Explorer bar and deep search |
 | Priority folders, pause, rebuild per drive | Partly | `index-engine/src/engine.rs`, `app/src/core.rs` | Not run live |
-| Explorer type-to-search | Partly | `windows-platform/src/input/hook.rs`, `input/state.rs`, `windows-platform/src/explorer/*` | Not run on Windows |
-| Quick Switch to Open and Save dialogs | Partly | `app/src/app.rs` (`quick_switch`), `windows-platform/src/explorer/dialogs.rs` | Not run in real dialogs |
-| Ctrl+G | Partly | `app/src/app.rs`, `explorer/dialogs.rs` | As Quick Switch |
+| Explorer type-to-search | Implemented | `windows-platform/src/input/hook.rs`, `input/state.rs`, `windows-platform/src/explorer/*` | Live test on GitHub: folder, This PC, desktop. Explorer tabs not run |
+| Quick Switch to Open and Save dialogs | Implemented | `app/src/app.rs` (`quick_switch`), `windows-platform/src/explorer/dialogs.rs` | Live test on GitHub: new, old and save dialogs. Following without a key is off by default and not run |
+| Ctrl+G | Implemented | `app/src/app.rs`, `explorer/dialogs.rs` | Live test on GitHub |
 | Recent and favorite folders | Partly | `app/src/places.rs`, `launcher-core` history | Going there not run live |
 | Folder bookmarks | Implemented | `app/src/places.rs`, `search-core/src/usage.rs` | Ctrl+B; own order; not run live |
-| Tray menu | Implemented | `windows-platform/src/input/tray.rs`, `input/service.rs` | Live run |
+| Tray menu | Implemented | `windows-platform/src/input/tray.rs`, `input/service.rs` | Live test on GitHub |
 | Start with Windows | Implemented | `windows-platform/src/input/window.rs` (`set_autostart`), installer | Installer test on GitHub: entry set, silent start in the tray, removed on uninstall |
 | Single instance | Implemented | `windows-platform/src/input/instance.rs` | Live: second start shows launcher |
 | Widget | Implemented | `app/src/widget.rs`, `app/ui/windows/widget.slint` | Off by default; not run live |
-| Deep search window | Implemented | `app/src/deep.rs`, `app/src/deep/*`, `app/ui/windows/deep-search.slint` | Live: Ctrl+F and typing |
+| Deep search window | Implemented | `app/src/deep.rs`, `app/src/deep/*`, `app/ui/windows/deep-search.slint` | Live test on GitHub: Ctrl+F, double Ctrl twice, typing |
 | Multi-select | Implemented | `app/src/deep/selection.rs` | Not run live |
 | Sortable columns | Implemented | `app/src/deep/model.rs`, `deep-search.slint` | Not run live |
 | Saved searches | Implemented | `app/src/deep/actions.rs`, `app/src/deep/query.rs` | Save and remove; removal fixed in 18fa02d |
@@ -69,4 +69,4 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Full-text content search, AI, clipboard history | Not | none | Out of scope |
 
 ## Known gaps
-1. Explorer type-to-search, double Ctrl and Quick Switch need a person at the keyboard: tests with real input are not automated.
+1. The live test runs on Windows Server 2025. Explorer tabs of Windows 11 need a person at the keyboard.
