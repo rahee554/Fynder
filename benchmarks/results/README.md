@@ -1,2 +1,2 @@
 # Raw benchmark output
-Reserved for implementation; not yet active.
+JSON written by `bench synth --out` (see ../README.md). The files are ignored by Git.
