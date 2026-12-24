@@ -58,7 +58,7 @@ pub fn measure(core: &Core) {
             m.asking.push((root.clone(), !drive.info.network));
         }
         let name = root.clone();
-        let started = core.start("free space", move || {
+        let started = core.try_run("free space", move || {
             let space = free_space(&root);
             let late = {
                 let mut m = METER.lock();

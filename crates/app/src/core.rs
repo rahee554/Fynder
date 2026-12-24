@@ -292,11 +292,11 @@ impl Core {
 
     /// Runs a job that may block on a thread of its own.
     pub fn run(&self, name: &str, job: impl FnOnce() + Send + 'static) {
-        self.start(name, job);
+        self.try_run(name, job);
     }
 
     /// Like `run`. False: the job will never run.
-    pub fn start(&self, name: &str, job: impl FnOnce() + Send + 'static) -> bool {
+    pub fn try_run(&self, name: &str, job: impl FnOnce() + Send + 'static) -> bool {
         let started = std::thread::Builder::new().name(name.into()).spawn(job);
         if let Err(e) = &started {
             self.tell("Windows is out of resources", &e.to_string());
@@ -532,7 +532,7 @@ impl Core {
             return;
         }
         let core = self.clone();
-        let started = self.start("drives", move || {
+        let started = self.try_run("drives", move || {
             core.sync_volumes();
             core.looking.store(false, Relaxed);
         });
