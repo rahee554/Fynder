@@ -65,9 +65,9 @@ export component PathText inherits Rectangle {
     min-width: 0px;
     h := Text {
         x: 0;
-        width: max(0px, min(self.preferred-width, root.width - t.width));
+        width: root.head == "" ? 0px : max(0px, min(self.preferred-width, root.width - t.width));
         height: root.height;
-        text: root.head;
+        text: "\u{200e}" + root.head;
         color: root.ink;
         font-size: root.size;
         overflow: elide;
@@ -78,7 +78,8 @@ export component PathText inherits Rectangle {
         x: h.width;
         width: min(self.preferred-width, root.width);
         height: root.height;
-        text: root.tail;
+        // Left-to-right mark: Hebrew or Arabic folder names must not flip the separator.
+        text: "\u{200e}" + root.tail;
         color: root.ink;
         font-size: root.size;
         overflow: elide;
@@ -214,7 +215,7 @@ export component ScrollBar inherits Rectangle {
     }
     t := Rectangle {
         width: ta.has-hover || ta.pressed ? 6px : 4px;
-        x: parent.width - self.width - 3px;
+        x: parent.width - self.width - 1px;
         y: root.range <= 0 ? 0px : (root.height - self.height) * clamp(root.position / root.range, 0.0, 1.0);
         height: root.thumb;
         border-radius: self.width / 2;

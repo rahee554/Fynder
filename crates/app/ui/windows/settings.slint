@@ -183,9 +183,9 @@ export component SettingsWindow inherits Window {
     in property <[KeywordRow]> keywords;
     in property <Status> status;
     /// Accent presets; the names are read by screen readers.
-    in property <[color]> accents: [#3478d4, #0f7b8a, #2e8540, #b3541e, #b8336a, #6b5bd2];
+    in property <[color]> accents: [#3b6ef5, #0f7b8a, #2e8540, #b3541e, #b8336a, #6b5bd2];
     in property <[string]> accent-names: ["Blue", "Teal", "Green", "Orange", "Magenta", "Violet"];
-    in property <color> windows-accent: #3478d4;
+    in property <color> windows-accent: #0078d4;
     /// False when a turbo scan can not help: running already, or no NTFS volume.
     in property <bool> turbo-available: true;
     in property <string> version;
@@ -300,7 +300,8 @@ export component SettingsWindow inherits Window {
                     text: root.titles[root.page];
                     font-size: Theme.t-heading;
                     font-weight: 600;
-                    height: 34px * Theme.font-scale;
+                    height: 40px * Theme.font-scale;
+                    vertical-alignment: top;
                 }
                 if root.message != "": Label { text: root.message; color: Theme.text-accent; accessible-live-region: polite; wrap: word-wrap; }
 
@@ -315,10 +316,10 @@ export component SettingsWindow inherits Window {
 
                 if root.page == 1: VerticalLayout {
                     SwitchRow { title: "Fuzzy matching"; detail: "Finds \"quarterly report\" when you type \"qrep\". Exact matches always come first."; on <=> root.settings.fuzzy; changed => { root.changed(); } }
-                    SwitchRow { title: "Pinyin"; detail: "Finds Chinese names by their Latin spelling."; on <=> root.settings.pinyin; changed => { root.changed(); } }
                     SwitchRow { title: "Installed apps"; on <=> root.settings.search-apps; changed => { root.changed(); } }
                     SwitchRow { title: "Calculator"; detail: "Type a sum such as 12% * 480 to see the result."; on <=> root.settings.calculator; changed => { root.changed(); } }
                     SwitchRow { title: "Suggestions before typing"; detail: "Favorites, recent files and apps."; on <=> root.settings.show-suggestions; changed => { root.changed(); } }
+                    SwitchRow { title: "Hidden and system files"; on <=> root.settings.show-hidden; changed => { root.changed(); } }
                     Setting {
                         title: "Rows in the launcher";
                         last: true;
@@ -348,7 +349,8 @@ export component SettingsWindow inherits Window {
                         title: "Rows in the corner popup";
                         Segmented { label: "Rows in the corner popup"; options: ["6", "8", "10"]; current <=> root.settings.bar-rows; chosen => { root.changed(); } }
                     }
-                    SwitchRow { title: "Quick Switch"; detail: "Jumps from an Open or Save dialog to the folder that is open in Explorer."; on <=> root.settings.quick-switch; changed => { root.changed(); } last: true; }
+                    SwitchRow { title: "Enter shows files in Explorer"; detail: "Selects the file in the window instead of opening it. Ctrl+Enter does the opposite."; on <=> root.settings.enter-selects; changed => { root.changed(); } }
+                    SwitchRow { title: "Follow Explorer in dialogs"; detail: "Open and Save dialogs start in the folder that is open in Explorer."; on <=> root.settings.auto-quick-switch; changed => { root.changed(); } last: true; }
                     Section {
                         title: "Stay off in these programs";
                         StringList {
@@ -385,7 +387,7 @@ export component SettingsWindow inherits Window {
                         title: "Turbo scan";
                         detail: "Reads the file table of NTFS drives directly, which makes a full scan much faster. Windows will ask for permission. The extra rights end with the scan.";
                         last: true;
-                        Button { text: "Turbo scan"; icon: IconName.shield; enabled: root.turbo-available; clicked => { root.turbo-scan(); } }
+                        Button { text: "Scan now"; icon: IconName.shield; enabled: root.turbo-available; clicked => { root.turbo-scan(); } }
                     }
                     Section {
                         title: "Extra folders";
@@ -430,8 +432,8 @@ export component SettingsWindow inherits Window {
                             height: parent.h;
                             Icon { x: 13px; name: k.web ? IconName.globe : IconName.terminal; color: Theme.text-dim; }
                             Label { x: 42px; width: 64px * Theme.font-scale; text: k.keyword; font-weight: 600; overflow: elide; }
-                            Label { x: 110px * Theme.font-scale; y: 6px; width: parent.width - self.x - 180px; height: 18px * Theme.font-scale; text: k.name; overflow: elide; }
-                            Label { x: 110px * Theme.font-scale; y: 6px + 18px * Theme.font-scale; width: parent.width - self.x - 180px; height: 16px * Theme.font-scale; text: k.target; color: Theme.text-dim; font-size: Theme.t-caption; overflow: elide; }
+                            Label { x: 110px * Theme.font-scale; y: 6px; width: parent.width - self.x - 156px; height: 18px * Theme.font-scale; text: k.name; overflow: elide; }
+                            Label { x: 110px * Theme.font-scale; y: 6px + 18px * Theme.font-scale; width: parent.width - self.x - 156px; height: 16px * Theme.font-scale; text: k.target; color: Theme.text-dim; font-size: Theme.t-caption; overflow: elide; }
                             HorizontalLayout {
                                 x: parent.width - self.width - 13px;
                                 width: self.preferred-width;
@@ -582,7 +584,7 @@ export component SettingsWindow inherits Window {
                     Hairline { }
                     HorizontalLayout {
                         alignment: start;
-                        AboutSlint { width: 200px; height: 110px; }
+                        AboutSlint { width: 136px; height: 110px; }
                     }
                 }
             }

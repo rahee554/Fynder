@@ -15,7 +15,7 @@ export global Theme {
     in property <bool> high-contrast: false;
     /// Any colour works: text and selection tones keep its hue but use fixed lightness, so the
     /// contrast ratios do not depend on the user's choice.
-    in property <color> accent: #3478d4;
+    in property <color> accent: #3b6ef5;
     /// 1.0 = 100 %. Scales type and row heights, on top of the monitor's DPI scale.
     in property <float> font-scale: 1.0;
     in property <string> font-family: "Segoe UI";
@@ -46,11 +46,11 @@ export global Theme {
     // Text.
     out property <color> text: high-contrast ? contrast.text : dark ? #eceef1 : #1a1e24;
     out property <color> text-dim: high-contrast ? contrast.text : dark ? #a9b1bc : #566070;
-    /// Matched characters, links, active tab. Passes on surface, hover and selection.
+    /// Matched characters, links. Passes on surface, hover and selection, except in high contrast: there,
+    /// mark matches without a colour (see `highlight`).
     out property <color> text-accent: high-contrast ? contrast.hotlight : dark ? tone(0.80, 0.105) : tone(0.47, 0.165);
     out property <color> selection-text: high-contrast ? contrast.highlight-text : text;
     out property <color> selection-text-dim: high-contrast ? contrast.highlight-text : dark ? #bcc4ce : #4c5666;
-    out property <color> selection-text-accent: high-contrast ? contrast.highlight-text : text-accent;
     out property <color> warning: high-contrast ? contrast.hotlight : dark ? #f0b45a : #8a5300;
     out property <color> danger: high-contrast ? contrast.hotlight : dark ? #ff9a8f : #b3261e;
     out property <color> success: high-contrast ? contrast.text : dark ? #6fcf97 : #1b7a43;

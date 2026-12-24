@@ -3,13 +3,19 @@
 #![allow(dead_code)]
 
 use crate::*;
-use slint::{Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, StyledText, VecModel};
+use slint::{
+    Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, StyledText, VecModel,
+};
 use std::rc::Rc;
+
+/// Colour for matches: `Theme.text-accent`, or `None` in a Windows contrast theme, where no single colour
+/// is readable on both the plain and the selected row; matches are then bold and underlined.
+pub type Hit = Option<Color>;
 
 /// Marks the matched byte ranges `(start, end)` of a file name in colour and bold. `hits` must be sorted, disjoint
 /// and on character boundaries. Everything Markdown could interpret is escaped.
-pub fn highlight(name: &str, hits: &[(usize, usize)], color: Color) -> StyledText {
-    if hits.is_empty() {
+pub fn highlight(name: &str, hits: &[(usize, usize)], color: Hit) -> StyledText {
+    if hits.is_empty() && name.is_ascii() {
         return StyledText::from_plain_text(name);
     }
     fn escape(out: &mut String, text: &str) {
@@ -27,7 +33,14 @@ pub fn highlight(name: &str, hits: &[(usize, usize)], color: Color) -> StyledTex
         }
     }
     let mut md = String::with_capacity(name.len() * 2 + hits.len() * 40);
-    let open = format!("<font color=\"#{:02x}{:02x}{:02x}\">", color.red(), color.green(), color.blue());
+    let (open, close) = match color {
+        Some(c) => (format!("<font color=\"#{:02x}{:02x}{:02x}\">", c.red(), c.green(), c.blue()), "</font>"),
+        None => ("<u>".into(), "</u>"),
+    };
+    // Windows shows names left to right whatever their first letter is.
+    if !name.is_ascii() {
+        md.push('\u{200e}');
+    }
     let mut at = 0;
     for &(from, to) in hits {
         escape(&mut md, &name[at..from]);
@@ -45,7 +58,7 @@ pub fn highlight(name: &str, hits: &[(usize, usize)], color: Color) -> StyledTex
             md.push_str("**");
             escape(&mut md, &text[start + bold.len()..]);
         }
-        md.push_str("</font>");
+        md.push_str(close);
         at = to;
     }
     escape(&mut md, &name[at..]);
@@ -125,8 +138,9 @@ pub fn icon(kind: RowKind, name: &str) -> Image {
     Image::from_rgba8(buf)
 }
 
-pub fn row(kind: RowKind, name: &str, folder: &str, query: &str, hit: Color) -> ResultRow {
-    let (head, tail) = if matches!(kind, RowKind::File | RowKind::Folder) { split_path(folder) } else { (folder, "") };
+pub fn row(kind: RowKind, name: &str, folder: &str, query: &str, hit: Hit) -> ResultRow {
+    let (head, tail) =
+        if matches!(kind, RowKind::File | RowKind::Folder) { split_path(folder) } else { (folder, "") };
     ResultRow {
         kind,
         title: highlight(name, &find(name, query), hit),
@@ -161,9 +175,21 @@ pub const FILES: &[(RowKind, &str, &str, &str, &str)] = &[
     (RowKind::Folder, "Reports", r"D:\Clients\Northwind", "", "Today 09:12"),
     (RowKind::File, "Quarterly report Q3.docx", r"D:\Clients\Northwind\Reports", "1.8 MB", "Today 08:47"),
     (RowKind::File, "report-template.xlsx", r"C:\Users\sam\Documents\Templates", "212 KB", "Yesterday 17:20"),
-    (RowKind::File, "Annual report 2025 (final).pdf", r"D:\Archive\2025\Finance\Published", "6.4 MB", "12 Dec 2026"),
+    (
+        RowKind::File,
+        "Annual report 2025 (final).pdf",
+        r"D:\Archive\2025\Finance\Published",
+        "6.4 MB",
+        "12 Dec 2026",
+    ),
     (RowKind::File, "crash_report.log", r"C:\ProgramData\Fynder\logs", "48 KB", "11 Dec 2026"),
-    (RowKind::File, "Expense report November.pdf", r"C:\Users\sam\OneDrive\Admin\Expenses", "390 KB", "2 Dec 2026"),
+    (
+        RowKind::File,
+        "Expense report November.pdf",
+        r"C:\Users\sam\OneDrive\Admin\Expenses",
+        "390 KB",
+        "2 Dec 2026",
+    ),
     (RowKind::Folder, "bug-reports", r"D:\Projects\tracker\docs", "", "28 Nov 2026"),
     (RowKind::File, "report_generator.rs", r"D:\Projects\tracker\crates\export\src", "14 KB", "27 Nov 2026"),
     (RowKind::File, "Weather report intro.mp4", r"E:\Media\Footage\2024\Studio", "318 MB", "3 Oct 2026"),
@@ -172,11 +198,11 @@ pub const FILES: &[(RowKind, &str, &str, &str, &str)] = &[
     (RowKind::File, "old reports.zip", r"D:\Archive", "88 MB", "14 Jan 2025"),
 ];
 
-pub fn files(query: &str, hit: Color, n: usize) -> Vec<ResultRow> {
+pub fn files(query: &str, hit: Hit, n: usize) -> Vec<ResultRow> {
     FILES.iter().take(n).map(|f| row(f.0, f.1, f.2, query, hit)).collect()
 }
 
-pub fn suggestions(hit: Color) -> Vec<ResultRow> {
+pub fn suggestions(hit: Hit) -> Vec<ResultRow> {
     let r = |k, n, p| row(k, n, p, "", hit);
     sectioned(
         vec![
@@ -219,13 +245,18 @@ pub fn preview() -> Preview {
         let (x, y) = ((i % 240) as i32, (i / 240) as i32);
         let line = (24..200).contains(&x) && y > 70 && y < 150 && y % 12 < 4 && x < 200 - (y * 37 % 60);
         let title = (24..150).contains(&x) && (28..40).contains(&y);
-        let bar = y > 170 && y < 270 && x > 24 && (x - 24) % 36 < 24 && x < 200 && 270 - y < 30 + ((x - 24) / 36) * 14;
+        let bar = y > 170
+            && y < 270
+            && x > 24
+            && (x - 24) % 36 < 24
+            && x < 200
+            && 270 - y < 30 + ((x - 24) / 36) * 14;
         let v = if title {
             [40, 48, 60]
         } else if line {
             [196, 202, 210]
         } else if bar {
-            [52, 120, 212]
+            [59, 110, 245]
         } else {
             [255, 255, 255]
         };
@@ -253,7 +284,7 @@ pub fn busy() -> Status {
     Status { kind: StatusKind::Busy, text: "Indexing D: 412,880 items".into(), progress: 0.42 }
 }
 
-fn deep_row(n: usize, query: &str, hit: Color, selected: bool) -> DeepRow {
+fn deep_row(n: usize, query: &str, hit: Hit, selected: bool) -> DeepRow {
     let f = &FILES[n % FILES.len()];
     let name = if n < FILES.len() { f.1.to_string() } else { f.1.replacen('.', &format!(" {}.", n), 1) };
     let (head, tail) = split_path(f.2);
@@ -291,13 +322,13 @@ thread_local! {
 pub struct LazyRows {
     pub count: usize,
     pub query: String,
-    pub hit: Color,
+    pub hit: Hit,
     pub selected: std::cell::RefCell<std::collections::BTreeSet<usize>>,
     pub notify: slint::ModelNotify,
     pub reads: std::cell::Cell<usize>,
 }
 impl LazyRows {
-    pub fn new(count: usize, query: &str, hit: Color, selected: &[usize]) -> Rc<Self> {
+    pub fn new(count: usize, query: &str, hit: Hit, selected: &[usize]) -> Rc<Self> {
         Rc::new(Self {
             count,
             query: query.into(),
@@ -315,10 +346,24 @@ impl Model for LazyRows {
     }
     fn row_data(&self, row: usize) -> Option<DeepRow> {
         self.reads.set(self.reads.get() + 1);
-        (row < self.count).then(|| deep_row(row, &self.query, self.hit, self.selected.borrow().contains(&row)))
+        (row < self.count)
+            .then(|| deep_row(row, &self.query, self.hit, self.selected.borrow().contains(&row)))
     }
     fn model_tracker(&self) -> &dyn slint::ModelTracker {
         &self.notify
+    }
+}
+
+pub fn rename_prompt() -> Prompt {
+    Prompt { title: "Rename".into(), confirm: "Rename".into(), input: true, ..Default::default() }
+}
+pub fn delete_prompt() -> Prompt {
+    Prompt {
+        title: "Move 3 items to the recycle bin?".into(),
+        detail: "Quarterly report Q3.docx, report-template.xlsx and 1 more".into(),
+        confirm: "Move to recycle bin".into(),
+        danger: true,
+        input: false,
     }
 }
 
@@ -349,7 +394,7 @@ pub fn fill_settings(w: &SettingsWindow) {
         show_suggestions: true,
         type_to_search: true,
         type_in_dialogs: true,
-        quick_switch: true,
+        auto_quick_switch: true,
         bar_rows: 1,
         text_size: 1,
         remember_history: true,

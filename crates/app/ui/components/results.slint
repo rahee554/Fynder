@@ -45,7 +45,7 @@ component RowView inherits Rectangle {
     property <color> dim: selected ? Theme.selection-text-dim : Theme.text-dim;
     property <length> icon-size: compact ? 20px * Theme.font-scale : 32px * Theme.font-scale;
     property <length> text-x: self.icon-size + (compact ? 28px : 32px);
-    property <length> right: 18px + key.preferred-width + (tag.visible ? tag.width + 8px : 0px);
+    property <length> right: 18px + key.preferred-width + 12px + (tag.visible ? tag.width + 8px : 0px);
 
     accessible-role: list-item;
     accessible-label: item.name;
@@ -187,7 +187,7 @@ export component ResultList inherits Rectangle {
     property <int> sections: rows.length > 0 ? rows[rows.length - 1].sections-above : 0;
     property <length> content-h: rows.length > 0 ? y-of(rows.length - 1) + row-h + 2 * pad : 0px;
     property <length> pad: 6px;
-    property <int> slots: min(rows.length, ceil((self.height + sections * section-h) / row-h) + 1);
+    property <int> slots: min(rows.length, ceil((view-h + sections * section-h) / row-h) + 1);
     property <int> first: clamp(floor((scroll - pad - sections * section-h) / row-h), 0, rows.length - slots);
     /// Height that shows `max-rows` rows, or all of them if there are fewer.
     out property <length> wanted-height: rows.length > max-rows ? y-of(max-rows - 1) + row-h + pad : content-h;
@@ -196,14 +196,16 @@ export component ResultList inherits Rectangle {
         pad + i * row-h + rows[i].sections-above * section-h
     }
 
+    // Rust replaces the rows before the window has followed to its new height.
+    property <length> view-h: max(self.height, wanted-height);
     public function select(i: int) {
         root.selected = clamp(i, 0, max(0, rows.length - 1));
         let top: length = y-of(root.selected) - (rows[root.selected].section != "" ? section-h : 0px) - pad;
         let bottom: length = y-of(root.selected) + row-h + pad;
         if (top < root.scroll) {
             root.scroll = top;
-        } else if (bottom > root.scroll + root.height) {
-            root.scroll = bottom - root.height;
+        } else if (bottom > root.scroll + root.view-h) {
+            root.scroll = bottom - root.view-h;
         }
     }
     /// Single steps wrap around, page steps stop at the ends.
@@ -311,6 +313,13 @@ export component ActionPanel inherits Rectangle {
             height: parent.height - 2px;
             border-radius: Theme.r-row;
             background: sel ? Theme.selection : t.has-hover ? Theme.hover : Theme.raised;
+        }
+        if sel: Rectangle {
+            x: 0;
+            width: 3px;
+            height: 14px;
+            border-radius: 1.5px;
+            background: Theme.high-contrast ? Theme.selection-text : Theme.fill;
         }
         if a.divider: Rectangle { x: 9px; y: 0px; height: 1px; width: parent.width - 18px; background: Theme.line; }
         Icon {

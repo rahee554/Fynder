@@ -39,6 +39,9 @@ export component QueryField inherits Rectangle {
     callback edited(text: string);
     callback key(event: KeyEvent) -> EventResult;
 
+    // Text can be set before the window has its size.
+    changed width => { if (input.preferred-width < root.width) { input.x = 0px; } }
+
     forward-focus: input;
     clip: true;
     min-height: input.preferred-height;
@@ -56,8 +59,8 @@ export component QueryField inherits Rectangle {
     public function select-all() { input.select-all(); }
 
     if input.text == "" && input.preedit-text == "": Text {
-        x: 1px;
-        width: root.width;
+        x: 3px;
+        width: root.width - 3px;
         height: root.height;
         text: root.placeholder;
         color: Theme.text-dim;
