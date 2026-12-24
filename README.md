@@ -61,7 +61,7 @@ Fynder is one small program without a background service. Measured with the rele
 
 - **What the number means:** memory that belongs to Fynder alone, as in the Memory column of Task Manager. The index is a set of files on the disk (618 MB here). While you search, Windows keeps parts of them in its file cache, and takes that back when another program needs it. A ninth drive was still being indexed for the first time, and that is part of these numbers.
 - **Peaks:** Fynder reserved up to 23 MB after the start and up to 105 MB for a moment during searches in the deep search window.
-- **Speed:** four deep searches over all of it took 6 to 27 ms.
+- **Speed:** four deep searches over all of it took 6 to 27 ms. On a GitHub server with four threads and made-up file names, a common word takes 0.7 ms in 1 million files and 3 to 4 ms in 5 million.
 - **Indexed once:** later starts load the saved index and only pick up what changed. The very first index takes longer and needs more memory for that time, up to 505 MB here: about two minutes for 4.3 million items on an SSD, and over an hour for 2.9 million on a busy hard disk.
 
 ## A closer look
