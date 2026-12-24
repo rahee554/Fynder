@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="34"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Status
 
 Release 0.1.0 candidate at {{COMMIT}}. Branch `sf-13-parity`. Not yet a released build: the gates in docs/TASKS.md are not all passed.
@@ -5,7 +11,7 @@ Release 0.1.0 candidate at {{COMMIT}}. Branch `sf-13-parity`. Not yet a released
 ## Where things stand
 - Live run on a hidden Windows 11 desktop (build 26300), release build of 9b8c972, 105-item sample index: launcher typing and arrow keys; Ctrl+, opens settings with all nine pages; closing hides it; tray menu opens and closes with Esc; tray > Settings works; a second start shows the launcher; Alt+F4 hides the launcher and it comes back; Ctrl+F opens deep search and typing gives results.
 - Not run live: Explorer type-to-search, Quick Switch in real dialogs, double Ctrl, drag and drop, the widget, the installer.
-- Review status: no critical, high or medium finding is open in the latest round for each review track (docs/reviews). Low findings are open; the list is in docs/SECURITY.md.
+- Review status: no critical, high or medium finding is open in the latest round for each review track (docs/reviews). The low findings of the last rounds are fixed too; what is accepted is listed in docs/SECURITY.md.
 
 ## Memory and CPU
 - Idle and running memory and CPU with all drives: {{REAL}}
@@ -25,11 +31,9 @@ Release 0.1.0 candidate at {{COMMIT}}. Branch `sf-13-parity`. Not yet a released
 | {{COMMIT}} | Clippy with warnings as errors | {{CLIPPY}} | whole workspace |
 | {{COMMIT}} | Installer build by `scripts/package.ps1` | {{PACKAGE}} | installer and zip |
 
-Note: commit a38b67c was recorded as not compiling after its merge; 0e39a9c follows it. The workspace run at {{COMMIT}} is the first check that covers the final tree.
-
 ## Not done for 0.1.0
 - VM checklist in docs/PACKAGING.md (install, upgrade, uninstall as a standard user).
 - Code signing (installer and zip are unsigned; SmartScreen warns).
-- Security review of the latest fixes (SF-16 rounds after 3) and the SF-16b round 3 low items.
+- A look by the reviewers at the fixes for the last low findings (SF-16a S1 to S3, SF-16b R2 to R6, SF-19 N1 to N7).
 - Screen reader, IME and touch tests.
 - Benchmarks at 100k, 1M and 5M records.

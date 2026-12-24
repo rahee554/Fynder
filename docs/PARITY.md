@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="34"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Parity checklist
 
 Checked against the code at {{COMMIT}}. Baseline: the public Listary pages in docs/REFERENCES.md.
@@ -15,7 +21,7 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | `size:`, `date:` / `modified:` / `dm:` | Implemented | `search-core/src/parser.rs` | Parser tests |
 | `recent:`, `fav:`, `app:` | Implemented | `search-core/src/parser.rs`, `app/src/search.rs` | |
 | Custom filters | Partly | `search-core/src/parser.rs` (`CustomFilter`) | No editor found |
-| Aliases | Not | none | Web keywords exist |
+| Aliases | Implemented | `launcher-core/src/commands.rs` (`resolve_user`), settings page Commands & web | A custom command is a short name for a program, folder or file |
 | Web keyword searches | Implemented | `launcher-core/src/web.rs` | |
 | Calculator | Implemented | `launcher-core/src/calc.rs` | Live at a5ae8e7 |
 | Installed apps | Implemented | `windows-platform/src/shell/apps.rs` | |
@@ -28,7 +34,7 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Action panel | Implemented | `app/src/overlay.rs`, `app/ui/components/controls.slint` | Live at a5ae8e7 |
 | History | Implemented | `launcher-core/src/history.rs`, `app/src/core.rs` | Query history recorded, not read |
 | Favorites | Partly | `app/src/overlay.rs` (`set_favorite`), `app/src/search.rs` | Set from the action panel only |
-| Ranking | Partly | `search-core/src/matcher.rs`, `usage.rs`, `index-engine/src/search.rs` | No Explorer-context or proximity boost |
+| Ranking | Implemented | `search-core/src/matcher.rs`, `usage.rs`, `index-engine/src/search.rs`, `app/src/search.rs` (`bar`) | In Explorer: this folder, this drive, other drives |
 | Recommendations | Partly | blank launcher sections, `app/src/search.rs` | Favorites, recent files and folders, apps |
 | Visited folders | Implemented | `app/src/core.rs` (`note_folder`, `record_visit`) | Not run live |
 | Pinyin | Not | none | Not built |
@@ -39,7 +45,7 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Network and UNC folders | Partly | `windows-platform/src/fs/volumes.rs`, `app/src/core.rs` | Offline folder not searchable after restart (SF-19 M5) |
 | Extra folders | Partly | `app/src/settings_ui.rs`, `app/src/core.rs` | Folder picker not run live |
 | Exclusions | Implemented | `index-engine/src/rules.rs`, `app/src/settings_ui/model.rs` | Settings run live |
-| Offline and stale markers | Partly | explorer bar offline mark, commit a38b67c | Launcher markers not built |
+| Offline markers | Implemented | `app/src/item.rs` (`Item::found`), `app/src/search.rs` | "Offline" badge in the launcher, the Explorer bar and deep search |
 | Priority folders, pause, rebuild per drive | Partly | `index-engine/src/engine.rs`, `app/src/core.rs` | Not run live |
 | Explorer type-to-search | Partly | `windows-platform/src/input/hook.rs`, `input/state.rs`, `windows-platform/src/explorer/*` | Not run on Windows |
 | Quick Switch to Open and Save dialogs | Partly | `app/src/app.rs` (`quick_switch`), `windows-platform/src/explorer/dialogs.rs` | Not run in real dialogs |
@@ -55,17 +61,15 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Sortable columns | Implemented | `app/src/deep/model.rs`, `deep-search.slint` | Not run live |
 | Saved searches | Implemented | `app/src/deep/actions.rs`, `app/src/deep/query.rs` | Save and remove; removal fixed in 18fa02d |
 | Settings window | Implemented | `app/src/settings_ui.rs`, `app/ui/windows/settings.slint` | Live: nine pages |
-| Settings import and export | Partly | `app/src/settings_ui.rs` | Not run live; SF-16b R2 open |
+| Settings import and export | Implemented | `app/src/settings_ui.rs`, `settings_ui/model.rs` | Not run live |
 | Light, dark, accent, font scale | Implemented | `app/ui/theme.slint` | Renders reviewed (SF-07) |
-| Launcher position (drag) | Not | `launcher_position` is read in `app/src/app.rs`, never written | |
+| Launcher position (drag) | Implemented | `app/src/app.rs` (`launcher_moved`, `place_launcher`), `launcher.slint` | Not run live |
 | Quick drive selection | Not | none | |
-| Portable mode | Partly | `app/src/main.rs` (`FYNDER_DATA`), docs/PACKAGING.md | Only the variable |
+| Portable mode | Implemented | `app/src/main.rs` (`own_data_folder`), docs/PACKAGING.md | A folder `fynder-data` next to the program, or `FYNDER_DATA` |
 | Full-text content search, AI, clipboard history | Not | none | Out of scope |
 
 ## Known gaps
 1. Pinyin matching.
-2. Launcher dragging (position is read, never written).
-3. Quick drive selection.
-4. Portable option: only the `FYNDER_DATA` variable.
-5. Aliases, folder bookmarks, offline markers in the launcher, Explorer-context ranking.
-6. Explorer type-to-search, Quick Switch and Ctrl+G have no Windows run yet.
+2. A list of folder bookmarks and quick drive selection. Favorites and `E:` cover part of it.
+3. An editor for custom filters.
+4. Explorer type-to-search, double Ctrl and Quick Switch need a person at the keyboard: tests with real input are not automated.

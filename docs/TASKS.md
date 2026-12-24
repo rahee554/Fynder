@@ -1,3 +1,9 @@
+<p>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/brand/logo-dark.svg"><img src="../assets/brand/logo.svg" alt="Fynder" height="34"></picture></a>
+</p>
+
+[Documentation](README.md) · [Project](../README.md)
+
 # Task ledger
 
 Release 0.1.0 state at {{COMMIT}} (branch `sf-13-parity`, merged from `sf-13-integration`). Facts only.
@@ -16,14 +22,14 @@ Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 10
 | SF-02 | Query parser and scope routing | search-parser | Merged | 84a9ef0, 2284a11 | parser tests in workspace run | no Windows-specific scope checks (UNC, offline) |
 | SF-03 | Ranking and hot cache | ranking | Merged | 1143756, 448fa65 | matcher and ranking tests | hot cache not in code (SEARCH.md) |
 | SF-04 | Partition storage and snapshots | storage | Merged | efc8608, 8f2d6d9, 67924d7 | index-engine 17 passed at 4b2c8e5 | idle memory with all drives not measured |
-| SF-05 | NTFS and USN ingestion | ntfs | Merged | 3f80ed4, 6e7d55f, 0b702aa, 4fe3ac0 | code; SF-19 round 2 engine review | turbo scan with real elevation not run; SF-16b R1, R4 (low, open) |
+| SF-05 | NTFS and USN ingestion | ntfs | Merged | 3f80ed4, 6e7d55f, 0b702aa, 4fe3ac0 | code; SF-19 round 2 engine review | turbo scan with real elevation not run; SF-16b R1 accepted (DECISIONS) |
 | SF-06 | Fallback roots, network, watchers | filesystem | Merged | f443fa3, 11f346e | walker timings (STATUS) | SF-16a/16b low items; offline folder not searchable after restart (SF-19 M5) |
 | SF-07 | Launcher design and tokens | ui-designer | Merged | 4952f8b ... 034eefe, 5757358 | three critique rounds on renders; live run of the windows | screen reader, IME, touch not tested |
 | SF-08 | Slint launcher and deep search | ui-builder | Verified | a5ae8e7, ea8d95d, 82878fb, 18fa02d, 14805d3 | live run at 9b8c972: launcher, arrow keys, settings (9 pages), Alt+F4 recovery, Ctrl+F deep search with results; SF-19 round 2 review | SF-19 round 2 N1, N5, N6 fix claimed in 18fa02d, not re-reviewed |
 | SF-09 | Hotkey, tray, singleton, widget | windows-shell | Merged | f95ac9e, 5926e33, 92f8274, e574104 | live run: tray menu opens on the context-menu message, Esc closes, tray > Settings, second start shows launcher | double Ctrl not run live; widget not run live |
 | SF-10 | Explorer and Quick Switch | explorer | Merged | ce4a83d, bd3aa01 | none live | type-to-search and Quick Switch not run on Windows |
 | SF-11 | Apps, actions, preview | actions | Merged | 9970829, db8dfbf, 81da7a7 | SF-16a re-review and round 3 (no High or Medium open) | low findings open (SF-16a round 3) |
-| SF-12 | Settings, history, privacy | settings | Merged | 223e4ff, cda8d15, 4b2c8e5 | launcher-core 89 passed at 4b2c8e5; settings window live run | SF-16b R2 (import twice turns keyword on), R3, R6 open in round 3 review |
+| SF-12 | Settings, history, privacy | settings | Merged | 223e4ff, cda8d15, 4b2c8e5 | launcher-core 89 passed at 4b2c8e5; settings window live run | none known |
 | SF-13 | Integration vertical slice | integrator | Merged | 1d3277e, f8c6336, a5ae8e7, 14805d3, e6a47f5 | live run at 9b8c972; SF-19 round 2 review | Explorer and dialog paths not run live; a38b67c was noted as not compiling after its merge (fixed by 0e39a9c, not checked) |
 | SF-14 | Fixtures and property tests | test-writer | Planned | none tagged | tests sit in SF-02 and SF-04 commits | no dedicated task output |
 | SF-15 | Performance benchmarks | benchmark | Merged | 4af126b, c9ab7f6 | harness; real measurements {{REAL}} | targets at 100k, 1M, 5M not run |
@@ -39,7 +45,7 @@ Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 10
 - Clippy: {{CLIPPY}}
 - Real drives: {{REAL}}
 - Installer: {{PACKAGE}}
-- Not done: VM checklist (install, upgrade, uninstall as standard user), security round 4, screen reader and IME tests, code signing.
+- Not done: VM checklist (install, upgrade, uninstall as standard user), screen reader and IME tests, code signing.
 
 ## File ownership
 | Task | Owned paths |

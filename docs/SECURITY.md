@@ -6,7 +6,7 @@
 
 # Security and privacy
 
-Three rounds of security review are in `docs/reviews/` (SF-16, SF-16a, SF-16b). **No critical, high or medium finding is open.** The fixes for the last two medium findings (N1c, N4b) came after round 3 and have tests, but no reviewer has looked at them yet.
+Three rounds of security review are in `docs/reviews/` (SF-16, SF-16a, SF-16b). **No critical, high or medium finding is open.** The last two medium findings (N1c, N4b) were closed in a check after round 3. The low findings of that check and of SF-16b round 3 are fixed, but no reviewer has looked at those fixes yet.
 
 ## Rules in force
 - Least privilege. Per-user data. No telemetry, no account, no network listener, no credential storage.
@@ -28,11 +28,11 @@ Three rounds of security review are in `docs/reviews/` (SF-16, SF-16a, SF-16b). 
 ## Review status
 | Finding of round 1 | State |
 |---|---|
-| H1 a result makes Windows log on to a remote server (icon path) | Closed. Later forms: `%NAME%`, trailing dots and linked folders closed in round 2; paths over 259 characters (N1c) fixed after round 3 |
+| H1 a result makes Windows log on to a remote server (icon path) | Closed. Later forms: `%NAME%`, trailing dots and linked folders closed in round 2; paths over 259 characters (N1c) closed after round 3 |
 | M1 to M3, L4, L5 protected names | Closed: such names no longer reach the index |
 | M4 turbo scan raises a program that others can replace | Closed: only offered when program and folders are protected; DLLs load from System32 only |
 | M5, L10 history when settings cannot be read | Closed |
-| L1, L2, L9 command lines | Closed. Later: PowerShell and `cmd /c` rules closed; programs next to the selected file (N4b) fixed after round 3 |
+| L1, L2, L9 command lines | Closed. Later: PowerShell and `cmd /c` rules closed; programs next to the selected file (N4b) closed after round 3 |
 | L3 command line in the administrator question | Closed |
 | L6, L7 network access at start and in previews | Closed |
 | L8 image codecs run inside Fynder | Accepted: PNG, JPEG, GIF, BMP, WebP and ICO only, checked by content, size limited |
