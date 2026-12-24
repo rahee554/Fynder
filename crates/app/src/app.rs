@@ -20,6 +20,7 @@ use crate::deep::{Deep, View};
 use crate::format;
 use crate::item::{Item, Kind};
 use crate::overlay::{Mode, Overlay, Panel};
+use crate::places;
 use crate::preview;
 use crate::search::{Reply, Searcher, Surface};
 use crate::settings_ui::SettingsUi;
@@ -195,13 +196,19 @@ macro_rules! callbacks {
         let call = with.clone();
         w.on_activate(move |i, m| call(&|a| a.activate(&a.$field, i.max(0) as usize, m.clone())));
         let call = with.clone();
-        w.on_selection_changed(move |_| call(&|a| a.$field.state.borrow_mut().moved = true));
+        w.on_selection_changed(move |i| call(&|a| a.$field.state.borrow_mut().moved_to(i.max(0) as usize)));
         let call = with.clone();
         w.on_actions_requested(move |i| call(&|a| a.fill_actions(&a.$field, i.max(0) as usize)));
         let call = with.clone();
         w.on_action_chosen(move |i, id| call(&|a| a.choose(&a.$field, i.max(0) as usize, &id)));
         let call = with.clone();
         w.on_complete(move |i| call(&|a| a.complete(&a.$field, i.max(0) as usize)));
+        let call = with.clone();
+        w.on_places(move || call(&|a| a.toggle_places(&a.$field)));
+        let call = with.clone();
+        w.on_favorite(move |i| call(&|a| a.favorite(&a.$field, i.max(0) as usize)));
+        let call = with.clone();
+        w.on_move_row(move |i, by| call(&|a| a.move_row(&a.$field, i.max(0) as usize, by)));
         let call = with.clone();
         w.on_dismissed(move || call(&|a| a.dismiss(&a.$field, true)));
         with
@@ -359,6 +366,9 @@ impl App {
     pub fn notice(&self, notice: Notice) {
         match notice {
             Notice::Status | Notice::Volumes => {
+                if matches!(notice, Notice::Volumes) {
+                    self.drives_changed();
+                }
                 self.refresh_summary();
                 if let Some(w) = self.settings_ui() {
                     w.volumes_changed();
@@ -546,6 +556,13 @@ impl App {
         }
         self.dismiss(&self.bar, false);
         let front = window::foreground();
+        let behind = match window::explorer_in_front() {
+            Some((top, _)) => Some(TypeTarget { host: TypeHost::Explorer, top, list: 0 }),
+            None if dialogs::can_navigate(front) => {
+                Some(TypeTarget { host: TypeHost::FileDialog, top: front, list: 0 })
+            }
+            None => None,
+        };
         if !o.is_visible() {
             window::remember_foreground();
             self.place_launcher();
@@ -556,6 +573,7 @@ impl App {
             s.mode = Mode::Search;
             s.scope = scope;
             s.folder = None;
+            (s.places, s.behind, s.go_there, s.select) = (None, behind, false, None);
             // Only used to learn which folder Explorer shows; other windows give none.
             s.host = Some(TypeTarget { host: TypeHost::Explorer, top: front, list: 0 });
         }
@@ -615,6 +633,10 @@ impl App {
     }
 
     fn remove_scope(&self) {
+        if self.launcher.state.borrow().places.is_some() {
+            return self.toggle_places(&self.launcher);
+        }
+        self.launcher.state.borrow_mut().go_there = false;
         self.set_scope(&self.launcher, None);
         self.ask(&self.launcher);
     }
@@ -623,9 +645,10 @@ impl App {
     fn launcher_to_deep(&self) {
         let (text, scope) = {
             let s = self.launcher.state.borrow();
-            let text = match s.mode {
-                Mode::Search => self.launcher.window.text(),
-                Mode::Rename { .. } => Default::default(),
+            let text = match (&s.mode, &s.places) {
+                (Mode::Search, None) => self.launcher.window.text(),
+                (Mode::Search, Some(before)) => before.into(),
+                (Mode::Rename { .. }, _) => Default::default(),
             };
             (text, s.scope.clone())
         };
@@ -636,8 +659,12 @@ impl App {
     pub fn scope_changed(&self, surface: Surface) {
         match surface {
             Surface::Launcher => {
-                let scope = self.launcher.state.borrow().scope.clone().unwrap_or_default();
-                self.launcher.window.set_scope(format::folder_name(&scope).into());
+                let s = self.launcher.state.borrow();
+                let scope = if s.places.is_some() { Some(places::TITLE) } else { s.scope.as_deref() };
+                let w = &self.launcher.window;
+                w.set_scope(format::folder_name(scope.unwrap_or_default()).into());
+                w.set_places_open(s.places.is_some());
+                w.set_goes_there(s.go_there && s.behind.is_some());
             }
             Surface::Bar => self.bar_folder_changed(),
         }
@@ -652,7 +679,7 @@ impl App {
         if self.launcher.state.borrow().items.is_empty() {
             w.set_preview_open(false);
         } else {
-            self.preview_row(0);
+            self.preview_row(w.get_selected().max(0) as usize);
         }
     }
 
@@ -684,6 +711,7 @@ impl App {
             s.host = Some(target);
             s.folder = None;
             s.scope = None;
+            (s.places, s.select) = (None, None);
             s.items.clear();
         }
         o.redraw(self);
@@ -750,8 +778,12 @@ impl App {
     pub fn bar_folder_changed(&self) {
         let s = self.bar.state.borrow();
         let desktop = s.host.is_some_and(|h| h.host == TypeHost::Desktop);
-        let folder = s.scope.as_deref().or(s.folder.as_deref().filter(|_| !desktop)).unwrap_or_default();
-        self.bar.window.set_folder(format::folder_name(folder).into());
+        let folder = match s.places {
+            Some(_) => Some(places::TITLE),
+            None => s.scope.as_deref().or(s.folder.as_deref().filter(|_| !desktop)),
+        };
+        self.bar.window.set_folder(format::folder_name(folder.unwrap_or_default()).into());
+        self.bar.window.set_places_open(s.places.is_some());
     }
 
     // ---- hiding -------------------------------------------------------------------------------

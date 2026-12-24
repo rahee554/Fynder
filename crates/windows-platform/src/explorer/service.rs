@@ -1,6 +1,6 @@
 //! One worker thread for everything that can block on another process.
-use super::dialogs;
 use super::shell_windows::{self as shell, ExplorerWindow, NavigateMethod};
+use super::{dialogs, paths};
 use crate::events::RawHwnd;
 use crossbeam_channel::{bounded, Sender};
 use std::fmt;
@@ -131,7 +131,9 @@ impl ExplorerService {
         result.recv_deadline(deadline).unwrap_or(Err(ExplorerError::Timeout))
     }
 
-    /// Like `call`, for something that changes a window.
+    /// Like `call`, for something that changes a window. The callers below look at the disk first, on
+    /// their own thread: a disk that wakes up takes seconds and must neither use up the time nor hold up
+    /// the worker.
     fn act<T: Send + 'static>(
         &self,
         timeout: Duration,
@@ -167,14 +169,14 @@ impl ExplorerService {
 
     /// Navigates the visible tab of `hwnd` and focuses its file list.
     pub fn navigate(&self, hwnd: RawHwnd, folder: &str) -> Result<NavigateMethod> {
-        let folder = folder.to_owned();
+        let folder = shell::directory(folder)?;
         self.act(ACTION_TIMEOUT, move |start, deadline| shell::navigate(hwnd, &folder, start, deadline))
     }
 
     /// Selects, shows and focuses `path` in `hwnd`, navigating to its parent first if needed.
     pub fn select(&self, hwnd: RawHwnd, path: &str) -> Result<()> {
-        let path = path.to_owned();
-        self.act(ACTION_TIMEOUT, move |start, deadline| shell::select(hwnd, &path, start, deadline))
+        let (parent, path) = shell::item(path)?;
+        self.act(ACTION_TIMEOUT, move |start, deadline| shell::select(hwnd, &parent, &path, start, deadline))
     }
 
     pub fn selected_items(&self, hwnd: RawHwnd) -> Result<Vec<String>> {
@@ -183,16 +185,17 @@ impl ExplorerService {
 
     /// Shows `path` selected in an Explorer window, reusing one already on its folder.
     pub fn reveal(&self, path: &str) -> Result<()> {
-        let path = path.to_owned();
-        self.act(ACTION_TIMEOUT, move |start, deadline| shell::reveal(&path, start, deadline))
+        let (parent, path) = shell::item(path)?;
+        self.act(ACTION_TIMEOUT, move |start, deadline| shell::reveal(&parent, &path, start, deadline))
     }
 
     pub fn navigate_dialog(&self, hwnd: RawHwnd, folder: &str) -> Result<()> {
-        let folder = folder.to_owned();
+        let folder = shell::directory(folder)?;
         self.act(ACTION_TIMEOUT, move |start, _| dialogs::navigate_dialog(hwnd, &folder, start))
     }
 
     pub fn pick_file(&self, hwnd: RawHwnd, path: &str) -> Result<()> {
+        shell::directory(&paths::split(path).ok_or(ExplorerError::NotFound)?.0)?;
         let path = path.to_owned();
         self.act(ACTION_TIMEOUT, move |start, _| dialogs::pick_file(hwnd, &path, start))
     }
@@ -201,6 +204,29 @@ impl ExplorerService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_folder_never_reaches_the_worker() {
+        let service = ExplorerService::start().expect("thread");
+        let busy = service.clone();
+        let pause = Duration::from_millis(400);
+        let hung = std::thread::spawn(move || {
+            busy.call(pause * 2, move |_| {
+                std::thread::sleep(pause);
+                Ok(())
+            })
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        let start = Instant::now();
+        let missing = r"C:\fynder-no-such-folder\x";
+        assert_eq!(service.navigate(0, missing), Err(ExplorerError::NotFound));
+        assert_eq!(service.navigate_dialog(0, missing), Err(ExplorerError::NotFound));
+        assert_eq!(service.pick_file(0, missing), Err(ExplorerError::NotFound));
+        assert_eq!(service.select(0, missing), Err(ExplorerError::NotFound));
+        assert_eq!(service.reveal(missing), Err(ExplorerError::NotFound));
+        assert!(start.elapsed() < Duration::from_millis(300), "did not wait for the worker");
+        assert_eq!(hung.join().ok(), Some(Ok(())));
+    }
 
     #[test]
     fn hung_worker_times_out_and_stale_jobs_are_dropped() {

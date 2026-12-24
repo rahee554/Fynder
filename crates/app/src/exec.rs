@@ -13,6 +13,7 @@ use windows_platform::shell::commands::{self as system, SystemProgram};
 
 use crate::core::Core;
 use crate::item::{Item, Kind};
+use crate::places;
 use crate::{ActionItem, IconName};
 
 /// Where an action was started from.
@@ -58,16 +59,34 @@ fn elevatable(path: &Path) -> bool {
 /// The actions of a result, the default one first.
 pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
     use IconName as I;
+    let own_section = item.section == places::FAVORITES;
     let star = if core.is_favorite(item) { "Remove from favorites" } else { "Add to favorites" };
     let mut out = Vec::new();
+    // Favorites are in the order of the user, so they can be moved.
+    let favorite = |out: &mut Vec<ActionItem>, divider| {
+        out.push(ActionItem { divider, ..entry("favorite", star, I::Star, "Ctrl+D") });
+        if own_section {
+            out.push(entry("move-up", "Move up", I::ChevronUp, "Alt+↑"));
+            out.push(entry("move-down", "Move down", I::ChevronDown, "Alt+↓"));
+        }
+    };
+    let place = context.host.map(|h| h.host);
+    let open = match (place, item.is_dir()) {
+        (Some(TypeHost::FileDialog), false) => "Choose in the dialog",
+        (Some(TypeHost::Explorer | TypeHost::FileDialog), true) if item.is_drive() => "Go to this drive",
+        (Some(TypeHost::Explorer | TypeHost::FileDialog), true) => "Go to this folder",
+        _ => "Open",
+    };
     match &item.kind {
+        Kind::Path { .. } if item.is_drive() => {
+            out.push(entry("open", open, I::Open, "Enter"));
+            out.push(entry("scope", "Search in this drive", I::Search, "Tab"));
+            out.push(entry("terminal", "Open terminal here", I::Terminal, ""));
+            out.push(ActionItem { divider: true, ..entry("copy-path", "Copy path", I::Copy, "") });
+            out.push(entry("properties", "Properties", I::Info, ""));
+            out.push(entry("menu", "Windows menu", I::Plus, ""));
+        }
         Kind::Path { path, is_dir, .. } => {
-            let place = context.host.map(|h| h.host);
-            let open = match (place, is_dir) {
-                (Some(TypeHost::FileDialog), false) => "Choose in the dialog",
-                (Some(TypeHost::Explorer | TypeHost::FileDialog), true) => "Go to this folder",
-                _ => "Open",
-            };
             out.push(entry("open", open, I::Open, "Enter"));
             out.push(entry("reveal", "Show in folder", I::Folder, "Ctrl+Enter"));
             if *is_dir {
@@ -85,9 +104,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
             out.push(entry("copy-name", "Copy name", I::Copy, ""));
             out.push(entry("copy", if *is_dir { "Copy folder" } else { "Copy file" }, I::Copy, ""));
             out.push(entry("cut", if *is_dir { "Cut folder" } else { "Cut file" }, I::Cut, ""));
-            let mut favorite = entry("favorite", star, I::Star, "");
-            favorite.divider = true;
-            out.push(favorite);
+            favorite(&mut out, true);
             for (i, a) in core.settings().actions.iter().enumerate() {
                 let fits = match a.scope {
                     ActionScope::Any => true,
@@ -113,7 +130,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
             if app.target.is_some() || app.path.is_some() {
                 out.push(entry("reveal", "Show in folder", I::Folder, "Ctrl+Enter"));
             }
-            out.push(entry("favorite", star, I::Star, ""));
+            favorite(&mut out, false);
         }
         Kind::Web { .. } => {
             out.push(entry("open", "Open in browser", I::Globe, "Enter"));
@@ -121,6 +138,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
         }
         Kind::Calc { .. } => out.push(entry("open", "Copy result", I::Copy, "Enter")),
         Kind::Builtin { .. } | Kind::User { .. } => out.push(entry("open", "Run", I::Terminal, "Enter")),
+        Kind::Add(_) => out.push(entry("open", star, I::Star, "Enter")),
         Kind::Prompt => {}
     }
     out
@@ -175,7 +193,20 @@ pub fn open(core: &Core, item: &Item, context: &Context, how: Open) -> Result {
             custom(action, &[], context, argument.clone().unwrap_or_default())
         }
         Kind::Builtin { id, argument } => builtin(core, *id, argument.as_deref(), context),
-        Kind::Prompt => Ok(()),
+        // The app does these itself.
+        Kind::Add(_) | Kind::Prompt => Ok(()),
+    }
+}
+
+/// Whether the window did nothing and a new one may open instead. After a timeout it still gets there,
+/// and the user would have two.
+fn did_nothing(e: ExplorerError) -> bool {
+    match e {
+        ExplorerError::NotStarted
+        | ExplorerError::NotFound
+        | ExplorerError::Unsupported
+        | ExplorerError::Os(_) => true,
+        ExplorerError::Timeout => false,
     }
 }
 
@@ -185,29 +216,30 @@ fn open_path(core: &Core, path: &Path, is_dir: bool, context: &Context, how: Ope
     let name = path.to_str();
     match (context.host, name, how) {
         (Some(h), Some(name), Open::Default | Open::Reveal) if h.host == TypeHost::FileDialog => {
-            let done = if is_dir && how == Open::Default {
-                core.explorer.navigate_dialog(h.top, name)
-            } else {
-                core.explorer.pick_file(h.top, name)
-            };
-            done.map_err(text)
+            if !is_dir || how == Open::Reveal {
+                return core.explorer.pick_file(h.top, name).map_err(text);
+            }
+            match core.explorer.navigate_dialog(h.top, name) {
+                // For example closed in the meantime. A dialog that did not follow is reported.
+                Err(e) if did_nothing(e) => run(Action::Open, &target).map(|_| ()),
+                done => done.map_err(text),
+            }
         }
         (Some(h), Some(name), Open::Default) if h.host == TypeHost::Explorer && is_dir => {
             match core.explorer.navigate(h.top, name) {
-                // A slow window still gets there. A second one would be wrong.
-                Ok(_) | Err(ExplorerError::Timeout) => Ok(()),
-                Err(_) => run(Action::Open, &target).map(|_| ()),
+                Err(e) if did_nothing(e) => run(Action::Open, &target).map(|_| ()),
+                _ => Ok(()),
             }
         }
         (Some(h), Some(name), Open::Reveal) if h.host == TypeHost::Explorer => {
             match core.explorer.select(h.top, name) {
-                Ok(()) | Err(ExplorerError::Timeout) => Ok(()),
-                Err(_) => run(Action::Reveal, &target).map(|_| ()),
+                Err(e) if did_nothing(e) => run(Action::Reveal, &target).map(|_| ()),
+                _ => Ok(()),
             }
         }
         (_, Some(name), Open::Reveal) => match core.explorer.reveal(name) {
-            Ok(()) | Err(ExplorerError::Timeout) => Ok(()),
-            Err(_) => run(Action::Reveal, &target).map(|_| ()),
+            Err(e) if did_nothing(e) => run(Action::Reveal, &target).map(|_| ()),
+            _ => Ok(()),
         },
         (_, None, Open::Reveal) => run(Action::Reveal, &target).map(|_| ()),
         (_, _, Open::Admin) => run(Action::OpenAsAdmin, &target).map(|_| ()),
@@ -357,6 +389,15 @@ mod tests {
         );
         assert_eq!(split("notepad"), ("notepad".into(), String::new()));
         assert_eq!(split(r#""unclosed"#), (r#""unclosed"#.into(), String::new()));
+    }
+
+    #[test]
+    fn no_second_window_after_a_timeout() {
+        assert!(!did_nothing(ExplorerError::Timeout));
+        use ExplorerError as E;
+        for e in [E::NotStarted, E::NotFound, E::Unsupported, E::Os(-1)] {
+            assert!(did_nothing(e));
+        }
     }
 
     #[test]

@@ -16,6 +16,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 - Chinese names are found by their Pinyin: `beijing`, `bj` and `beij` find 北京.
 - An editor for your own search filters, such as `src:` for `rs;toml`, in Settings > Search.
+- Places (Ctrl+B): favorite folders, drives with their free space, and recent folders in one list. Enter takes the Explorer window or file dialog there, Tab searches in it, and a letter picks a drive.
+- Ctrl+D adds a result to the favorites or removes it. Alt+Up and Alt+Down change their order.
 
 ## [0.1.0] - 2026-12-25
 

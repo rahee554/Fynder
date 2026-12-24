@@ -6,7 +6,8 @@ use launcher_core::settings::{Settings, VolumeSetting};
 use launcher_core::LoadNote;
 use parking_lot::{Mutex, RwLock};
 use search_core::matcher::{self, Needle};
-use search_core::{pinyin, text, StableId};
+use search_core::usage::UsageEntry;
+use search_core::{pinyin, text, Hit, StableId};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -23,6 +24,7 @@ use windows_platform::{fs, sys};
 
 use crate::format;
 use crate::item::{app_id, Item};
+use crate::places;
 use crate::volumes;
 
 /// Something the windows may want to redraw for. Sent from worker threads.
@@ -89,6 +91,11 @@ pub struct Core {
     /// Held while drives are opened and closed, so only [`Core::sync_volumes`] and background jobs
     /// lock it. Everybody else reads `volumes`.
     mounted: Mutex<Vec<Mounted>>,
+    /// Held from the look at the disks to the end of its consequences, so that an older look never
+    /// replaces a newer one.
+    syncing: Mutex<()>,
+    /// A thread looks for new drives.
+    looking: AtomicBool,
     volumes: RwLock<Vec<Mounted>>,
     /// False when the stored settings could not be read: they must not be overwritten.
     may_save: bool,
@@ -186,6 +193,8 @@ impl Core {
             history: Mutex::new(history),
             apps: RwLock::default(),
             mounted: Mutex::default(),
+            syncing: Mutex::default(),
+            looking: AtomicBool::new(false),
             volumes: RwLock::default(),
             may_save: !matches!(note, LoadNote::Unreadable { .. }),
             start_problem,
@@ -287,9 +296,16 @@ impl Core {
 
     /// Runs a job that may block on a thread of its own.
     pub fn run(&self, name: &str, job: impl FnOnce() + Send + 'static) {
-        if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(job) {
+        self.try_run(name, job);
+    }
+
+    /// Like `run`. False: the job will never run.
+    pub fn try_run(&self, name: &str, job: impl FnOnce() + Send + 'static) -> bool {
+        let started = std::thread::Builder::new().name(name.into()).spawn(job);
+        if let Err(e) = &started {
             self.tell("Windows is out of resources", &e.to_string());
         }
+        started.is_ok()
     }
 
     /// A message for the user when no window is there to show it.
@@ -434,6 +450,7 @@ impl Core {
         if !self.may_save {
             return;
         }
+        let _one_at_a_time = self.syncing.lock();
         let settings = self.settings();
         let mut found: Vec<(VolumeInfo, bool)> = fs::list_volumes().into_iter().map(|v| (v, false)).collect();
         for folder in &settings.index.extra_folders {
@@ -506,6 +523,25 @@ impl Core {
         drop(mounted);
         if changed {
             (self.notify)(Notice::Volumes);
+        }
+    }
+
+    /// Looks for drives whose letter was there before they could be read: BitLocker was unlocked or a
+    /// card was put into its reader, and Windows does not say so. `Notice::Volumes` follows if there are.
+    pub fn look_for_drives(self: &Arc<Self>) {
+        let offline = self.offline_slots();
+        let mut known = self.volumes();
+        known.retain(|m| m.slot.is_none_or(|s| !offline.contains(&s)));
+        if places::unknown(sys::drive_mask(), &known).is_empty() || self.looking.swap(true, Relaxed) {
+            return;
+        }
+        let core = self.clone();
+        let started = self.try_run("drives", move || {
+            core.sync_volumes();
+            core.looking.store(false, Relaxed);
+        });
+        if !started {
+            self.looking.store(false, Relaxed);
         }
     }
 
@@ -681,6 +717,10 @@ impl Core {
 
     /// Remembers that an item was opened for a query, unless the user turned that off.
     pub fn record_open(&self, item: &Item, query: &str) {
+        // Drives have a list of their own.
+        if item.is_drive() {
+            return;
+        }
         let Some((id, path)) = self.identity(item) else { return };
         let mut h = self.history.lock();
         if h.usage.enabled {
@@ -706,6 +746,24 @@ impl Core {
         let Some((id, path)) = self.identity(item) else { return };
         self.history.lock().usage.set_favorite(id, &path, item.is_dir(), on);
         self.history_dirty.store(true, Relaxed);
+    }
+
+    /// Moves a favorite to the place of another one.
+    pub fn move_favorite(&self, id: StableId, to: StableId) {
+        self.history.lock().usage.move_favorite(id, to);
+        self.history_dirty.store(true, Relaxed);
+    }
+
+    /// Where a remembered item is now. What changed is remembered.
+    pub fn locate(&self, e: &UsageEntry) -> Option<Hit> {
+        let at_path = self.engine.lookup(&e.path);
+        if at_path.as_ref().is_some_and(|h| h.id == e.id) {
+            return at_path;
+        }
+        let hit = current(e, at_path, || self.engine.lookup_id(e.id))?;
+        self.history.lock().usage.found_again(e.id, hit.id, &hit.path);
+        self.history_dirty.store(true, Relaxed);
+        Some(hit)
     }
 
     /// An item that came from somewhere else than the index is looked up there first.
@@ -802,9 +860,68 @@ fn score_name(folded: &[u8], original: &[u8], needles: &[Needle]) -> Option<i32>
     needles.iter().all(fits).then(|| matcher::score_terms(folded, original, needles)).flatten()
 }
 
+/// What a remembered item is now, if its path has another id or none. The path comes first: many programs
+/// save by renaming the old file and writing a new one. But only on the same volume, because another stick
+/// can have the same letter. Then the id, which stays when the item is renamed or the letter changes.
+fn current(e: &UsageEntry, at_path: Option<Hit>, by_id: impl FnOnce() -> Option<Hit>) -> Option<Hit> {
+    let same = at_path.filter(|h| h.is_dir() == e.is_dir && h.id.volume == e.id.volume);
+    // The bin is only in the index if the user took it off the exclusions.
+    let kept = |h: &Hit| !h.path.to_lowercase().contains(r":\$recycle.bin\");
+    same.or_else(|| by_id().filter(kept))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use search_core::{flags, RecordRef};
+
+    fn found(path: &str, volume: u64, file: u64, flags: u8) -> Hit {
+        Hit {
+            record: RecordRef { generation: 1, slot: 0, index: 0 },
+            id: StableId { volume, file },
+            path: path.into(),
+            path_wide: path.encode_utf16().collect(),
+            name_start: 3,
+            flags,
+            size: None,
+            modified: None,
+            score: 0,
+        }
+    }
+
+    fn favorite(path: &str, is_dir: bool) -> UsageEntry {
+        let mut usage = search_core::usage::UsageStore::new();
+        usage.set_favorite(StableId { volume: 1, file: 7 }, path, is_dir, true);
+        usage.favorites()[0].clone()
+    }
+
+    #[test]
+    fn a_favorite_stays_with_the_saved_file_not_its_backup() {
+        let e = favorite(r"E:\plan.txt", false);
+        let saved = found(r"E:\plan.txt", 1, 8, 0);
+        let backup = || Some(found(r"E:\plan.bak", 1, 7, 0));
+        assert_eq!(current(&e, Some(saved.clone()), backup), Some(saved));
+    }
+
+    #[test]
+    fn a_favorite_is_not_taken_over_by_another_stick() {
+        let e = favorite(r"E:\photos", true);
+        let other = found(r"E:\photos", 2, 7, flags::DIR);
+        // Its own volume is not loaded, so nothing is known and nothing is written.
+        assert_eq!(current(&e, Some(other.clone()), || None), None);
+        let own = found(r"F:\photos", 1, 7, flags::DIR);
+        assert_eq!(current(&e, Some(other), || Some(own.clone())), Some(own));
+    }
+
+    #[test]
+    fn a_renamed_favorite_is_found_by_its_id() {
+        let e = favorite(r"E:\photos", true);
+        let renamed = found(r"E:\pictures", 1, 7, flags::DIR);
+        assert_eq!(current(&e, None, || Some(renamed.clone())), Some(renamed.clone()));
+        let file = found(r"E:\photos", 1, 9, 0);
+        assert_eq!(current(&e, Some(file), || Some(renamed.clone())), Some(renamed), "a file is no folder");
+        assert_eq!(current(&e, None, || Some(found(r"E:\$Recycle.Bin\S-1\$R1", 1, 7, flags::DIR))), None);
+    }
 
     #[test]
     fn app_abbreviations() {

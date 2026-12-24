@@ -14,7 +14,7 @@ A quiet Windows 11 tool: Segoe UI, cool neutral surfaces. Regions are told apart
 - **The line that works.** The hairline below the query field is also the indexing progress bar. When nothing is being indexed it is only a hairline.
 - **Accent as ink.** The accent marks matched characters, the caret bar and the primary button. It is never a surface. Only one caret bar is visible at a time: it moves from the list to the action panel.
 
-Nothing speaks up without a reason: key hints for rows appear only while Ctrl is held (250 ms, so chords and the double tap show nothing), the footer has two hints, the status dot appears only for work in progress and problems, and the Explorer bar has a status strip only when there is something to say.
+Nothing speaks up without a reason: hints for Ctrl keys, in the rows and in the footer, appear only while Ctrl is held (250 ms, so chords and the double tap show nothing), the footer otherwise has two hints, the status dot appears only for work in progress and problems, and the Explorer bar has a status strip only when there is something to say.
 
 No animation at all, no translucency, no shadow drawn by us. Shadow and outer rounding come from DWM. On Windows 10 set `square-border`.
 
@@ -76,14 +76,14 @@ Worst case over ten accents (six presets, plus #ffd400, #00ff66, #111111, #fffff
 
 | Window | Size | In | Two-way | Callbacks |
 |---|---|---|---|---|
-| `LauncherWindow` | 640 wide, sets its own height | `rows`, `max-rows`, `scope`, `status`, `notice`, `actions`, `actions-title`, `preview`, `square-border` | `query`, `selected`, `actions-open`, `preview-open` | `query-changed`, `activate(index, mods)`, `selection-changed`, `actions-requested(index)`, `action-chosen(index, id)`, `preview-requested(index)`, `complete(index)`, `scope-removed`, `open-settings`, `open-deep-search`, `dismissed` |
-| `ExplorerBar` | 440 wide, height set by Rust | `rows`, `max-rows`, `folder`, `status`, `notice`, `actions`, `actions-title`, `enter-selects`, `square-border` | `query`, `selected`, `actions-open` | as the launcher, plus `wanted-height-changed(height)`; no preview, scope or settings |
+| `LauncherWindow` | 640 wide, sets its own height | `rows`, `max-rows`, `scope`, `places-open`, `goes-there`, `status`, `notice`, `actions`, `actions-title`, `preview`, `square-border` | `query`, `selected`, `actions-open`, `preview-open` | `query-changed`, `activate(index, mods)`, `selection-changed`, `actions-requested(index)`, `action-chosen(index, id)`, `preview-requested(index)`, `complete(index)`, `places`, `favorite(index)`, `move-row(index, delta)`, `scope-removed`, `open-settings`, `open-deep-search`, `dismissed` |
+| `ExplorerBar` | 440 wide, height set by Rust | `rows`, `max-rows`, `folder`, `places-open`, `status`, `notice`, `actions`, `actions-title`, `enter-selects`, `square-border` | `query`, `selected`, `actions-open` | as the launcher, plus `wanted-height-changed(height)`; no preview, scope or settings |
 | `DeepSearchWindow` | 960x620, resizable, framed | `rows`, `scope`, `filters`, `active-filter`, `sort-column`, `sort-descending`, `summary`, `selection-summary`, `status`, `notice`, `preview`, `prompt`, `prompt-error`; out `prompt-open` | `query`, `preview-open`, `current`, `list-active`, four column widths | `query-changed`, `filter-chosen`, `sort-by(column)`, `select(index, ctrl, shift)`, `select-all`, `activate`, `context-menu(index, x, y)`, `command(id)`, `preview-requested`, `scope-removed`, `save-search`, `open-settings`, `prompt-accepted(text)`, `prompt-cancelled`, `dismissed` |
 | `SettingsWindow` | 820x600, resizable, framed | `volumes`, `extra-folders`, `exclusions`, `excluded-programs`, `hotkeys`, `keywords`, `status`, `accents`, `windows-accent`, `turbo-available`, `version`, `data-folder`, `message` | `settings`, `page` | `changed` (read `settings`), `volume-*`, `turbo-scan`, `folder-*`, `exclusion-*`, `program-*`, `hotkey-captured(index, key, mods)`, `hotkey-cleared`, `keyword-*`, `clear-history`, `export-settings`, `import-settings`, `open-*`, `dismissed` |
 | `WidgetWindow` | 240x40 | `hint`, `square-border` | | `started(text)`, `open-launcher`, `dismissed` |
 
 ### What the controller has to know
-1. **Rows.** Headings are not rows. The first row of a section carries `section`; every row carries `sections-above`, the number of headings at or above it. Index N is therefore always result N.
+1. **Rows.** Headings are not rows. The first row of a section carries `section`; every row carries `sections-above`, the number of headings at or above it, and `group`, the heading for screen readers. After a small change to the same list call `results-renewed` instead of `results-updated`: the list stays scrolled. Index N is therefore always result N.
 2. **Names.** `title` is a `StyledText` built by `highlight(name, hits, colour)`: `Some(text-accent)`, or `None` in a contrast theme (bold and underlined instead); `name` is the plain text for screen readers. The match colour is baked in, so rebuild visible rows when the theme changes.
 3. **Paths.** Split before the last component: `path-head` = `C:\Users\me`, `path-tail` = `\Documents`. The head is elided, the parent folder stays readable. No measuring in Rust.
 4. **Icons** in exactly the drawn size: 32 px (launcher) or 16 px (Explorer bar, deep search), times scale factor and `font-scale`. They may arrive later: leave `icon` empty and a drawn glyph for `kind` shows, then `set_row_data` that row.
@@ -99,6 +99,16 @@ An empty `folder` (This PC, home page) means all drives: the placeholder is "Sea
 
 `enter-selects` of the bar has no visible effect any more, because the bar shows no key hints.
 
+### Places and favorites
+Ctrl+B in the launcher or the Explorer bar replaces the results by **Places**: "Favorites" (folders), "Drives" and "Recent folders". It is a mode of the same window (`app/src/places.rs`), not a window of its own. The launcher shows it as the scope "Places", the bar as "Search in Places". Ctrl+B again, or Backspace in the empty launcher field, brings back the search with its text. In the launcher the bookmark button in the footer does the same.
+
+- **Typing** filters by name, then by path. The order does not change with use. One letter that is a drive (`d` or `d:`) puts that drive on top, so `Ctrl+B`, `d`, `Enter` goes to D:.
+- **Enter** goes there: the Explorer window or the file dialog below follows. From the launcher too, because in a dialog the keyboard is often in the name field, where the bar does not start. Without such a window the folder opens in Explorer.
+- **Tab** limits the search to the folder or drive. What is opened from there still goes to the window below.
+- **Drives** show label, letter and free space. A drive that does not answer within 0.1 seconds is listed without it, and the row is completed later. A drive always has the drawn drive glyph, because its Windows icon would be the one of a folder. Drives have no "Rename", "Recycle Bin" or favorite.
+- **Ctrl+D** adds the selected file, folder or app to the favorites or removes it, in every list. Favorites carry a star, except below the heading "Favorites". The row "Add … to favorites" at the end of that section takes the folder that Explorer shows; Enter is enough.
+- **Alt+Up, Alt+Down** move a favorite, in Places and in the blank launcher, while no text is typed; "Move up" and "Move down" in the actions do the same. New favorites come last.
+
 ## Keyboard
 Focus stays in the text field. Keys go through its `key-pressed`, so typing, IME and the text cursor keep working.
 
@@ -109,8 +119,11 @@ Focus stays in the text field. Keys go through its `key-pressed`, so typing, IME
 | Enter, Ctrl+Enter, Shift+Enter | `activate` with modifiers | the same, for the whole selection |
 | Ctrl+1..9 | activate that row | choose that filter |
 | Right (at the end of the text), Ctrl+O | action menu | Ctrl+O or Menu: native context menu |
-| Ctrl held | shows the `Ctrl+1..9` hints | |
+| Ctrl held | shows `Ctrl+1..9` in the rows and Ctrl+B, Ctrl+D (launcher: Ctrl+F) in the footer or the bar | |
 | Tab | `complete` | |
+| Ctrl+B | places, or back to the search | |
+| Ctrl+D | favorite on or off | |
+| Alt+Up, Alt+Down | move a favorite | |
 | Alt+P | preview (launcher only) | preview pane |
 | Ctrl+A, C, X, Delete, Home, End | edit the text | the list after an arrow key or click, the text after typing |
 | Ctrl+Shift+C, F2, Ctrl+S | | copy path, rename, save search |
@@ -141,8 +154,8 @@ Mock data, rendered offscreen by `render_ui`; `@2` is scale factor 2. Shadow and
 
 | | |
 |---|---|
-| Launcher | [light](screenshots/launcher-light@2.png), [dark](screenshots/launcher-dark@2.png), [suggestions](screenshots/launcher-suggestions-dark.png), [actions](screenshots/launcher-actions-dark.png), [Ctrl held](screenshots/launcher-ctrl-light.png), [preview](screenshots/launcher-preview-light.png), [calculator](screenshots/launcher-calculator.png), [indexing](screenshots/launcher-indexing.png), [long and international names](screenshots/launcher-international.png), [contrast theme](screenshots/launcher-contrast-theme.png) |
-| Explorer bar | [light](screenshots/explorer-bar-light@2.png), [dark](screenshots/explorer-bar-dark@2.png) |
+| Launcher | [light](screenshots/launcher-light@2.png), [dark](screenshots/launcher-dark@2.png), [suggestions](screenshots/launcher-suggestions-dark.png), [actions](screenshots/launcher-actions-dark.png), [Ctrl held](screenshots/launcher-ctrl-light.png), [preview](screenshots/launcher-preview-light.png), [calculator](screenshots/launcher-calculator.png), [indexing](screenshots/launcher-indexing.png), [long and international names](screenshots/launcher-international.png), [contrast theme](screenshots/launcher-contrast-theme.png), [places](screenshots/places-light@2.png) |
+| Explorer bar | [light](screenshots/explorer-bar-light@2.png), [dark](screenshots/explorer-bar-dark@2.png), [places](screenshots/places-bar-dark@2.png) |
 | Deep search | [light](screenshots/deep-search-preview-light@2.png), [dark](screenshots/deep-search-preview-dark@2.png), [rename](screenshots/deep-search-rename.png) |
 | Settings, widget | [general](screenshots/settings-general-light.png), [indexing](screenshots/settings-indexing-light.png), [appearance](screenshots/settings-appearance-dark.png), [about](screenshots/settings-about-dark.png), [widget](screenshots/widget-light@2.png) |
 

@@ -233,15 +233,15 @@ fn go(tab: &Tab, folder: &str, start: &Start, deadline: Instant) -> Result<Navig
     }
 }
 
+/// `folder` comes from [`directory`].
 pub(super) fn navigate(
     hwnd: RawHwnd,
     folder: &str,
     start: &Start,
     deadline: Instant,
 ) -> Result<NavigateMethod> {
-    let folder = directory(folder)?;
     let tab = active_tab(hwnd)?;
-    let method = go(&tab, &folder, start, deadline)?;
+    let method = go(&tab, folder, start, deadline)?;
     start.begin()?;
     tab.focus();
     Ok(method)
@@ -286,7 +286,7 @@ fn select_in(tab: &Tab, path: &str, start: &Start, deadline: Instant) -> Result<
 }
 
 /// An existing item with a parent folder, as `(parent, path)`.
-fn item(path: &str) -> Result<(String, String)> {
+pub(super) fn item(path: &str) -> Result<(String, String)> {
     let path = paths::normalize(path);
     let parent = paths::split(&path).ok_or(ExplorerError::NotFound)?.0;
     if paths::is_absolute(&path) && std::fs::symlink_metadata(&path).is_ok() {
@@ -296,23 +296,29 @@ fn item(path: &str) -> Result<(String, String)> {
     }
 }
 
-pub(super) fn select(hwnd: RawHwnd, path: &str, start: &Start, deadline: Instant) -> Result<()> {
-    let (parent, path) = item(path)?;
+/// `parent` and `path` come from [`item`].
+pub(super) fn select(
+    hwnd: RawHwnd,
+    parent: &str,
+    path: &str,
+    start: &Start,
+    deadline: Instant,
+) -> Result<()> {
     let tab = active_tab(hwnd)?;
-    go(&tab, &parent, start, deadline)?;
-    select_in(&tab, &path, start, deadline)
+    go(&tab, parent, start, deadline)?;
+    select_in(&tab, path, start, deadline)
 }
 
-pub(super) fn reveal(path: &str, start: &Start, deadline: Instant) -> Result<()> {
-    let (parent, path) = item(path)?;
+/// `parent` and `path` come from [`item`].
+pub(super) fn reveal(parent: &str, path: &str, start: &Start, deadline: Instant) -> Result<()> {
     let open = list()?.into_iter().find(|w| {
         visible_tab(window::hwnd(w.hwnd)) == Some(w.tab)
-            && w.folder.as_deref().is_some_and(|f| paths::same(f, &parent))
+            && w.folder.as_deref().is_some_and(|f| paths::same(f, parent))
     });
     if let Some(open) = open {
-        return select_in(&active_tab(open.hwnd)?, &path, start, deadline);
+        return select_in(&active_tab(open.hwnd)?, path, start, deadline);
     }
-    let pidl = Pidl::parse(&path)?;
+    let pidl = Pidl::parse(path)?;
     start.begin()?;
     // SAFETY: with no child list the call selects the item `pidl` names in its parent.
     unsafe { SHOpenFolderAndSelectItems(pidl.0, None, 0)? };

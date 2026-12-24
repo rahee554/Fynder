@@ -12,7 +12,7 @@ use windows_platform::shell::actions::Target;
 use windows_platform::shell::apps::AppEntry;
 use windows_platform::shell::icons::IconKey;
 
-use crate::{format, ResultRow, RowKind};
+use crate::{format, places, ResultRow, RowKind};
 
 /// `StableId::volume` of installed apps in the usage history.
 pub const APP_VOLUME: u64 = u64::MAX;
@@ -40,6 +40,8 @@ pub enum Kind {
     Calc {
         copy: String,
     },
+    /// Adds this folder to the favorites.
+    Add(Box<Item>),
     /// The row that carries out a prompt such as "Rename to".
     Prompt,
 }
@@ -53,12 +55,22 @@ pub struct Item {
     pub hits: Vec<(usize, usize)>,
     pub section: &'static str,
     pub badge: &'static str,
+    /// Shows a star.
+    pub favorite: bool,
     pub kind: Kind,
 }
 
 impl Item {
     pub fn new(kind: Kind, name: impl Into<String>, detail: impl Into<String>) -> Item {
-        Item { name: name.into(), detail: detail.into(), hits: Vec::new(), section: "", badge: "", kind }
+        Item {
+            name: name.into(),
+            detail: detail.into(),
+            hits: Vec::new(),
+            section: "",
+            badge: "",
+            favorite: false,
+            kind,
+        }
     }
 
     /// `offline`: slots of volumes that can not be reached now.
@@ -98,6 +110,12 @@ impl Item {
         matches!(self.kind, Kind::Path { is_dir: true, .. })
     }
 
+    /// `D:\`, which can not be renamed, moved or shown in a folder.
+    pub fn is_drive(&self) -> bool {
+        let root = self.path().and_then(|p| p.to_str()).map(str::as_bytes);
+        matches!(root, Some([l, b':'] | [l, b':', b'\\']) if l.is_ascii_alphabetic())
+    }
+
     pub fn target(&self) -> Option<Target> {
         match &self.kind {
             Kind::Path { path, is_dir, .. } => Some(Target::new(path.clone(), *is_dir)),
@@ -122,12 +140,15 @@ impl Item {
             Kind::User { command, .. } => format!("user:{}", command.keyword),
             Kind::Web { url } => format!("web:{url}"),
             Kind::Calc { .. } => "calc".into(),
+            Kind::Add(folder) => format!("add:{}", folder.key()),
             Kind::Prompt => "prompt".into(),
         }
     }
 
     pub fn icon_key(&self, size: u32) -> Option<IconKey> {
         match &self.kind {
+            // Windows would give a folder; our own glyph stays.
+            Kind::Path { .. } if self.is_drive() => None,
             Kind::Path { path, is_dir, .. } => Some(IconKey::for_file(path, *is_dir, size)),
             Kind::App(app) => Some(IconKey::for_app(app, size)),
             _ => None,
@@ -136,18 +157,20 @@ impl Item {
 
     pub fn row_kind(&self) -> RowKind {
         match &self.kind {
+            Kind::Path { .. } if self.is_drive() => RowKind::Drive,
             Kind::Path { is_dir: true, .. } => RowKind::Folder,
             Kind::Path { .. } => RowKind::File,
             Kind::App(_) => RowKind::App,
             Kind::Builtin { .. } | Kind::User { .. } | Kind::Prompt => RowKind::Command,
             Kind::Web { .. } => RowKind::Web,
             Kind::Calc { .. } => RowKind::Calculator,
+            Kind::Add(_) => RowKind::Add,
         }
     }
 
     pub fn row(&self, accent: Color, icon: Image) -> ResultRow {
         let (head, tail) = match &self.kind {
-            Kind::Path { .. } => format::split_path(&self.detail),
+            Kind::Path { .. } | Kind::Add(_) => format::split_path(&self.detail),
             _ => (self.detail.as_str(), ""),
         };
         ResultRow {
@@ -158,10 +181,21 @@ impl Item {
             path_tail: tail.into(),
             icon,
             badge: self.badge.into(),
+            favorite: self.favorite,
+            group: self.section.into(),
             section: Default::default(),
             sections_above: 0,
         }
     }
+}
+
+/// The favorite one row above or below this one.
+pub fn neighbor<'a>(items: &'a [Item], item: &Item, delta: i32) -> Option<&'a Item> {
+    let key = item.key();
+    let favorites: Vec<&Item> =
+        items.iter().filter(|i| i.section == places::FAVORITES && i.id().is_some()).collect();
+    let at = favorites.iter().position(|i| i.key() == key)?;
+    favorites.get(at.checked_add_signed(delta as isize)?).copied()
 }
 
 pub fn app_id(app: &AppEntry) -> StableId {
@@ -238,4 +272,48 @@ pub fn highlight(name: &str, hits: &[(usize, usize)], color: Color) -> StyledTex
     }
     escape(&mut md, &name[at..]);
     StyledText::from_markdown(&md).unwrap_or_else(|_| StyledText::from_plain_text(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str, file: u64, section: &'static str) -> Item {
+        let id = Some(StableId { volume: 1, file });
+        let path = PathBuf::from(format!("C:\\{name}"));
+        Item { section, ..Item::new(Kind::Path { path, id, is_dir: true }, name, "C:") }
+    }
+
+    #[test]
+    fn favorites_move_among_themselves() {
+        let add = Item::new(Kind::Add(Box::new(folder("new", 9, ""))), "Add", "");
+        let items = [
+            folder("a", 1, places::FAVORITES),
+            folder("b", 2, places::FAVORITES),
+            Item { section: places::FAVORITES, ..add },
+            folder("c", 3, "Recent folders"),
+        ];
+        let near = |i: usize, delta| neighbor(&items, &items[i], delta).map(|n| n.name.as_str());
+        assert_eq!((near(0, 1), near(1, -1)), (Some("b"), Some("a")));
+        assert_eq!((near(0, -1), near(1, 1)), (None, None), "not beyond the section");
+        assert_eq!((near(2, -1), near(3, -1)), (None, None), "only favorites move");
+    }
+
+    #[test]
+    fn rows_of_places() {
+        let drive = Item::new(Kind::Path { path: "D:\\".into(), id: None, is_dir: true }, "Data (D:)", "");
+        assert_eq!(drive.row_kind(), RowKind::Drive);
+        assert!(drive.icon_key(32).is_none(), "keeps the drawn glyph");
+        assert!(folder("a", 1, "").icon_key(32).is_some());
+        assert_eq!(folder("a", 1, "").row_kind(), RowKind::Folder);
+        let add = Item::new(Kind::Add(Box::new(folder("a", 1, ""))), "Add “a”", "C:\\a");
+        assert_eq!(add.row_kind(), RowKind::Add);
+        assert!(add.id().is_none() && add.path().is_none() && !add.is_dir());
+        assert_ne!(add.key(), folder("a", 1, "").key());
+        let row = Item { favorite: true, ..folder("a", 1, "") }.row(Color::default(), Image::default());
+        assert!(row.favorite);
+        let listed = [folder("a", 1, places::FAVORITES), folder("b", 2, places::FAVORITES)];
+        let rows = rows(&listed, Color::default(), |_| Image::default());
+        assert_eq!((rows[1].section.as_str(), rows[1].group.as_str()), ("", places::FAVORITES));
+    }
 }

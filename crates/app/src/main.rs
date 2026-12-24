@@ -9,6 +9,7 @@ mod exec;
 mod format;
 mod item;
 mod overlay;
+mod places;
 mod preview;
 mod search;
 mod settings_ui;

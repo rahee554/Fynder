@@ -53,3 +53,14 @@
 - **Installer (owner):** it installs to `C:\Program Files\Fynder` with one administrator prompt; start with Windows and the desktop shortcut are ticked for a first installation. This replaces the installation for one user, which stays as the switch `/CURRENTUSER`. The file names have no version, so that links to the latest release stay valid.
 - **0.1.0 is a full release, not a pre-release:** the owner wants the download to show on the repository page, and links to the latest release skip pre-releases. Tags with a suffix, such as `-rc1`, stay pre-releases.
 - **Closed windows:** 60 seconds after closing, deep search and settings are removed from memory. Deep search keeps its size, columns and preview; settings opens in the middle of the monitor with the pointer.
+
+## 2026-12-25: places (SF-25)
+- **One list for favorites, drives and recent folders**, on Ctrl+B in the launcher and the Explorer bar, instead of a menu, a window or a sidebar. It reuses the scope chip, the sections and the rows, and keeps nothing in memory while hidden except the free space of each drive.
+- **One word:** a folder bookmark is a favorite. There is one store (the usage history file), one star and one key, Ctrl+D, as in browsers. Ctrl+B is their key for bookmarks too.
+- **Order of the user:** `UsageEntry.order` keeps the favorites in place whatever is opened. Favorites from 0.1.0 have no order: they come first, by path, as before. An older Fynder ignores the field.
+- **Places act on the window below, also from the launcher.** Ordinary launcher results still open on their own. In a dialog the keyboard is usually in the name field, where typing must not start a search, so the launcher is the way in.
+- **Free space** is asked on one thread per drive, never twice at once, because a sleeping disk or a dead server can take many seconds. The call is `windows_platform::fs::volumes::free_space`.
+- **Favorites follow their folder.** The path comes first, because many programs save by renaming the old file and writing a new one, but only on the same volume, because another stick can have the same letter. Then the stable id (`Engine::lookup_id`) finds a renamed folder or another drive letter. What changed is written back.
+- **No second window after a timeout.** The disk is asked before the job goes to the Explorer worker. A window that has begun and does not answer in time still gets there, so no other one opens. A file dialog that does not follow in time is reported.
+- **Drives that can not be read** (locked by BitLocker) are listed when they are built in. Opening one skips the check that reads the drive, so that Windows can ask for the key; this was not run on a locked drive. Empty card readers are left out. Windows does not say when such a drive becomes readable, so opening Places looks again in the background.
+- **Drives are no favorites:** they are always in the list, and the favorites store only holds what the index knows.

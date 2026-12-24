@@ -6,7 +6,8 @@ export enum IconName {
     chevron-down, copy, cut, trash, eye, open, pause, play, refresh, save, grip,
 }
 
-export enum RowKind { file, folder, app, command, web, calculator }
+/// `add`: adds a folder to the favorites.
+export enum RowKind { file, folder, drive, app, command, web, calculator, add }
 
 /// One result in the launcher or the Explorer bar. Every row is selectable: section headings are not
 /// rows but a property of the first row below them, so index N is always result N (Ctrl+N).
@@ -26,6 +27,10 @@ export struct ResultRow {
     icon: image,
     /// Short tag at the right, e.g. `Offline`. Empty for none.
     badge: string,
+    /// Draws a star at the right. Leave it out below the heading `Favorites`.
+    favorite: bool,
+    /// The heading this row is below, for screen readers.
+    group: string,
     /// Heading above this row; only set on the first row of a section.
     section: string,
     /// Number of headings at or above this row (0 when the list has none).

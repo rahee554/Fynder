@@ -399,6 +399,18 @@ impl Engine {
         .flatten()
     }
 
+    /// The record with this id, wherever it was moved to or whatever letter its drive has now.
+    pub fn lookup_id(&self, id: StableId) -> Option<Hit> {
+        let volumes = self.volumes.read().clone();
+        let volume = volumes.iter().find(|v| v.info.key == id.volume)?;
+        let guard = volume.state.read();
+        let st = guard.as_ref()?;
+        let v = st.base.view();
+        let index = st.current(st.node_by_id(&v, id.file)?)?;
+        let r = RecordRef { generation: st.generation, slot: volume.slot, index };
+        Some(hit(st, &v, r, st.rel_path(&v, index)?))
+    }
+
     /// Direct children of an indexed folder, folders first, by name; at most `limit`.
     pub fn list_folder(&self, path: &str, limit: usize) -> Vec<Hit> {
         self.with_folder(path, |slot, st, node| {

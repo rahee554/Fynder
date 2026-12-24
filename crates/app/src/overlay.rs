@@ -18,6 +18,7 @@ use windows_platform::shell::icons::{IconKey, IconPixels};
 use crate::app::{on_ui, App};
 use crate::exec::{self, Context, Open};
 use crate::item::{self, Item, Kind};
+use crate::places;
 use crate::search::{Message, Reply, Request, Surface};
 use crate::{
     ActionItem, ExplorerBar, IconName, LauncherWindow, Modifiers, Notice, ResultRow, Status, StatusKind,
@@ -30,7 +31,8 @@ pub trait Panel: ComponentHandle + 'static {
     /// Size of the row icons in logical pixels.
     const ICON: f32;
     fn rows(&self, rows: ModelRc<ResultRow>);
-    fn updated(&self, select: i32);
+    /// `keep`: the same list again, so it stays where it was scrolled to.
+    fn updated(&self, select: usize, keep: bool);
     fn text(&self) -> SharedString;
     fn set_text(&self, text: &str, select_all: bool);
     fn selection(&self) -> usize;
@@ -54,8 +56,12 @@ macro_rules! panel {
             fn rows(&self, rows: ModelRc<ResultRow>) {
                 self.set_rows(rows);
             }
-            fn updated(&self, select: i32) {
-                self.invoke_results_updated(select);
+            fn updated(&self, select: usize, keep: bool) {
+                if keep {
+                    self.invoke_results_renewed(select as i32);
+                } else {
+                    self.invoke_results_updated(select as i32);
+                }
             }
             fn text(&self) -> SharedString {
                 self.get_query()
@@ -124,6 +130,16 @@ pub struct State {
     pub scope: Option<String>,
     pub host: Option<TypeTarget>,
     pub folder: Option<String>,
+    /// The list of places is shown; holds the text of the search to come back to.
+    pub places: Option<String>,
+    /// The Explorer window or file dialog that was in front of the launcher.
+    pub behind: Option<TypeTarget>,
+    /// Folders go to the window `behind`: the user came through the list of places.
+    pub go_there: bool,
+    /// Row to select in the next answer: its key, or its place if it is gone.
+    pub select: Option<(String, usize)>,
+    /// The rows are still those of the other list, before or after Ctrl+B.
+    pub other_list: bool,
     /// Waiting for "Cancel" or the dangerous button.
     pub confirm: Option<(Item, String)>,
     pub message: Message,
@@ -131,6 +147,57 @@ pub struct State {
     pub hold: bool,
     /// Bottom-right corner of the Explorer bar in physical pixels.
     pub anchor: (i32, i32),
+}
+
+/// What Enter, a click or Ctrl+1..9 on a row does.
+#[derive(Debug, PartialEq)]
+enum Press {
+    Open,
+    /// Once the rows for the current text are there.
+    Wait,
+    Nothing,
+}
+
+impl State {
+    fn press(&self, index: usize, selection: usize) -> Press {
+        if !matches!(self.mode, Mode::Search) || self.shown == self.asked {
+            return Press::Open;
+        }
+        // The rows still belong to the text before the last key. Unless one of them was chosen on
+        // purpose, the user means the first of the new ones.
+        match (self.other_list, index == selection) {
+            (true, false) => Press::Nothing,
+            (false, false) => Press::Open,
+            (false, true) if self.moved => Press::Open,
+            _ => Press::Wait,
+        }
+    }
+
+    /// To the list of places or back. `text`: what is in the field; gives what goes there next.
+    fn switch_places(&mut self, text: String) -> String {
+        let before = self.places.take();
+        self.go_there = before.is_none();
+        if before.is_none() {
+            self.places = Some(text);
+        }
+        // Nothing may still be about a row of the other list.
+        (self.waiting, self.confirm, self.subject, self.select) = (None, None, None, None);
+        (self.moved, self.other_list) = (false, true);
+        before.unwrap_or_default()
+    }
+
+    /// The selection moved to this row, which also counts for an answer on its way.
+    pub fn moved_to(&mut self, index: usize) {
+        self.moved = true;
+        if let (Some(select), Some(item)) = (&mut self.select, self.items.get(index)) {
+            *select = (item.key(), index);
+        }
+    }
+}
+
+/// The row for `State::select` in a new list.
+fn row_of((key, index): &(String, usize), items: &[Item]) -> usize {
+    items.iter().position(|i| i.key() == *key).unwrap_or(*index)
 }
 
 pub struct Overlay<W> {
@@ -182,10 +249,15 @@ impl<W: Panel> Overlay<W> {
     pub fn context(&self) -> Context {
         let s = self.state.borrow();
         Context {
-            // Results of the launcher open on their own, those of the bar in the window below it.
-            host: s.host.filter(|_| W::SURFACE == Surface::Bar),
+            // Results of the launcher open on their own, those of the bar and the list of places in the
+            // window below.
+            host: match W::SURFACE {
+                Surface::Bar => s.host,
+                Surface::Launcher => s.behind.filter(|_| s.go_there),
+            },
             folder: s.scope.clone().or(s.folder.clone()),
-            query: self.window.text().into(),
+            // What picks a place says nothing about searches.
+            query: if s.places.is_some() { String::new() } else { self.window.text().into() },
         }
     }
 
@@ -195,7 +267,8 @@ impl<W: Panel> Overlay<W> {
     }
 
     fn item(&self, index: usize) -> Option<Item> {
-        self.state.borrow().items.get(index).cloned()
+        let s = self.state.borrow();
+        s.items.get(index).filter(|_| !s.other_list).cloned()
     }
 
     /// Draws the current items again, for another theme or more icons.
@@ -257,6 +330,7 @@ impl App {
             s.waiting = None;
             s.confirm = None;
             s.moved = false;
+            s.select = None;
             s.mode.clone()
         };
         match mode {
@@ -265,7 +339,7 @@ impl App {
             Mode::Rename { item, .. } => {
                 let row =
                     Item::new(Kind::Prompt, format!("Rename to “{text}”"), format!("Now “{}”", item.name));
-                self.show_items(o, vec![row], Message::default());
+                self.show_items(o, vec![row], Message::default(), None);
             }
         }
     }
@@ -279,6 +353,7 @@ impl App {
                 surface: W::SURFACE,
                 seq: s.asked,
                 text: o.window.text().into(),
+                places: s.places.is_some(),
                 scope: s.scope.clone(),
                 host: s.host,
                 folder: s.folder.clone(),
@@ -289,35 +364,44 @@ impl App {
     }
 
     pub fn answered<W: Panel>(&self, o: &Overlay<W>, reply: Reply) {
-        let waiting = {
+        let (waiting, select) = {
             let mut s = o.state.borrow_mut();
             if reply.seq != s.asked || !matches!(s.mode, Mode::Search) {
                 return;
             }
             s.shown = reply.seq;
+            s.other_list = false;
             s.folder = reply.folder;
             if W::SURFACE == Surface::Launcher && s.folder.is_none() {
                 // Not an Explorer window: no need to ask it again for every key.
                 s.host = None;
             }
-            s.waiting.take()
+            let select = s.select.take().map(|at| row_of(&at, &reply.items));
+            (s.waiting.take(), select)
         };
-        self.show_items(o, reply.items, reply.message);
+        self.show_items(o, reply.items, reply.message, select);
         if W::SURFACE == Surface::Bar {
             self.bar_folder_changed();
         }
         if let Some(modifiers) = waiting {
-            self.activate(o, 0, modifiers);
+            self.activate(o, o.window.selection(), modifiers);
         }
     }
 
-    fn show_items<W: Panel>(&self, o: &Overlay<W>, items: Vec<Item>, message: Message) {
+    /// `select`: a row of the list that was there before, only renewed.
+    fn show_items<W: Panel>(
+        &self,
+        o: &Overlay<W>,
+        items: Vec<Item>,
+        message: Message,
+        select: Option<usize>,
+    ) {
         {
             let mut s = o.state.borrow_mut();
             (s.items, s.message) = (items, message);
         }
         o.redraw(self);
-        o.window.updated(0);
+        o.window.updated(select.unwrap_or(0), select.is_some());
         o.refresh_status(self);
         if W::SURFACE == Surface::Launcher {
             self.renew_preview();
@@ -328,12 +412,13 @@ impl App {
     pub fn activate<W: Panel>(&self, o: &Overlay<W>, index: usize, mods: Modifiers) {
         {
             let mut s = o.state.borrow_mut();
-            // The rows still belong to the text before the last key. Unless one of them was chosen on
-            // purpose, the user means the first of the new ones.
-            let chosen = s.moved || index != o.window.selection();
-            if matches!(s.mode, Mode::Search) && s.shown != s.asked && !chosen {
-                s.waiting = Some(mods);
-                return;
+            match s.press(index, o.window.selection()) {
+                Press::Open => {}
+                Press::Wait => {
+                    s.waiting = Some(mods);
+                    return;
+                }
+                Press::Nothing => return,
             }
         }
         let Some(item) = o.item(index) else { return };
@@ -344,6 +429,8 @@ impl App {
             return self.confirm(o, title, label, IconName::Warning, item, "open");
         }
         let how = match (mods.ctrl, mods.shift) {
+            // Has no folder to be shown in.
+            _ if item.is_drive() => Open::Default,
             (true, true) => Open::Admin,
             // Always the location, whatever Enter is set to.
             (true, false) => Open::Reveal,
@@ -354,6 +441,9 @@ impl App {
     }
 
     fn open_item<W: Panel>(&self, o: &Overlay<W>, item: Item, how: Open) {
+        if matches!(item.kind, Kind::Add(_)) {
+            return self.toggle_favorite(o, &item);
+        }
         if let Kind::Builtin { id, .. } = &item.kind {
             if exec::is_own(*id) {
                 // The settings window takes the keyboard itself.
@@ -398,8 +488,19 @@ impl App {
             let mut s = o.state.borrow_mut();
             (s.confirm, s.subject) = (None, item.clone());
         }
-        let Some(item) = item else { return };
-        o.window.offer("", exec::choices(&self.core, &item, &o.context()));
+        let Some(item) = item else { return o.window.offer("", Vec::new()) };
+        let mut choices = exec::choices(&self.core, &item, &o.context());
+        {
+            // The first favorite can not go up, the last one not down.
+            let s = o.state.borrow();
+            let can_move = |by| o.window.text().is_empty() && item::neighbor(&s.items, &item, by).is_some();
+            choices.retain(|c| match c.id.as_str() {
+                "move-up" => can_move(-1),
+                "move-down" => can_move(1),
+                _ => true,
+            });
+        }
+        o.window.offer("", choices);
     }
 
     /// An entry of the action panel.
@@ -426,10 +527,9 @@ impl App {
             "admin" => self.open_item(o, item, Open::Admin),
             "scope" => self.enter_folder(o, &item),
             "rename" => self.start_rename(o, item),
-            "favorite" => {
-                self.core.set_favorite(&item, !self.core.is_favorite(&item));
-                self.ask(o);
-            }
+            "favorite" => self.toggle_favorite(o, &item),
+            "move-up" => self.move_favorite(o, &item, -1),
+            "move-down" => self.move_favorite(o, &item, 1),
             "recycle" if !sure => {
                 let title = format!("Move “{}” to the Recycle Bin?", item.name);
                 self.confirm(o, &title, "Move to Recycle Bin", IconName::Trash, item, "recycle");
@@ -505,7 +605,7 @@ impl App {
                     return;
                 }
                 match outcome {
-                    Ok(MenuOutcome::Rename) => app.start_rename(o, item),
+                    Ok(MenuOutcome::Rename) if !item.is_drive() => app.start_rename(o, item),
                     Ok(MenuOutcome::Invoked) => app.dismiss(o, false),
                     // A click into another program closed the menu: it keeps the keyboard.
                     _ if elsewhere => app.dismiss(o, false),
@@ -560,6 +660,108 @@ impl App {
         });
     }
 
+    // ---- places and favorites -----------------------------------------------------------------
+
+    /// Ctrl+B: from the search to the list of places and back.
+    pub fn toggle_places<W: Panel>(&self, o: &Overlay<W>) {
+        let (text, open) = {
+            let mut s = o.state.borrow_mut();
+            if !matches!(s.mode, Mode::Search) {
+                return;
+            }
+            let text = s.switch_places(o.window.text().into());
+            (text, s.places.is_some())
+        };
+        o.window.close_offer();
+        if W::SURFACE == Surface::Launcher {
+            self.launcher.window.set_preview_open(false);
+        }
+        if open {
+            places::measure(&self.core);
+            self.core.look_for_drives();
+        }
+        o.window.set_text(&text, false);
+        self.scope_changed(W::SURFACE);
+        self.ask(o);
+    }
+
+    /// Drives came or went.
+    pub fn drives_changed(&self) {
+        let shown = |s: &RefCell<State>| s.borrow().places.is_some();
+        if shown(&self.launcher.state) || shown(&self.bar.state) {
+            places::measure(&self.core);
+            self.places_changed();
+        }
+    }
+
+    /// The list of places has something new, for example how much is free on a slow drive.
+    pub fn places_changed(&self) {
+        self.renew_places(&self.launcher);
+        self.renew_places(&self.bar);
+    }
+
+    fn renew_places<W: Panel>(&self, o: &Overlay<W>) {
+        let current = {
+            let s = o.state.borrow();
+            if s.places.is_none() || !matches!(s.mode, Mode::Search) {
+                return;
+            }
+            if s.shown != s.asked {
+                // The answer on its way may not know it yet. What it was to select stays.
+                drop(s);
+                return self.ask(o);
+            }
+            s.items.get(o.window.selection()).map(Item::key)
+        };
+        self.ask_and_select(o, current.unwrap_or_default());
+    }
+
+    /// Asks again and keeps the selection on this item, or on its place if it is gone.
+    fn ask_and_select<W: Panel>(&self, o: &Overlay<W>, key: String) {
+        o.state.borrow_mut().select = Some((key, o.window.selection()));
+        self.ask(o);
+    }
+
+    /// Ctrl+D.
+    pub fn favorite<W: Panel>(&self, o: &Overlay<W>, index: usize) {
+        if let Some(item) = self.settled(o, index) {
+            self.toggle_favorite(o, &item);
+        }
+    }
+
+    /// Alt+Up and Alt+Down. Not in the middle of a search: the favorites in between are not shown.
+    pub fn move_row<W: Panel>(&self, o: &Overlay<W>, index: usize, delta: i32) {
+        if !o.window.text().is_empty() {
+            return;
+        }
+        if let Some(item) = self.settled(o, index) {
+            self.move_favorite(o, &item, delta);
+        }
+    }
+
+    /// The row, unless it belongs to the text before the last key.
+    fn settled<W: Panel>(&self, o: &Overlay<W>, index: usize) -> Option<Item> {
+        let s = o.state.borrow();
+        s.items.get(index).filter(|_| s.shown == s.asked && matches!(s.mode, Mode::Search)).cloned()
+    }
+
+    fn toggle_favorite<W: Panel>(&self, o: &Overlay<W>, item: &Item) {
+        let item = if let Kind::Add(folder) = &item.kind { folder } else { item };
+        if item.is_drive() {
+            return;
+        }
+        self.core.set_favorite(item, !self.core.is_favorite(item));
+        self.ask_and_select(o, item.key());
+    }
+
+    fn move_favorite<W: Panel>(&self, o: &Overlay<W>, item: &Item, delta: i32) {
+        let other = item::neighbor(&o.state.borrow().items, item, delta).and_then(Item::id);
+        if let (Some(id), Some(to)) = (item.id(), other) {
+            self.core.move_favorite(id, to);
+            self.ask_and_select(o, item.key());
+        }
+    }
+
     // ---- scope --------------------------------------------------------------------------------
 
     /// Tab: goes into a folder, or completes the text.
@@ -576,7 +778,7 @@ impl App {
             Kind::User { command, .. } => Some(format!("{} ", command.keyword)),
             Kind::Calc { copy } => Some(copy.clone()),
             Kind::Path { .. } | Kind::App(_) => Some(item.name.clone()),
-            Kind::Web { .. } | Kind::Prompt => None,
+            Kind::Web { .. } | Kind::Add(_) | Kind::Prompt => None,
         };
         if let Some(text) = text {
             o.window.set_text(&text, false);
@@ -586,6 +788,7 @@ impl App {
 
     fn enter_folder<W: Panel>(&self, o: &Overlay<W>, item: &Item) {
         let Some(path) = item.path().and_then(|p| p.to_str()) else { return };
+        o.state.borrow_mut().places = None;
         self.set_scope(o, Some(path.to_string()));
         o.window.set_text("", false);
         self.ask(o);
@@ -612,7 +815,7 @@ impl App {
         o.window.close_offer();
         // The next text starts without the rows, icons and selection of this one.
         o.model.clear();
-        o.window.updated(0);
+        o.window.updated(0, false);
         self.after_hide();
     }
 
@@ -629,5 +832,61 @@ impl App {
         if !o.is_visible() && window::foreground() == o.hwnd() && !window::restore_foreground() {
             window::focus_desktop();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(name: &str) -> Item {
+        let path = format!("C:\\{name}").into();
+        Item::new(Kind::Path { path, id: None, is_dir: true }, name, "C:")
+    }
+
+    #[test]
+    fn keys_before_the_answer() {
+        let mut s = State { asked: 2, shown: 2, ..State::default() };
+        assert_eq!(s.press(3, 0), Press::Open);
+        s.asked = 3;
+        assert_eq!((s.press(0, 0), s.press(3, 0)), (Press::Wait, Press::Open));
+        s.moved_to(1);
+        assert_eq!(s.press(1, 1), Press::Open, "chosen on purpose");
+        // After Ctrl+B none of the old rows can be opened.
+        s.other_list = true;
+        assert_eq!((s.press(1, 1), s.press(3, 1)), (Press::Wait, Press::Nothing));
+    }
+
+    #[test]
+    fn ctrl_b_forgets_the_old_rows() {
+        let mut s = State {
+            items: vec![folder("a")],
+            subject: Some(folder("a")),
+            confirm: Some((folder("a"), "recycle".into())),
+            select: Some(("x".into(), 1)),
+            moved: true,
+            ..State::default()
+        };
+        assert_eq!(s.switch_places("report".into()), "");
+        assert!(s.subject.is_none() && s.confirm.is_none() && s.select.is_none() && !s.moved);
+        assert!(s.other_list && s.go_there && s.places.is_some());
+        s.subject = Some(folder("a"));
+        assert_eq!(s.switch_places("d".into()), "report", "the search comes back");
+        assert!(s.subject.is_none() && !s.go_there && s.places.is_none());
+    }
+
+    #[test]
+    fn the_selection_follows_its_item_or_the_user() {
+        let items = [folder("a"), folder("b"), folder("c")];
+        let mut s = State { items: items.to_vec(), ..State::default() };
+        s.moved_to(1);
+        assert_eq!(s.select, None, "a new search starts at the top");
+        s.select = Some((items[0].key(), 0));
+        s.moved_to(2);
+        let select = s.select.clone().expect("kept");
+        assert_eq!(select, (items[2].key(), 2));
+        let turned = [items[2].clone(), items[0].clone()];
+        assert_eq!(row_of(&select, &turned), 0);
+        assert_eq!(row_of(&(items[1].key(), 1), &turned), 1, "gone: the row in its place");
     }
 }

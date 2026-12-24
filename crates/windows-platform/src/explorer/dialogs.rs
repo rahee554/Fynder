@@ -3,7 +3,7 @@
 //! Save.
 use super::paths;
 use super::service::{ExplorerError, Result, Start};
-use super::shell_windows::{directory, ExplorerWindow};
+use super::shell_windows::ExplorerWindow;
 use super::window::{self, Class, Node};
 use crate::events::RawHwnd;
 use std::time::{Duration, Instant};
@@ -83,6 +83,11 @@ fn inspect(hwnd: RawHwnd) -> Option<(Kind, Vec<Node>)> {
 
 pub fn is_file_dialog(hwnd: RawHwnd) -> bool {
     inspect(hwnd).is_some()
+}
+
+/// Whether `navigate_dialog` can work: old-style dialogs have no address bar.
+pub fn can_navigate(hwnd: RawHwnd) -> bool {
+    inspect(hwnd).is_some_and(|(kind, _)| kind == Kind::Modern)
 }
 
 fn folder_of(nodes: &[Node]) -> Option<String> {
@@ -176,7 +181,7 @@ fn activate_address_bar(top: HWND, start: &Start) -> Result<()> {
         let _ = SetForegroundWindow(top);
         wait_for(Duration::from_millis(200), || (GetForegroundWindow() == top).then_some(()))
     };
-    front.ok_or(ExplorerError::Unsupported)?;
+    front.ok_or(ExplorerError::Timeout)?;
     let l = VIRTUAL_KEY(u16::from(b'L'));
     let chord = [key(VK_CONTROL, false), key(l, false), key(l, true), key(VK_CONTROL, true)];
     // SAFETY: the array and element size match.
@@ -189,9 +194,8 @@ fn activate_address_bar(top: HWND, start: &Start) -> Result<()> {
 }
 
 /// Navigates a modern file dialog through its address bar. The file name field is left as the user
-/// had it. Old-style and custom dialogs are `Unsupported`.
+/// had it. Old-style and custom dialogs are `Unsupported`. The service has checked `folder`.
 pub fn navigate_dialog(hwnd: RawHwnd, folder: &str, start: &Start) -> Result<()> {
-    let folder = directory(folder)?;
     let (kind, nodes) = inspect(hwnd).ok_or(ExplorerError::Unsupported)?;
     if kind != Kind::Modern {
         return Err(ExplorerError::Unsupported);
@@ -201,7 +205,7 @@ pub fn navigate_dialog(hwnd: RawHwnd, folder: &str, start: &Start) -> Result<()>
     if unsafe { IsHungAppWindow(top) }.as_bool() {
         return Err(ExplorerError::Timeout);
     }
-    if folder_of(&nodes).is_some_and(|f| paths::same(&f, &folder)) {
+    if folder_of(&nodes).is_some_and(|f| paths::same(&f, folder)) {
         return Ok(());
     }
     let name_field = file_name_edit(&nodes).map(|i| window::hwnd(nodes[i].hwnd));
@@ -210,7 +214,7 @@ pub fn navigate_dialog(hwnd: RawHwnd, folder: &str, start: &Start) -> Result<()>
     activate_address_bar(top, start)?;
     let edit = wait_for(Duration::from_millis(600), || focused_address_edit(top))
         .ok_or(ExplorerError::Unsupported)?;
-    let holds_folder = window::set_text(edit, &folder)
+    let holds_folder = window::set_text(edit, folder)
         && window::text(edit).is_some_and(|t| t == folder)
         && focused_address_edit(top) == Some(edit);
     if !holds_folder {
@@ -222,7 +226,7 @@ pub fn navigate_dialog(hwnd: RawHwnd, folder: &str, start: &Start) -> Result<()>
     }
     // The bar leaves edit mode once it has navigated.
     wait_for(Duration::from_millis(600), || (focused_address_edit(top) != Some(edit)).then_some(()))
-        .ok_or(ExplorerError::Unsupported)?;
+        .ok_or(ExplorerError::Timeout)?;
 
     if let (Some(field), Some(name)) = (name_field, name) {
         if window::text(field).is_some_and(|now| now != name) {

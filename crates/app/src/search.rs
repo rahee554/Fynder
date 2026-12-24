@@ -12,6 +12,7 @@ use search_core::parser::{parse, ParseContext};
 use search_core::query::{Query, Scope, TermKind};
 use search_core::usage::UsageEntry;
 use search_core::{text, CancelToken, Hit, StableId};
+use std::collections::HashSet;
 use std::sync::Arc;
 use windows_platform::events::{TypeHost, TypeTarget};
 use windows_platform::explorer::dialogs;
@@ -20,6 +21,7 @@ use windows_platform::sys;
 use crate::core::Core;
 use crate::format;
 use crate::item::{Item, Kind, APP_VOLUME};
+use crate::places;
 
 /// Rows handed to the launcher; the list scrolls.
 const MAX_ITEMS: usize = 50;
@@ -36,6 +38,8 @@ pub struct Request {
     pub surface: Surface,
     pub seq: u64,
     pub text: String,
+    /// Look through favorites, drives and recent folders instead of the index.
+    pub places: bool,
     /// Search only below this folder or drive (`E:`).
     pub scope: Option<String>,
     /// The Explorer window, dialog or desktop behind the search.
@@ -139,10 +143,16 @@ fn answer(core: &Core, mut request: Request, cancel: &CancelToken) -> Reply {
         request.folder = request.host.and_then(|h| host_folder(core, h));
     }
     let settings = core.settings();
-    let (items, message) = match request.surface {
+    let (mut items, message) = match request.surface {
+        _ if request.places => places::list(core, &request),
         Surface::Launcher => launcher(core, &settings, &request, cancel),
         Surface::Bar => bar(core, &settings, &request, cancel),
     };
+    let favorites: HashSet<StableId> =
+        core.with_history(|h| h.usage.favorites().iter().map(|e| e.id).collect());
+    for item in items.iter_mut().filter(|i| i.section != places::FAVORITES) {
+        item.favorite = item.id().is_some_and(|id| favorites.contains(&id));
+    }
     Reply { surface: request.surface, seq: request.seq, items, message, folder: request.folder }
 }
 
@@ -455,8 +465,8 @@ fn history_item(core: &Core, e: &UsageEntry) -> Option<Item> {
     if e.id.volume == APP_VOLUME {
         return core.app_by_id(e.id).map(|app| Item::from_app(&app, &[]));
     }
-    // Deleted and renamed files drop out as soon as the index knows.
-    Some(Item::from_hit(&core.engine.lookup(&e.path)?, &[]))
+    // Deleted files drop out as soon as the index knows.
+    Some(Item::from_hit(&core.locate(e)?, &[]))
 }
 
 fn suggestions(core: &Core, s: &Settings) -> (Vec<Item>, Message) {
@@ -483,7 +493,7 @@ fn suggestions(core: &Core, s: &Settings) -> (Vec<Item>, Message) {
     };
     let is_app = |e: &UsageEntry| e.id.volume == APP_VOLUME;
     let rows = s.general.max_rows as usize;
-    const SECTIONS: [&str; 4] = ["Favorites", "Recent files", "Recent folders", "Apps"];
+    const SECTIONS: [&str; 4] = [places::FAVORITES, "Recent files", "Recent folders", "Apps"];
     let mut items = payloads(compose_blank(
         vec![
             section(&favorites, Source::Favorite, SECTIONS[0], rows, |_| true),
