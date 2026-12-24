@@ -4,6 +4,7 @@ use launcher_core::commands::CommandId;
 use launcher_core::settings::{ActionScope, CustomAction as StoredAction};
 use std::path::{Path, PathBuf};
 use windows_platform::events::{TypeHost, TypeTarget};
+use windows_platform::explorer::ExplorerError;
 use windows_platform::shell::actions::{self, Action, Outcome, Target};
 use windows_platform::shell::apps;
 use windows_platform::shell::cmdline::preview_command_line;
@@ -193,18 +194,19 @@ fn open_path(core: &Core, path: &Path, is_dir: bool, context: &Context, how: Ope
         }
         (Some(h), Some(name), Open::Default) if h.host == TypeHost::Explorer && is_dir => {
             match core.explorer.navigate(h.top, name) {
-                Ok(_) => Ok(()),
+                // A slow window still gets there. A second one would be wrong.
+                Ok(_) | Err(ExplorerError::Timeout) => Ok(()),
                 Err(_) => run(Action::Open, &target).map(|_| ()),
             }
         }
         (Some(h), Some(name), Open::Reveal) if h.host == TypeHost::Explorer => {
             match core.explorer.select(h.top, name) {
-                Ok(()) => Ok(()),
+                Ok(()) | Err(ExplorerError::Timeout) => Ok(()),
                 Err(_) => run(Action::Reveal, &target).map(|_| ()),
             }
         }
         (_, Some(name), Open::Reveal) => match core.explorer.reveal(name) {
-            Ok(()) => Ok(()),
+            Ok(()) | Err(ExplorerError::Timeout) => Ok(()),
             Err(_) => run(Action::Reveal, &target).map(|_| ()),
         },
         (_, None, Open::Reveal) => run(Action::Reveal, &target).map(|_| ()),

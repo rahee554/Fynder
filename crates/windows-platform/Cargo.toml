@@ -3,6 +3,11 @@ name = "windows-platform"
 version.workspace = true
 edition.workspace = true
 
+[features]
+# For scripts/test-live.ps1 only: the keyboard hook takes keys that a program sends for typed ones.
+# Never in a build that is shipped.
+live-input = []
+
 [dependencies]
 search-core.workspace = true
 index-engine.workspace = true

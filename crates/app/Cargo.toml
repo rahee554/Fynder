@@ -3,6 +3,10 @@ name = "fynder"
 version.workspace = true
 edition.workspace = true
 
+[features]
+# For scripts/test-live.ps1 only, see windows-platform.
+live-input = ["windows-platform/live-input"]
+
 [dependencies]
 search-core.workspace = true
 index-engine.workspace = true

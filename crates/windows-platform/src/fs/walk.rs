@@ -7,7 +7,7 @@ use std::io;
 use std::os::windows::io::OwnedHandle;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, RecvTimeoutError, Sender};
 use index_engine::provider::{EntrySink, Exclusions, FileId, RawEntry, ScanOutcome, VolumeInfo};
@@ -103,6 +103,8 @@ impl Batch {
 const BATCH: usize = 4096;
 /// Full batches waiting for the consumer, at most. It is far faster than the disk.
 const IN_FLIGHT: usize = 8;
+/// Someone watches the number of items: on a slow disk it moves this often, not only per batch.
+const REPORT_EVERY: Duration = Duration::from_secs(1);
 
 /// The calling thread is in background mode (low CPU, I/O and memory priority) until dropped.
 pub(super) struct Background(bool);
@@ -292,15 +294,21 @@ impl Shared<'_> {
         let mut batch = Batch::default();
         let mut children = Vec::new();
         let mut next = None;
+        let mut sent = Instant::now();
         if let Some((job, dir)) = root {
             self.list(dir, &job, &mut class, &mut buf, &mut batch, &out, &mut children);
             next = self.done(&mut children);
         }
         loop {
-            // Hand over what is there before going idle, so progress keeps moving.
-            let idle = next.is_none() && !batch.entries.is_empty() && self.queue.lock().jobs.is_empty();
-            if idle && !self.send(&mut batch, &out) {
-                return;
+            // Hand over what is there before going idle and once a second, so progress keeps moving.
+            if !batch.entries.is_empty() {
+                let idle = next.is_none() && self.queue.lock().jobs.is_empty();
+                if idle || sent.elapsed() >= REPORT_EVERY {
+                    if !self.send(&mut batch, &out) {
+                        return;
+                    }
+                    sent = Instant::now();
+                }
             }
             let Some(job) = next.take().or_else(|| self.pop()) else {
                 break;
@@ -510,7 +518,7 @@ fn run_from(
             }
         }
         drop(tx);
-        let mut reported = 0;
+        let (mut reported, mut reported_at) = (0, Instant::now());
         while !cancel.is_cancelled() {
             match rx.recv_timeout(Duration::from_millis(10)) {
                 Ok(mut batch) => {
@@ -529,8 +537,8 @@ fn run_from(
                     count += batch.entries.len() as u64;
                     batch.clear();
                     shared.spare.lock().push(batch);
-                    if count - reported >= 50_000 {
-                        reported = count;
+                    if count - reported >= 50_000 || reported_at.elapsed() >= REPORT_EVERY {
+                        (reported, reported_at) = (count, Instant::now());
                         progress(count);
                     }
                 }

@@ -631,7 +631,10 @@ impl Core {
                 n => format!("{n} drives"),
             };
             out.busy = true;
-            out.text = format!("Indexing {place}, {} items", format::count(scanned as usize));
+            out.text = match scanned {
+                0 => format!("Indexing {place}"),
+                n => format!("Indexing {place}, {} items", format::count(n as usize)),
+            };
             if known > 0 {
                 out.progress = (scanned as f32 / known as f32).min(0.99);
             }
