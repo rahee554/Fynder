@@ -463,6 +463,9 @@ fn emit(event: PlatformEvent) {
 }
 
 fn double_ctrl() {
+    if cfg!(feature = "live-input") {
+        eprintln!("double ctrl, fullscreen {}", window::is_fullscreen_foreground());
+    }
     let excluded = hook::with_state(|s| s.config.excluded_apps.clone()).unwrap_or_default();
     // SAFETY: no preconditions.
     let foreground = unsafe { GetForegroundWindow() };
@@ -542,6 +545,9 @@ unsafe extern "system" fn foreground_proc(
     _time: u32,
 ) {
     let id = foreground.0 as isize;
+    if cfg!(feature = "live-input") {
+        eprintln!("foreground {id:x} at {_time}");
+    }
     // A queued event can be older than a capture, so ask what is in front now.
     // SAFETY: no preconditions.
     let current = unsafe { GetForegroundWindow() }.0 as isize;

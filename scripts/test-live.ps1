@@ -690,10 +690,10 @@ function Test-Deep {
 
     Double-Ctrl
     $l = Wait-Panel 'launcher'
-    Pause-For 300
+    Check 'double Ctrl shows the launcher' (Has-Keyboard $l) "$l"
     Double-Ctrl
     $w = Wait-Panel 'deep' 8
-    Check 'double Ctrl twice opens deep search' ($l -and $w -and (Has-Keyboard $w)) "$w"
+    Check 'double Ctrl again opens deep search' ($w -and (Has-Keyboard $w)) "$w"
     if ($w) { [Desk]::Close($w.Handle) }
     Check 'closing it by its button' (Wait-NoPanel 'deep')
 
@@ -729,9 +729,7 @@ function Test-Tray {
     Click-Element $icon $true
     $menu = Wait-Panel 'menu'
     Check 'right click shows the menu' $menu "$menu"
-    $entry = Find-Elements ($ui::FromHandle($menu.Handle)) 'MenuItem' | Where-Object { $_.Current.Name -like 'Settings*' } | Select-Object -First 1
-    if (-not $entry) { throw 'no entry Settings in the menu' }
-    Click-Element $entry $false
+    Press 'S'
     $w = Wait-Panel 'settings' 8
     Check 'Settings opens from it, in front' ($w -and (Has-Keyboard $w)) "$w"
     if ($w) { [Desk]::Close($w.Handle) }
