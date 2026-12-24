@@ -229,7 +229,7 @@ fn files(
     Files { hits: visible(core, hits, cancel), status: found.scope }
 }
 
-fn nothing(query: &Query, status: ScopeStatus, scanning: bool) -> Message {
+pub(crate) fn nothing(query: &Query, status: ScopeStatus, scanning: bool) -> Message {
     let place = match &query.scope {
         Scope::Drive(letter) => format!("{letter}:"),
         Scope::Dir(dir) => dir.clone(),
@@ -415,7 +415,7 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
 }
 
 /// Parser messages start with a keyword such as `size:`; those stay as typed.
-fn sentence(text: &str) -> String {
+pub(crate) fn sentence(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(c) if !text.split_whitespace().next().is_some_and(|w| w.contains(':')) => {

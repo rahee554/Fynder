@@ -1,34 +1,673 @@
 //! Deep search: the full result table. Owner: SF-13b.
-use slint::ComponentHandle;
+mod actions;
+mod model;
+mod query;
+mod selection;
+
+use index_engine::SortKey;
+use search_core::cancel::CancelSource;
+use search_core::{CancelToken, RecordRef};
+use slint::winit_030::WinitWindowAccessor;
+use slint::{
+    CloseRequestResponse, ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, Timer, TimerMode,
+    VecModel,
+};
+use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
+use windows_platform::input::window;
 use windows_platform::shell::icons::IconKey;
 
-use crate::app::Look;
+use self::model::Rows;
+use self::query::{Answer, Chip, Keep, Saved, Worker};
+use crate::app::{on_ui, Look};
 use crate::core::Core;
-use crate::DeepSearchWindow;
+use crate::overlay::hwnd_of;
+use crate::search::Message;
+use crate::{
+    format, preview, Column, DeepSearchWindow, Filter, IconName, Modifiers, Notice, Preview, Status,
+    StatusKind, Theme,
+};
+
+/// Logical size of a window that has not been resized yet.
+const SIZE: (f32, f32) = (1000.0, 640.0);
+/// The list follows changes of the index at most this often.
+const REFRESH: Duration = Duration::from_millis(700);
+/// Selected rows that are found again in a new list, unless all are selected.
+const KEEP_MAX: usize = 10_000;
+/// Above this the selection summary has no total size.
+const SIZE_MAX: usize = 100_000;
+/// Up to here the size is added up at once, above on a worker.
+const SIZE_INLINE: usize = 500;
+
+#[derive(Default)]
+struct State {
+    chips: Vec<(String, Chip, bool)>,
+    active: usize,
+    saved: Vec<Saved>,
+    scope: Option<String>,
+    sort: SortKey,
+    descending: bool,
+    /// Number of the newest request.
+    asked: u64,
+    /// A request is under way.
+    running: bool,
+    /// The request under way is for a new question: the rows on screen belong to the old one.
+    typing: bool,
+    /// Enter pressed while `typing`.
+    waiting: Option<Modifiers>,
+    /// Counts selection changes, so that a refresh does not undo one made while it ran.
+    selections: u64,
+    selections_asked: u64,
+    ran: Option<Instant>,
+    stale: bool,
+    indexing: bool,
+    message: Message,
+    previews: u64,
+    ask: Option<actions::Ask>,
+    ask_number: u64,
+    menu_open: bool,
+    /// Logical size from the last time the window was open.
+    size: Option<(f32, f32)>,
+}
 
 pub struct Deep {
     window: DeepSearchWindow,
-    #[allow(dead_code)]
     core: Arc<Core>,
+    rows: Rc<Rows>,
+    worker: Worker,
+    state: RefCell<State>,
+    refresh: Timer,
+    sizes: CancelSource,
+}
+
+fn column_key(column: Column) -> SortKey {
+    match column {
+        Column::Name => SortKey::Name,
+        Column::Folder => SortKey::Folder,
+        Column::Size => SortKey::Size,
+        Column::Modified => SortKey::Modified,
+        Column::Type => SortKey::Type,
+    }
+}
+
+/// A click on a header: sort by it (largest and newest first), then the other way round, then back to
+/// the best matches.
+fn next_sort(now: (SortKey, bool), clicked: SortKey) -> (SortKey, bool) {
+    let first = matches!(clicked, SortKey::Size | SortKey::Modified);
+    match now {
+        (key, descending) if key == clicked && descending == first => (key, !first),
+        (key, _) if key == clicked => (SortKey::Relevance, false),
+        _ => (clicked, first),
+    }
+}
+
+fn selection_text(count: usize, bytes: Option<u64>) -> String {
+    match (count, bytes) {
+        (0, _) => String::new(),
+        (n, None) => format!("{} selected", format::count(n)),
+        (n, Some(b)) => format!("{} selected, {}", format::count(n), format::size(b)),
+    }
+}
+
+/// Total of the files among `records`. `None` when there is no file or a size is unknown.
+fn total_size(core: &Core, records: &[RecordRef], cancel: &CancelToken) -> Option<u64> {
+    let mut total = None;
+    for &record in records {
+        if cancel.is_cancelled() {
+            return None;
+        }
+        let Some(hit) = core.engine.resolve(record) else { continue };
+        if !hit.is_dir() {
+            total = Some(total.unwrap_or(0u64).saturating_add(hit.size?));
+        }
+    }
+    total
 }
 
 impl Deep {
     pub fn new(core: Arc<Core>) -> Result<Rc<Deep>, slint::PlatformError> {
-        Ok(Rc::new(Deep { window: DeepSearchWindow::new()?, core }))
+        let window = DeepSearchWindow::new()?;
+        let rows = Rc::new(Rows::new(core.clone()));
+        let worker = Worker::new(core.clone(), |answer| {
+            on_ui(move |app| {
+                if let Some(d) = app.deep_ui() {
+                    d.answered(answer);
+                }
+            })
+        })
+        .map_err(|e| slint::PlatformError::from(e.to_string()))?;
+        window.set_rows(ModelRc::from(rows.clone() as Rc<dyn Model<Data = _>>));
+        let deep = Rc::new(Deep {
+            window,
+            core,
+            rows,
+            worker,
+            state: RefCell::default(),
+            refresh: Timer::default(),
+            sizes: CancelSource::default(),
+        });
+        // A missing or unreadable file means no saved searches.
+        let saved = std::fs::read_to_string(deep.saved_path()).unwrap_or_default();
+        deep.state.borrow_mut().saved = query::parse_saved(&saved);
+        deep.show_chips();
+        deep.wire();
+        Ok(deep)
     }
+
+    fn wire(self: &Rc<Self>) {
+        let w = &self.window;
+        macro_rules! on {
+            ($callback:ident, |$deep:ident $(, $arg:ident)*| $body:expr) => {{
+                let weak = Rc::downgrade(self);
+                w.$callback(move |$($arg),*| {
+                    if let Some($deep) = weak.upgrade() {
+                        $body;
+                    }
+                });
+            }};
+        }
+        let row = |i: i32| i.max(0) as usize;
+        on!(on_query_changed, |d, _text| d.submit(false));
+        on!(on_filter_chosen, |d, i| d.choose_filter(row(i)));
+        on!(on_sort_by, |d, column| d.sort_by(column));
+        on!(on_select, |d, i, ctrl, shift| d.select(|s| s.click(row(i), ctrl, shift)));
+        on!(on_select_all, |d| d.select(selection::Selection::all));
+        on!(on_activate, |d, i, mods| d.activate(row(i), mods));
+        on!(on_context_menu, |d, i, x, y| d.context_menu(row(i), x, y));
+        on!(on_command, |d, id| d.command(&id));
+        on!(on_preview_requested, |d, i| d.preview(row(i)));
+        on!(on_scope_removed, |d| d.remove_scope());
+        on!(on_save_search, |d| d.start_save());
+        on!(on_open_settings, |_d| on_ui(|app| app.open_settings(0)));
+        on!(on_prompt_accepted, |d, text| d.prompt_accepted(&text));
+        on!(on_prompt_cancelled, |d| d.prompt_cancelled());
+        on!(on_dismissed, |d| d.close());
+        let weak = Rc::downgrade(self);
+        w.window().on_close_requested(move || {
+            if let Some(d) = weak.upgrade() {
+                d.closed();
+            }
+            CloseRequestResponse::HideWindow
+        });
+    }
+
     /// Shows the window, brings it to the front and searches. `scope`: `E:` or a folder.
-    pub fn open(&self, _text: &str, _scope: Option<String>) {}
+    pub fn open(&self, text: &str, scope: Option<String>) {
+        let was_open = self.is_open();
+        // The hotkey for an open window only brings it back.
+        if !was_open || !text.is_empty() || scope.is_some() {
+            {
+                let mut s = self.state.borrow_mut();
+                s.scope = scope;
+                (s.active, s.sort, s.descending) = (0, SortKey::Relevance, false);
+            }
+            self.show_scope();
+            self.show_sort();
+            self.window.set_active_filter(0);
+            self.window.invoke_set_query(text.into(), false);
+            self.window.set_list_active(false);
+            self.submit(false);
+        }
+        if was_open {
+            window::activate(self.hwnd());
+            return self.window.invoke_prepare();
+        }
+        let size = self.state.borrow().size.unwrap_or(SIZE);
+        self.place(size);
+        if let Err(e) = self.window.show() {
+            return self.core.tell("The search window could not be opened", &e.to_string());
+        }
+        self.restyle_rows();
+        self.status_changed();
+        let weak = self.window.as_weak();
+        let shown = slint::spawn_local(async move {
+            let Some(w) = weak.upgrade() else { return };
+            // The native window is made by the event loop.
+            if w.window().winit_window().await.is_err() {
+                return;
+            }
+            on_ui(move |app| {
+                let Some(d) = app.deep_ui() else { return };
+                if d.is_open() {
+                    // Now the scale of the monitor is certain.
+                    d.place(size);
+                    d.restyle_rows();
+                    window::activate(d.hwnd());
+                    d.window.invoke_prepare();
+                }
+            });
+        });
+        if let Err(e) = shown {
+            self.core.tell("The search window could not be brought to the front", &e.to_string());
+        }
+    }
+
+    fn place(&self, (width, height): (f32, f32)) {
+        let w = self.window.window();
+        w.set_size(LogicalSize::new(width, height));
+        let Some(monitor) = window::monitor_rect_for_cursor() else { return };
+        let work = monitor.work;
+        let x = work.left + (work.right - work.left - monitor.scale(width as i32)).max(0) / 2;
+        let y = work.top + (work.bottom - work.top - monitor.scale(height as i32)).max(0) / 2;
+        w.set_position(PhysicalPosition::new(x, y));
+    }
+
+    fn hwnd(&self) -> windows_platform::events::RawHwnd {
+        hwnd_of(self.window.window())
+    }
+
     pub fn is_open(&self) -> bool {
         self.window.window().is_visible()
     }
+
+    fn close(&self) {
+        self.remember_size();
+        if let Err(e) = self.window.hide() {
+            self.core.tell("The search window could not be closed", &e.to_string());
+        }
+        self.closed();
+    }
+
+    fn remember_size(&self) {
+        let w = self.window.window();
+        let size = w.size().to_logical(w.scale_factor());
+        if size.width > 0.0 && size.height > 0.0 {
+            self.state.borrow_mut().size = Some((size.width, size.height));
+        }
+    }
+
+    /// The window is going away: stop the work and give the results back.
+    fn closed(&self) {
+        self.remember_size();
+        self.worker.cancel();
+        self.sizes.next();
+        self.refresh.stop();
+        {
+            let mut s = self.state.borrow_mut();
+            (s.running, s.typing, s.stale, s.menu_open) = (false, false, false, false);
+            (s.waiting, s.ask) = (None, None);
+            s.asked += 1;
+            s.ask_number += 1;
+            s.previews += 1;
+        }
+        self.window.invoke_close_prompt();
+        self.window.set_preview(Preview::default());
+        self.window.set_selection_summary(Default::default());
+        self.window.set_summary(Default::default());
+        self.rows.set_results(Arc::default(), Vec::new());
+        on_ui(|app| app.after_hide());
+    }
+
     pub fn restyle(&self, look: &Look) {
         look.apply(&self.window);
+        self.show_chips();
+        self.restyle_rows();
+        // The custom filters or the search switches may have changed.
+        self.index_changed();
     }
+
+    fn restyle_rows(&self) {
+        let theme = self.window.global::<Theme>();
+        let size = 16.0 * self.window.window().scale_factor() * theme.get_font_scale();
+        self.rows.style(theme.get_text_accent(), size.round() as u32);
+    }
+
+    fn saved_path(&self) -> PathBuf {
+        self.core.data.join("saved-searches.txt")
+    }
+
+    fn show_chips(&self) {
+        let settings = self.core.settings();
+        let mut s = self.state.borrow_mut();
+        s.chips = query::chips(&settings.search.custom_filters, &s.saved);
+        if s.active >= s.chips.len() {
+            s.active = 0;
+        }
+        let filters: Vec<Filter> = s
+            .chips
+            .iter()
+            .map(|(label, _, custom)| Filter { label: label.as_str().into(), custom: *custom })
+            .collect();
+        let active = s.active;
+        drop(s);
+        self.window.set_filters(ModelRc::new(VecModel::from(filters)));
+        self.window.set_active_filter(active as i32);
+    }
+
+    fn show_scope(&self) {
+        let scope = self.state.borrow().scope.clone().unwrap_or_default();
+        self.window.set_scope(format::folder_name(&scope).into());
+    }
+
+    /// The window has no column for "best match", so the name header carries the mark then.
+    fn show_sort(&self) {
+        let (sort, descending) = {
+            let s = self.state.borrow();
+            (s.sort, s.descending)
+        };
+        self.window.set_sort_column(match sort {
+            SortKey::Relevance | SortKey::Name => Column::Name,
+            SortKey::Folder => Column::Folder,
+            SortKey::Size => Column::Size,
+            SortKey::Modified => Column::Modified,
+            SortKey::Type => Column::Type,
+        });
+        self.window.set_sort_descending(descending);
+    }
+
+    fn choose_filter(&self, index: usize) {
+        let saved = {
+            let mut s = self.state.borrow_mut();
+            let Some((_, chip, _)) = s.chips.get(index) else { return };
+            match *chip {
+                // A saved search fills the field, so that it can be changed.
+                Chip::Saved(i) => {
+                    let Some(saved) = s.saved.get(i).cloned() else { return };
+                    s.scope = Some(saved.scope.clone()).filter(|x| !x.is_empty());
+                    s.active = 0;
+                    Some(saved)
+                }
+                _ => {
+                    s.active = index;
+                    None
+                }
+            }
+        };
+        if let Some(saved) = saved {
+            self.show_scope();
+            self.window.invoke_set_query(saved.query.into(), false);
+        }
+        self.window.set_active_filter(self.state.borrow().active as i32);
+        self.submit(false);
+    }
+
+    fn remove_scope(&self) {
+        self.state.borrow_mut().scope = None;
+        self.show_scope();
+        self.submit(false);
+    }
+
+    fn sort_by(&self, column: Column) {
+        {
+            let mut s = self.state.borrow_mut();
+            (s.sort, s.descending) = next_sort((s.sort, s.descending), column_key(column));
+        }
+        self.show_sort();
+        self.submit(true);
+    }
+
+    /// The selection and the current row, to be found again in the next list.
+    fn keep(&self) -> Keep {
+        let selection = self.rows.selection.borrow();
+        let mark = |row: usize| {
+            let record = self.rows.record(row)?;
+            Some((record, self.core.engine.resolve(record)?.id))
+        };
+        let mut keep = Keep { all: selection.is_all(), ..Keep::default() };
+        if !keep.all && selection.count() <= KEEP_MAX {
+            keep.marks = selection.iter().filter_map(mark).collect();
+        }
+        keep.selected = keep.marks.len();
+        let mut add = |row| {
+            let at = keep.marks.len();
+            mark(row).map(|m| {
+                keep.marks.push(m);
+                at
+            })
+        };
+        let anchor = add(selection.anchor());
+        let current = add(self.window.get_current().max(0) as usize);
+        (keep.anchor, keep.current) = (anchor, current);
+        keep
+    }
+
+    /// Searches for what the field, the scope and the chip say. `keep`: the same question again.
+    fn submit(&self, keep: bool) {
+        let keep = keep.then(|| self.keep());
+        let request = {
+            let mut s = self.state.borrow_mut();
+            s.asked += 1;
+            s.running = true;
+            if keep.is_none() {
+                s.typing = true;
+                s.waiting = None;
+            }
+            s.selections_asked = s.selections;
+            s.ran = Some(Instant::now());
+            let chip = match s.chips.get(s.active) {
+                Some((_, Chip::Token(token), _)) => Some(token.clone()),
+                _ => None,
+            };
+            query::Request {
+                seq: s.asked,
+                text: self.window.get_query().into(),
+                scope: s.scope.clone(),
+                chip,
+                sort: s.sort,
+                descending: s.descending,
+                keep,
+            }
+        };
+        self.worker.submit(request);
+    }
+
+    fn answered(&self, answer: Answer) {
+        let waiting = {
+            let mut s = self.state.borrow_mut();
+            if answer.seq != s.asked {
+                return;
+            }
+            s.running = false;
+            // Rows chosen while a refresh ran would be lost: run it again instead.
+            if answer.kept.is_some() && !s.typing && s.selections != s.selections_asked {
+                drop(s);
+                return self.index_changed();
+            }
+            s.typing = false;
+            s.message = answer.message;
+            s.waiting.take()
+        };
+        let count = answer.hits.len();
+        let current = self.window.get_current().max(0) as usize;
+        self.rows.set_results(answer.hits, answer.terms);
+        self.window.set_summary(if answer.asked {
+            let ms = answer.elapsed.as_millis().max(1);
+            format!("{} in {ms} ms", format::plural(count, "result", "results")).into()
+        } else {
+            Default::default()
+        });
+        match answer.kept {
+            Some(kept) => {
+                let now = {
+                    let mut selection = self.rows.selection.borrow_mut();
+                    if kept.all {
+                        selection.all();
+                    } else {
+                        for row in kept.selected {
+                            selection.set(row, true);
+                        }
+                    }
+                    let now = kept.current.unwrap_or(current).min(count.saturating_sub(1));
+                    selection.set_anchor(kept.anchor.unwrap_or(now));
+                    now
+                };
+                self.rows.redraw();
+                // Not `results-updated`: that would scroll back to the top.
+                self.window.set_current(i32::try_from(now).unwrap_or(i32::MAX));
+            }
+            None => self.window.invoke_results_updated(0),
+        }
+        self.show_selection();
+        self.refresh_status();
+        if self.window.get_preview_open() {
+            self.preview(self.window.get_current().max(0) as usize);
+        }
+        if let Some(mods) = waiting {
+            self.activate(0, mods);
+        }
+    }
+
+    fn select(&self, change: impl FnOnce(&mut selection::Selection)) {
+        change(&mut self.rows.selection.borrow_mut());
+        self.state.borrow_mut().selections += 1;
+        self.rows.redraw();
+        self.show_selection();
+    }
+
+    fn show_selection(&self) {
+        let cancel = self.sizes.next();
+        let count = self.rows.selection.borrow().count();
+        self.window.set_selection_summary(selection_text(count, None).into());
+        if count == 0 || count > SIZE_MAX {
+            return;
+        }
+        let hits = self.rows.hits();
+        let records: Vec<RecordRef> = {
+            let selection = self.rows.selection.borrow();
+            selection.iter().filter_map(|i| hits.get(i).map(|h| h.record)).collect()
+        };
+        if count <= SIZE_INLINE {
+            if let Some(bytes) = total_size(&self.core, &records, &cancel) {
+                self.window.set_selection_summary(selection_text(count, Some(bytes)).into());
+            }
+            return;
+        }
+        let core = self.core.clone();
+        self.core.run("sizes", move || {
+            let bytes = total_size(&core, &records, &cancel);
+            on_ui(move |app| {
+                if let Some(d) = app.deep_ui().filter(|_| !cancel.is_cancelled()) {
+                    d.window.set_selection_summary(selection_text(count, bytes).into());
+                }
+            });
+        });
+    }
+
+    fn preview(&self, row: usize) {
+        let number = {
+            let mut s = self.state.borrow_mut();
+            s.previews += 1;
+            s.previews
+        };
+        let Some(hit) = self.rows.hit(row) else {
+            return self.window.set_preview(Preview::default());
+        };
+        let item = crate::item::Item::from_hit(&hit, &[]);
+        self.window.set_preview(preview::placeholder(&item.name, &item.detail));
+        let Some(path) = item.path().cloned() else { return };
+        preview::load(&self.core, path, move |app, preview| {
+            if let Some(d) = app.deep_ui() {
+                if d.state.borrow().previews == number {
+                    d.window.set_preview(preview);
+                }
+            }
+        });
+    }
+
+    /// A remark in the footer until the next result list.
+    fn warn(&self, title: &str, detail: &str) {
+        self.state.borrow_mut().message =
+            Message { title: title.into(), detail: detail.into(), warning: true };
+        self.refresh_status();
+    }
+
+    fn refresh_status(&self) {
+        let summary = self.core.summary();
+        let s = self.state.borrow();
+        let m = &s.message;
+        let (kind, text) = match (m.warning, summary.busy) {
+            (true, _) => (StatusKind::Warning, m.title.clone()),
+            (_, true) => (StatusKind::Busy, summary.text),
+            _ if summary.warning => (StatusKind::Warning, summary.text),
+            _ => (StatusKind::Ready, summary.text),
+        };
+        let notice = Notice {
+            icon: if m.warning { IconName::Warning } else { IconName::Search },
+            title: m.title.as_str().into(),
+            detail: m.detail.as_str().into(),
+        };
+        drop(s);
+        self.window.set_notice(notice);
+        self.window.set_status(Status { kind, text: text.into(), progress: summary.progress });
+    }
+
     /// `App::summary` changed.
-    pub fn status_changed(&self) {}
+    pub fn status_changed(&self) {
+        if !self.is_open() {
+            return;
+        }
+        self.refresh_status();
+        let busy = self.core.summary().busy;
+        let changed = std::mem::replace(&mut self.state.borrow_mut().indexing, busy) != busy;
+        if changed {
+            self.index_changed();
+        }
+    }
+
     /// Files were created, renamed or removed. May come many times a second.
-    pub fn index_changed(&self) {}
-    pub fn icon_ready(&self, _key: &IconKey) {}
+    pub fn index_changed(&self) {
+        if !self.is_open() {
+            return;
+        }
+        let wait = {
+            let mut s = self.state.borrow_mut();
+            s.stale = true;
+            s.ran.map_or(Duration::ZERO, |at| REFRESH.saturating_sub(at.elapsed()))
+        };
+        if !self.refresh.running() {
+            self.later(wait.max(Duration::from_millis(1)));
+        }
+    }
+
+    fn later(&self, wait: Duration) {
+        self.refresh.start(TimerMode::SingleShot, wait, || {
+            on_ui(|app| {
+                let Some(d) = app.deep_ui() else { return };
+                let (stale, running) = {
+                    let s = d.state.borrow();
+                    (s.stale, s.running)
+                };
+                if !stale || !d.is_open() {
+                    return;
+                }
+                // A slow query must be able to finish.
+                if running {
+                    return d.later(REFRESH);
+                }
+                d.state.borrow_mut().stale = false;
+                d.submit(true);
+            })
+        });
+    }
+
+    pub fn icon_ready(&self, key: &IconKey) {
+        self.rows.icon_ready(key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_clicks_cycle_back_to_best_matches() {
+        let start = (SortKey::Relevance, false);
+        for (key, first) in [(SortKey::Name, false), (SortKey::Size, true)] {
+            let one = next_sort(start, key);
+            let two = next_sort(one, key);
+            assert_eq!((one, two), ((key, first), (key, !first)));
+            assert_eq!(next_sort(two, key), start);
+        }
+        assert_eq!(next_sort((SortKey::Name, true), SortKey::Modified), (SortKey::Modified, true));
+    }
+
+    #[test]
+    fn selection_summary() {
+        assert_eq!(selection_text(0, Some(5)), "");
+        assert_eq!(selection_text(1_200, None), "1,200 selected");
+        assert_eq!(selection_text(3, Some(4_404_019)), "3 selected, 4.2 MB");
+    }
 }
