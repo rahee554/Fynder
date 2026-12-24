@@ -245,12 +245,16 @@ pub fn adopt(current: &Settings, mut new: Settings) -> (Settings, String) {
 
     let mut waiting = 0;
     for k in &mut new.web {
-        let unchanged = current.web.iter().any(|c| {
+        let known = current.web.iter().find(|c| {
             same(&c.keyword, &k.keyword) && c.url_template == k.url_template && c.home_url == k.home_url
         });
-        if !unchanged {
-            k.enabled = false;
-            waiting += 1;
+        match known {
+            // Importing the same file twice must not switch on what waits for the user.
+            Some(c) => k.enabled &= c.enabled,
+            None => {
+                k.enabled = false;
+                waiting += 1;
+            }
         }
     }
     if waiting > 0 {
@@ -672,6 +676,11 @@ mod tests {
         let off: Vec<&str> = new.web.iter().filter(|k| !k.enabled).map(|k| k.keyword.as_str()).collect();
         assert_eq!(off, ["g", "n"]);
         assert_eq!(notes, "Settings imported. 2 new or changed web keywords are off until you turn them on.");
+        // The second time the file agrees with the settings, but nobody has turned them on.
+        let mut again = new.clone();
+        again.web.iter_mut().for_each(|k| k.enabled = true);
+        let (twice, _) = adopt(&new, again);
+        assert_eq!(twice.web, new.web);
     }
 
     #[test]

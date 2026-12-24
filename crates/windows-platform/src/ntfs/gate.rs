@@ -116,7 +116,7 @@ impl<'a> Gate<'a> {
 
     /// Checks and passes on the folders. Returns how many can not be listed, or `None` when
     /// cancelled. Folders with the same security id had the same security descriptor when the MFT was
-    /// read, and this process has one token, so two folders that open speak for all of them. If one
+    /// read, and this process has one token, so three folders that open speak for all of them. If one
     /// opens and one does not, the rights have changed since and each folder is checked. Id 0 means
     /// unknown: those folders are checked one by one.
     pub fn finish(self, check: &(impl Fn(FileId) -> Listing + Sync), cancel: &CancelToken) -> Option<u64> {
@@ -135,8 +135,15 @@ impl<'a> Gate<'a> {
         // The folders of one group that can be listed.
         let listable = |group: &Range<usize>| -> Vec<usize> {
             let members = &order[group.clone()];
+            // Neighbours are often changed together, so ask the last and the middle one early.
+            let mut sample = members.to_vec();
+            if sample.len() > 3 {
+                let last = sample.len() - 1;
+                sample.swap(1, last);
+                sample.swap(2, last / 2);
+            }
             let (mut allowed, mut refused) = (0, 0);
-            for &i in members {
+            for i in sample {
                 if cancel.is_cancelled() {
                     return Vec::new();
                 }
@@ -150,7 +157,7 @@ impl<'a> Gate<'a> {
                         |&&i: &&usize| !cancel.is_cancelled() && check(folders[i].id) == Listing::Allowed;
                     return members.iter().filter(open).copied().collect();
                 }
-                if allowed == 2 || refused == REFUSALS {
+                if allowed == 3 || refused == REFUSALS {
                     break;
                 }
             }
@@ -253,6 +260,7 @@ mod tests {
             (20, 8), // closed
             (11, 7),
             (12, 7),
+            (13, 7),
             (30, 9), // closed twice
             (31, 9),
             (40, 0), // unknown ids, each on its own
@@ -267,7 +275,10 @@ mod tests {
             let want = if [20, 30, 31, 41, 60].contains(&id) { CLOSED } else { flags::DIR };
             assert_eq!(seen[&id], want, "{id}");
         }
-        assert!(!asked.into_inner().unwrap().contains(&12), "10 and 11 answered for it");
+        assert!(
+            !asked.into_inner().unwrap().contains(&11),
+            "the first, the last and the middle one answered"
+        );
     }
 
     #[test]

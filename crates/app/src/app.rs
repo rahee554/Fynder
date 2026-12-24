@@ -70,6 +70,9 @@ pub struct App {
     number: Cell<u64>,
     summary: RefCell<Summary>,
     trim: Timer,
+    drag: Timer,
+    /// Where Fynder itself put the launcher.
+    placed: Cell<(i32, i32)>,
     /// Watches an open or save dialog for as long as it is in front.
     dialog_timer: Timer,
     dialog: Cell<RawHwnd>,
@@ -149,8 +152,14 @@ pub fn input_config(s: &Settings) -> InputConfig {
 fn wire<W: Panel>(app: &Rc<App>, o: &Overlay<W>) {
     let weak = Rc::downgrade(app);
     o.window.window().on_winit_window_event(move |_, event| {
-        if let (WindowEvent::Focused(false), Some(app)) = (event, weak.upgrade()) {
-            app.blurred(W::overlay(&app));
+        match (event, weak.upgrade()) {
+            (WindowEvent::Focused(false), Some(app)) => app.blurred(W::overlay(&app)),
+            // Dragging ends without an event, so look once the window has settled.
+            (WindowEvent::Moved(_), Some(app)) if W::SURFACE == Surface::Launcher => {
+                let settled = Duration::from_millis(500);
+                app.drag.start(TimerMode::SingleShot, settled, || on_ui(|app| app.launcher_moved()));
+            }
+            _ => {}
         }
         EventResult::Propagate
     });
@@ -215,6 +224,8 @@ impl App {
             number: Cell::new(0),
             summary: RefCell::default(),
             trim: Timer::default(),
+            drag: Timer::default(),
+            placed: Cell::default(),
             dialog_timer: Timer::default(),
             dialog: Cell::new(0),
             followed: RefCell::default(),
@@ -235,8 +246,6 @@ impl App {
         });
         let call = with.clone();
         l.on_open_deep_search(move || call(&|a| a.launcher_to_deep()));
-        let call = with.clone();
-        l.on_dragged(move || call(&|a| a.launcher_moved()));
         l.on_preview_requested(move |i| with(&|a| a.preview_row(i.max(0) as usize)));
         let with = callbacks!(&app, bar);
         app.bar.window.on_wanted_height_changed(move |_| with(&|a| a.place_bar()));
@@ -568,6 +577,7 @@ impl App {
             Some(p) => widget::corner(monitor.work, size, p),
             None => window::place_center_top(monitor.work, size.0, size.1),
         };
+        self.placed.set((x, y));
         self.launcher.window.window().set_position(PhysicalPosition::new(x, y));
     }
 
@@ -580,6 +590,9 @@ impl App {
         };
         let size = self.launcher_size(&monitor);
         let at = o.window.window().position();
+        if (at.x, at.y) == self.placed.get() {
+            return;
+        }
         let usual = window::place_center_top(monitor.work, size.0, size.1);
         let near = monitor.scale(24);
         let place = ((at.x - usual.0).abs() > near || (at.y - usual.1).abs() > near)

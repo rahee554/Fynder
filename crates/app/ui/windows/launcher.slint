@@ -46,8 +46,6 @@ export component LauncherWindow inherits Window {
     callback open-deep-search();
     /// Esc with nothing left to undo. Hide the window.
     callback dismissed();
-    /// The mouse button was released after moving the window.
-    callback dragged();
 
     // Called by Rust ----------------------------------------------------------------------------
     /// After every change of `rows`.
@@ -140,6 +138,9 @@ export component LauncherWindow inherits Window {
         + (actions-open ? max(body-h, panel.wanted-height) : preview-open ? max(body-h, 340px * Theme.font-scale) : body-h);
     forward-focus: field;
 
+    // Everything around the text field and in the footer moves the window. Rust sees where it ends up.
+    WindowMoveArea { width: root.width; height: Theme.query-height; }
+
     // Search row
     HorizontalLayout {
         x: 0;
@@ -217,6 +218,7 @@ export component LauncherWindow inherits Window {
         y: root.height - self.height;
         height: Theme.footer-height + 1px;
         background: Theme.base;
+        WindowMoveArea { }
         Edge { y: 0; }
         HorizontalLayout {
             y: 1px;

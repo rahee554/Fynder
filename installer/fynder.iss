@@ -202,8 +202,9 @@ procedure OfferDataRemoval();
 var
   Data: String;
 begin
+  { Not as administrator: that may be another account, and nobody but the user may write there. }
   Data := ExpandConstant('{localappdata}\Fynder');
-  if UninstallSilent or not DirExists(Data) then
+  if IsAdminInstallMode or UninstallSilent or not DirExists(Data) then
     exit;
   if SuppressibleMsgBox('Also delete your Fynder settings, history and search index?' + #13#10 + #13#10 +
     Data + #13#10 + #13#10 + 'Choose No to keep them for a later installation.',

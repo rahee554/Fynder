@@ -325,16 +325,29 @@ impl Core {
             self.history.lock().seen_until = format::now();
             return;
         }
+        // Only what the index knows is taken, so wait until it is there.
+        if self.summary().busy {
+            return;
+        }
         let after = self.history.lock().seen_until;
         let list = recent::list(after, 200);
         for r in &list {
-            self.record_visit(&r.path, r.opened);
+            let hit = self.engine.lookup(&r.path);
+            let mut h = self.history.lock();
+            // Cleared or switched off meanwhile.
+            if h.seen_until != after {
+                return;
+            }
+            if let Some(hit) = hit {
+                h.usage.record_visit(hit.id, &hit.path, hit.is_dir(), r.opened);
+            }
         }
         if let Some(newest) = list.iter().map(|r| r.opened).max() {
             let mut h = self.history.lock();
-            // Unless it was cleared meanwhile.
-            h.seen_until = h.seen_until.max(newest);
-            self.history_dirty.store(true, Relaxed);
+            if h.seen_until == after {
+                h.seen_until = newest;
+                self.history_dirty.store(true, Relaxed);
+            }
         }
     }
 
@@ -618,10 +631,11 @@ impl Core {
     pub fn record_open(&self, item: &Item, query: &str) {
         let Some((id, path)) = self.identity(item) else { return };
         let mut h = self.history.lock();
-        let enabled = h.usage.enabled;
-        h.usage.record_open(id, &path, item.is_dir(), query, format::now());
-        h.queries.record(query, enabled);
-        self.history_dirty.store(true, Relaxed);
+        if h.usage.enabled {
+            h.usage.record_open(id, &path, item.is_dir(), query, format::now());
+            h.queries.record(query, true);
+            self.history_dirty.store(true, Relaxed);
+        }
     }
 
     /// Only what the index knows is remembered, so nothing is read from the disk or the network.
@@ -653,6 +667,12 @@ impl Core {
     }
 
     pub fn clear_history(&self) {
+        if !self.may_save {
+            return self.tell(
+                "The history was not cleared",
+                "Another program holds the settings file. Start Fynder again.",
+            );
+        }
         {
             let mut h = self.history.lock();
             history::clear_history(&mut h);

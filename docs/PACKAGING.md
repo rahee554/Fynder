@@ -51,11 +51,12 @@ Settings > Apps > Installed apps > Fynder > Uninstall, or silently:
 
     "%LOCALAPPDATA%\Programs\Fynder\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 
-This removes the program, shortcuts and the start-with-Windows entry. An interactive uninstall asks
-whether to delete `%LOCALAPPDATA%\Fynder` too; the default is to keep it. A silent uninstall always
+This removes the program, shortcuts and the start-with-Windows entry. An interactive uninstall for
+this user asks whether to delete `%LOCALAPPDATA%\Fynder` too; the default is to keep it. A silent uninstall always
 keeps it. If Fynder can not be closed, a silent uninstall stops without removing anything.
 
-For the portable zip: turn off "start with Windows" in Fynder, quit it, delete the folder, and delete
+For the portable zip: create an empty folder `fynder-data` next to `fynder.exe` to keep settings, history
+and index there instead of in `%LOCALAPPDATA%\Fynder`. To remove it, turn off "start with Windows" in Fynder, quit it, delete the folder, and delete
 `%LOCALAPPDATA%\Fynder` if the data is not wanted.
 
 ## Virtual machine checklist (not yet run)
