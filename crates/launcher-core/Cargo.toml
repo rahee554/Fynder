@@ -1,0 +1,9 @@
+[package]
+name = "launcher-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+search-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true

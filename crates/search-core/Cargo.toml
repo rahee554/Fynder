@@ -2,3 +2,7 @@
 name = "search-core"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+memchr.workspace = true
+serde.workspace = true

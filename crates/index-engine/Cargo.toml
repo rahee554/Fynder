@@ -1,0 +1,12 @@
+[package]
+name = "index-engine"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+search-core.workspace = true
+crossbeam-channel.workspace = true
+memchr.workspace = true
+memmap2.workspace = true
+parking_lot.workspace = true
+rayon.workspace = true

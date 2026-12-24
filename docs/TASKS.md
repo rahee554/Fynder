@@ -1,9 +1,9 @@
 # Task ledger
-All tasks planned; scaffold only. Dependencies refer to integration readiness, not permission to start against agreed mocks.
+States: Planned, In progress, Merged (targeted tests pass), Verified (reviewed on a real Windows run). Dependencies refer to integration readiness, not permission to start against agreed mocks.
 
 | ID | Task | Owner | Dependencies | State |
 |---|---|---|---|---|
-| SF-01 | Contracts and workspace | coordinator | none | Planned |
+| SF-01 | Contracts and workspace | coordinator | none | Merged |
 | SF-02 | Query parser and scope routing | search-parser | 01 | Planned |
 | SF-03 | Ranking and hot cache | ranking | 01 | Planned |
 | SF-04 | Partition storage and snapshots | storage | 01 | Planned |
@@ -24,3 +24,21 @@ All tasks planned; scaffold only. Dependencies refer to integration readiness, n
 | SF-19 | Final critique and release gates | coordinator | 14–18 | Planned |
 
 For each task append owned paths, commit, test evidence, reviewer, remaining blockers. No task complete on mock-only evidence.
+
+## File ownership
+| Task | Owned paths |
+|---|---|
+| SF-01 | `Cargo.toml`, all `crates/*/Cargo.toml`, `search-core/src/{types,query,cancel,text,kinds}.rs`, `index-engine/src/provider.rs`, `windows-platform/src/{lib,events}.rs` |
+| SF-02 | `search-core/src/parser.rs` |
+| SF-03 | `search-core/src/{matcher,usage}.rs` |
+| SF-04 | `index-engine/src/*` except `provider.rs` |
+| SF-05 | `windows-platform/src/ntfs/*` |
+| SF-06 | `windows-platform/src/fs/*` |
+| SF-07, SF-08 | `app/ui/*`, `app/examples/*` |
+| SF-09 | `windows-platform/src/input/*` |
+| SF-10 | `windows-platform/src/explorer/*` |
+| SF-11 | `windows-platform/src/shell/*` |
+| SF-12 | `launcher-core/src/*` |
+| SF-13 | `app/src/*` |
+| SF-15 | `bench/src/*`, `benchmarks/*` |
+| SF-18 | `installer/*`, `scripts/*` |

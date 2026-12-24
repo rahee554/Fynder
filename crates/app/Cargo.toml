@@ -2,8 +2,22 @@
 name = "swiftfind"
 version.workspace = true
 edition.workspace = true
+
 [dependencies]
-slint = "1"
-search-core = { path = "../search-core" }
+search-core.workspace = true
+index-engine.workspace = true
+launcher-core.workspace = true
+slint = { workspace = true, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-software",
+    "raw-window-handle-06",
+    "accessibility",
+] }
+
+[target.'cfg(windows)'.dependencies]
+windows-platform.workspace = true
+
 [build-dependencies]
-slint-build = "1"
+slint-build.workspace = true

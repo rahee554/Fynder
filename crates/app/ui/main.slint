@@ -1,20 +1,4 @@
-import { LineEdit, ScrollView } from "std-widgets.slint";
 export component MainWindow inherits Window {
-    title: "SwiftFind - fixture demo";
-    width: 620px;
-    height: 360px;
-    in property <[string]> results;
-    callback search(string);
-    VerticalLayout {
-        padding: 16px;
-        spacing: 10px;
-        LineEdit { placeholder-text: "Search fixtures, e.g. E: repo"; edited(value) => { root.search(value); } }
-        Text { text: "Fixture demo — no real disk indexing"; }
-        ScrollView {
-            VerticalLayout {
-                spacing: 8px;
-                for result in root.results: Text { text: result; height: 28px; }
-            }
-        }
-    }
+    title: "SwiftFind";
+    Text { text: "UI pending: SF-07/SF-08"; }
 }
