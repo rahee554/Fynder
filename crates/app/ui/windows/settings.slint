@@ -19,6 +19,7 @@ component Section inherits VerticalLayout {
 component Setting inherits Rectangle {
     in property <string> title;
     in property <string> detail;
+    in property <bool> problem;
     in property <bool> last;
     min-height: lay.min-height;
     vertical-stretch: 0;
@@ -31,7 +32,7 @@ component Setting inherits Rectangle {
             alignment: center;
             spacing: 1px;
             Label { text: root.title; overflow: elide; }
-            if root.detail != "": Label { text: root.detail; color: Theme.text-dim; font-size: Theme.t-caption; wrap: word-wrap; }
+            if root.detail != "": Label { text: root.detail; color: root.problem ? Theme.warning : Theme.text-dim; font-size: Theme.t-caption; wrap: word-wrap; }
         }
         VerticalLayout {
             alignment: center;
@@ -328,10 +329,11 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.page == 2: VerticalLayout {
-                    Label { text: "Click a field and press the new shortcut. Delete turns it off."; color: Theme.text-dim; wrap: word-wrap; }
+                    VerticalLayout { padding-bottom: 8px; Label { text: "Click a field and press the new shortcut. Delete turns it off."; color: Theme.text-dim; wrap: word-wrap; } }
                     for h[i] in root.hotkeys: Setting {
                         title: h.label;
                         detail: h.problem != "" ? h.problem : h.detail;
+                        problem: h.problem != "";
                         last: i == root.hotkeys.length - 1;
                         KeyCapture {
                             item: h;
@@ -537,7 +539,7 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.page == 7: VerticalLayout {
-                    Label { text: "Fynder works offline. It has no account and sends nothing. File contents are never read for the index, only names, sizes and dates."; color: Theme.text-dim; wrap: word-wrap; }
+                    VerticalLayout { padding-bottom: 8px; Label { text: "Fynder works offline. It has no account and sends nothing. File contents are never read for the index, only names, sizes and dates."; color: Theme.text-dim; wrap: word-wrap; } }
                     SwitchRow { title: "Remember what I open"; detail: "Puts files that you use often higher in the results. Stored only on this PC."; on <=> root.settings.remember-history; changed => { root.changed(); } }
                     Setting {
                         title: "History";

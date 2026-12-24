@@ -19,7 +19,7 @@ export component RowIcon inherits Rectangle {
         accessible-role: none;
     }
     if source.width == 0: Icon {
-        size: root.size > 24px ? 20px : root.size - 2px;
+        size: root.size > 24px ? 20px : root.size;
         color: root.ink;
         name: kind == RowKind.folder ? IconName.folder
             : kind == RowKind.app ? IconName.app
@@ -43,7 +43,7 @@ component RowView inherits Rectangle {
     property <color> back: selected ? Theme.selection : ta.has-hover ? Theme.hover : Theme.surface;
     property <color> fg: selected ? Theme.selection-text : Theme.text;
     property <color> dim: selected ? Theme.selection-text-dim : Theme.text-dim;
-    property <length> icon-size: compact ? 20px * Theme.font-scale : 32px * Theme.font-scale;
+    property <length> icon-size: compact ? 16px * Theme.font-scale : 32px * Theme.font-scale;
     property <length> text-x: self.icon-size + (compact ? 28px : 32px);
     property <length> right: 18px + key.preferred-width + 12px + (tag.visible ? tag.width + 8px : 0px);
 
@@ -68,17 +68,6 @@ component RowView inherits Rectangle {
         vertical-alignment: bottom;
     }
 
-    ta := TouchArea {
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.up && self.has-hover) {
-                if (e.button == PointerEventButton.left) {
-                    root.clicked({ ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt });
-                } else if (e.button == PointerEventButton.right) {
-                    root.context();
-                }
-            }
-        }
-    }
     Rectangle {
         x: 6px;
         y: 1px;
@@ -167,6 +156,19 @@ component RowView inherits Rectangle {
         color: root.dim;
         font-size: Theme.t-micro;
         accessible-role: none;
+    }
+    // On top: StyledText takes the presses that hit it.
+    ta := TouchArea {
+        property <Modifiers> mods;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                self.mods = { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt };
+            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                root.context();
+            }
+        }
+        // Not fired when the button is released outside.
+        clicked => { root.clicked(self.mods); }
     }
 }
 
