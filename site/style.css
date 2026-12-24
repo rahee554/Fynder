@@ -207,6 +207,6 @@ footer p { max-width: 44rem; margin-top: 1rem; }
   .where { grid-template-columns: 1fr; } .where li { display: grid; grid-template-columns: 6.5rem 1fr; gap: 0 1rem; } .where li > * { grid-column: 2; } .where .screen { grid-area: 1 / 1 / 3 / 2; margin: .3rem 0 .5rem; } .where li > p:last-child { grid-column: 1 / -1; }
   table { table-layout: fixed; } tbody th { padding-right: .75rem; } tbody th code { white-space: normal; }
   .hints span:nth-child(2) { display: none; } .n { padding: .75rem .8rem; } }
-@media (hover: none) { .bar { bottom: 1.9rem; } .listen { display: none; } .switch .keys { display: none; } .hints { display: none; } }
+@media (hover: none) { .bar { bottom: 1.9rem; box-shadow: 0 0 0 1px var(--a-line); } .listen { display: none; } .switch .keys { display: none; } .hints { display: none; } }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 @media (forced-colors: active) { .f.on, .r.on { outline: 2px solid Highlight; } .field::after { display: none; } }
