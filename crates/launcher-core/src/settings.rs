@@ -23,6 +23,8 @@ pub const CURRENT_VERSION: u32 = 1;
 pub const MAX_FILE_BYTES: u64 = 1 << 20;
 pub const MIN_MAX_ROWS: u32 = 8;
 pub const MAX_MAX_ROWS: u32 = 12;
+pub const MIN_BAR_ROWS: u32 = 6;
+pub const MAX_BAR_ROWS: u32 = 10;
 const FORBIDDEN_NAME_CHARS: [char; 9] = ['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,18 +118,22 @@ pub struct General {
     /// `None` centres the launcher on the active monitor.
     pub launcher_position: Option<Point>,
     pub max_rows: u32,
+    /// Hide the launcher when another window is clicked.
+    pub close_on_blur: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Hotkeys {
     pub double_ctrl: bool,
+    /// Double Ctrl while the launcher is open moves the search to the deep search window.
+    pub double_ctrl_again_deep: bool,
     /// Chords such as `Ctrl+G`; empty means unbound. Empty by default: `Alt+Space` is the system menu.
     pub launcher: String,
     pub deep_search: String,
     pub quick_switch: String,
-    pub action_menu: String,
-    pub preview: String,
+    /// Opens the launcher limited to the folder shown in Explorer.
+    pub search_folder: String,
     /// Executable names where hotkeys stay silent, such as `game.exe`.
     pub excluded_apps: Vec<String>,
     pub disable_in_fullscreen: bool,
@@ -141,6 +147,8 @@ pub struct Explorer {
     pub dialogs: bool,
     pub enter_on_file: EnterOnFile,
     pub auto_quick_switch: bool,
+    /// Rows in the corner popup.
+    pub max_rows: u32,
     pub excluded_apps: Vec<String>,
 }
 
@@ -178,6 +186,11 @@ pub struct Search {
     pub custom_filters: Vec<CustomFilter>,
     pub fuzzy: bool,
     pub show_hidden: bool,
+    /// Installed applications are part of the results.
+    pub apps: bool,
+    pub calculator: bool,
+    /// Favorites, recent items and apps before anything is typed.
+    pub suggestions: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -264,6 +277,7 @@ impl Default for General {
             show_tray: true,
             launcher_position: None,
             max_rows: 10,
+            close_on_blur: true,
         }
     }
 }
@@ -272,11 +286,11 @@ impl Default for Hotkeys {
     fn default() -> Self {
         Hotkeys {
             double_ctrl: true,
+            double_ctrl_again_deep: true,
             launcher: String::new(),
             deep_search: String::new(),
             quick_switch: "Ctrl+G".into(),
-            action_menu: "Tab".into(),
-            preview: "Alt+P".into(),
+            search_folder: String::new(),
             excluded_apps: Vec::new(),
             disable_in_fullscreen: true,
         }
@@ -291,6 +305,7 @@ impl Default for Explorer {
             dialogs: true,
             enter_on_file: EnterOnFile::Open,
             auto_quick_switch: false,
+            max_rows: 8,
             excluded_apps: Vec::new(),
         }
     }
@@ -313,7 +328,14 @@ impl Default for Exclusions {
 
 impl Default for Search {
     fn default() -> Self {
-        Search { custom_filters: Vec::new(), fuzzy: true, show_hidden: false }
+        Search {
+            custom_filters: Vec::new(),
+            fuzzy: true,
+            show_hidden: false,
+            apps: true,
+            calculator: true,
+            suggestions: true,
+        }
     }
 }
 
@@ -444,10 +466,10 @@ impl Settings {
         chord(&mut h.launcher, "");
         chord(&mut h.deep_search, "");
         chord(&mut h.quick_switch, "Ctrl+G");
-        chord(&mut h.action_menu, "Tab");
-        chord(&mut h.preview, "Alt+P");
+        chord(&mut h.search_folder, "");
         sanitize_names(&mut h.excluded_apps);
 
+        self.explorer.max_rows = self.explorer.max_rows.clamp(MIN_BAR_ROWS, MAX_BAR_ROWS);
         sanitize_names(&mut self.explorer.excluded_apps);
 
         let index = &mut self.index;
@@ -817,11 +839,11 @@ mod tests {
     fn validate_resets_invalid_chords_to_defaults() {
         let mut s = Settings::default();
         s.hotkeys.quick_switch = "Ctrl+Ctrl+G".into();
-        s.hotkeys.preview = "Alt+".into();
+        s.hotkeys.search_folder = "Alt+".into();
         s.hotkeys.launcher = "Alt+Space".into();
         s.validate();
         assert_eq!(s.hotkeys.quick_switch, "Ctrl+G");
-        assert_eq!(s.hotkeys.preview, "Alt+P");
+        assert_eq!(s.hotkeys.search_folder, "");
         assert_eq!(s.hotkeys.launcher, "Alt+Space");
     }
 
