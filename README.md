@@ -25,7 +25,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/explorer-dark.png">
-    <img src="assets/screenshots/explorer-light.png" alt="A file manager window. In its bottom-right corner the Fynder bar lists matches for the typed letters, first from this folder, then from everywhere." width="860">
+    <img src="assets/screenshots/explorer-light.png" alt="A file manager window. In its bottom-right corner the Fynder bar lists matches for the typed letters, in sections from near to far." width="860">
   </picture>
 </p>
 
@@ -36,8 +36,8 @@
 
 ## Features
 
-- **Type in Explorer.** Click into a folder and type. Results open in the corner of that window, this folder first. It works on the desktop and in standard open and save dialogs too.
-- **Launcher.** Tap Ctrl twice, anywhere. Files, folders, apps, commands, web searches and sums share one list.
+- **Type in Explorer.** Click into a folder and type. Results open in the corner of that window: this folder first, then this drive, then the others. It works on the desktop and in standard open and save dialogs too.
+- **Launcher.** Tap Ctrl twice, anywhere. Files, folders, apps, commands, web searches and sums share one list. Before you type, it shows favorites, recent files, recent folders and apps.
 - **Quick Switch.** Ctrl+G moves an open or save dialog to the folder you have open in Explorer.
 - **Actions.** Open with, show in folder, copy the path, open a terminal, rename, favorites, the Windows menu, your own programs. Delete means the Recycle Bin, after a question.
 - **An index that keeps up.** Fynder follows the NTFS change journal, without administrator rights and without a service.
@@ -84,8 +84,8 @@
 
 | | |
 |---|---|
-| In the code | Launcher, Explorer bar, Quick Switch, index with live updates, search syntax, history and favorites, apps, commands, web keywords, calculator, actions, previews, tray icon, desktop search box |
-| In progress | The deep search and settings windows are drawn but not connected. Until then, settings live in [a file](https://rahee554.github.io/Fynder/docs.html#settings). The optional turbo scan is written, but its button is on the settings page |
+| In the code | Launcher, Explorer bar, Quick Switch, index with live updates, search syntax, history and favorites, apps, commands, web keywords, calculator, actions, previews, settings window, optional turbo scan, tray icon, desktop search box |
+| In progress | The deep search window is drawn but not connected |
 | Before the first release | Tests on more machines and with screen readers, security review, installer tests. The files are not code signed yet |
 | Later | ARM64 |
 
@@ -123,6 +123,7 @@ Everything combines: `E: doc: report modified:month -draft`. The [full reference
 | <kbd>→</kbd> or <kbd>Ctrl</kbd>+<kbd>O</kbd> | Actions |
 | <kbd>Tab</kbd> | Go into a folder, or complete the text |
 | <kbd>Alt</kbd>+<kbd>P</kbd> | Preview (launcher) |
+| <kbd>Ctrl</kbd>+<kbd>,</kbd> | Settings (launcher) |
 | <kbd>Esc</kbd> | Go back, then close |
 
 ## Build from source
@@ -153,7 +154,7 @@ One process per user, a native UI thread and worker threads. Each drive has its 
 ## Privacy
 
 - Everything stays on your computer. There is no account, no telemetry and no update check. A web keyword opens your browser, and only when you press Enter.
-- The index holds names, folders, sizes and dates, never the contents of files. It is in `%LOCALAPPDATA%\Fynder`, with your settings and history. History can be turned off.
+- The index holds names, folders, sizes and dates, never the contents of files. It is in `%LOCALAPPDATA%\Fynder`, with your settings and history. History holds what you open, the folders you visit in Explorer and what Windows lists as recently used. One switch turns it off.
 - Fynder uses a low-level keyboard hook for double Ctrl and for typing in Explorer. Windows shows such a hook every key press. Fynder turns keys into text only when a file list has the focus, and never logs or stores them.
 - Fynder does not load code into other programs.
 

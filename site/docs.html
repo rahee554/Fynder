@@ -88,18 +88,20 @@ cargo run --release -p fynder</code></pre></li>
 <p>On the first start, Fynder reads the names, sizes and dates in every folder you can open, on all fixed drives. It does this with your own rights, so there is no administrator prompt. You can search while it runs. The launcher shows the progress in its bottom line.</p>
 <p>After that it follows the change journal that NTFS keeps anyway. New, renamed and deleted files show up without another scan. Drives without a journal, such as exFAT, are watched for changes instead.</p>
 <p>USB and network drives are left out until you <a href="#settings">allow them</a>.</p>
-<h3>Turbo scan <span class="tag">In progress</span></h3>
+<h3>Turbo scan</h3>
 <p>As an option, Fynder can read the NTFS file table instead of walking through the folders. Windows asks for permission, a helper reads the table and then ends. Nothing keeps running with extra rights. Because that table also lists names you may not see, Fynder checks your access before it shows a result from such a drive.</p>
-<p>The scan is written, but its button is on the settings page that is not connected yet.</p>
+<p>Start it with “Scan now” on the Indexing page of <a href="#settings">the settings</a>.</p>
 <h3>Rebuild or pause</h3>
 <p>Type <code>rebuild</code> in the launcher to scan again, or <code>pause</code> and <code>resume</code>. The tray menu can pause too.</p>
 </section>
 <section id="explorer" aria-labelledby="explorer-h"><h2 id="explorer-h">In Explorer</h2>
 <p>Click into the list of files and type. The search bar opens in the bottom-right corner of the window with what you typed.</p>
 <ul class="dots">
-<li>Matches in this folder and below come first, then matches from everywhere.</li>
+<li>In a folder, matches in it and below come first, then this drive, then other drives.</li>
+<li>On the desktop, in This PC and in Home, all drives are searched alike.</li>
+<li>A place that you type, such as <code>E: report</code>, wins over the folder on screen.</li>
 <li><span class="keys"><kbd>Enter</kbd></span> opens a file. A folder opens in the same window.</li>
-<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span> selects the item in its folder.</li>
+<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span> opens the folder of the selected row and selects the item there.</li>
 <li><span class="keys"><kbd>Tab</kbd></span> on a folder searches inside it.</li>
 <li><code>mkdir name</code> and <code>touch name</code> make a folder or an empty file right here. <code>..</code> goes up one folder.</li>
 <li><span class="keys"><kbd>Esc</kbd></span> closes the bar. So does <span class="keys"><kbd>Backspace</kbd></span> when it is empty.</li>
@@ -113,7 +115,8 @@ cargo run --release -p fynder</code></pre></li>
 </section>
 <section id="launcher" aria-labelledby="launcher-h"><h2 id="launcher-h">Launcher</h2>
 <p>Tap <span class="keys"><kbd>Ctrl</kbd></span> twice. Any other key or a mouse click in between cancels it, so shortcuts such as <span class="keys"><kbd>Ctrl</kbd> + <kbd>C</kbd></span> are safe.</p>
-<p>The list mixes files, folders, installed apps, commands, web searches and sums. The best match is on top. What you open often moves up over time.</p>
+<p>The list mixes files, folders, installed apps, commands, web searches and sums. The best match is on top. What you open often and the folders you visit move up over time.</p>
+<p>Before you type, it shows your favorites, recent files, recent folders and apps.</p>
 <ul class="dots">
 <li><span class="keys"><kbd>Tab</kbd></span> on a folder limits the search to it. <span class="keys"><kbd>Backspace</kbd></span> in the empty field lifts the limit.</li>
 <li><span class="keys"><kbd>→</kbd></span> at the end of the text opens the actions of the selected row.</li>
@@ -187,6 +190,7 @@ cargo run --release -p fynder</code></pre></li>
 <tr><th scope="row"><span class="keys"><kbd>→</kbd></span> or <span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span></th><td>Actions. <span class="keys"><kbd>←</kbd></span> goes back</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Tab</kbd></span></th><td>Go into a folder, or complete the text</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span></th><td>Preview (launcher only)</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span></th><td>Settings (launcher only)</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Esc</kbd></span></th><td>Launcher: close the preview, clear the text, then close. Bar: close</td></tr>
 </tbody></table>
 <p>Double <span class="keys"><kbd>Ctrl</kbd></span> can be turned off, and other shortcuts can be set, in <a href="#settings">the settings</a>.</p>
@@ -233,8 +237,9 @@ cargo run --release -p fynder</code></pre></li>
 <p>Angles are in radians.</p>
 </section>
 <section id="settings" aria-labelledby="settings-h"><h2 id="settings-h">Settings</h2>
-<p><span class="tag">In progress</span></p>
-<p>The settings window is not connected yet. Until then, change the file <code>%LOCALAPPDATA%\Fynder\settings.json</code>:</p>
+<p>Open the settings from the tray icon, or with <span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span> in the launcher. Changes apply at once.</p>
+<h3>The settings file</h3>
+<p>Everything is kept in <code>%LOCALAPPDATA%\Fynder\settings.json</code>. To change it by hand:</p>
 <ol>
 <li>Quit Fynder from the tray icon. It may overwrite your change otherwise.</li>
 <li>Open the file in a text editor. If it does not exist, create it. You only need to write what you want to change.</li>
@@ -270,7 +275,7 @@ cargo run --release -p fynder</code></pre></li>
 <tr><th scope="row"><code>search.<wbr>apps</code></th><td><code>true</code>. Also <code>calculator</code> and <code>suggestions</code></td></tr>
 <tr><th scope="row"><code>appearance.<wbr>theme</code></th><td><code>system</code>, <code>light</code> or <code>dark</code></td></tr>
 <tr><th scope="row"><code>appearance.<wbr>font_<wbr>scale</code></th><td><code>1.0</code>, from 0.8 to 1.6</td></tr>
-<tr><th scope="row"><code>privacy.<wbr>history_<wbr>enabled</code></th><td><code>true</code></td></tr>
+<tr><th scope="row"><code>privacy.<wbr>history_<wbr>enabled</code></th><td><code>true</code>. Opened items, visited folders, past searches</td></tr>
 <tr><th scope="row"><code>widget.<wbr>enabled</code></th><td><code>false</code>. The desktop search box</td></tr>
 </tbody></table>
 </section>
@@ -278,7 +283,7 @@ cargo run --release -p fynder</code></pre></li>
 <p>Fynder keeps everything in <code>%LOCALAPPDATA%\Fynder</code>:</p>
 <table><caption>Files</caption><thead><tr><th scope="col">Name</th><th scope="col">Holds</th></tr></thead><tbody>
 <tr><th scope="row"><code>settings.<wbr>json</code></th><td>Your settings</td></tr>
-<tr><th scope="row"><code>history.<wbr>json</code></th><td>What you opened, recent searches and favorites</td></tr>
+<tr><th scope="row"><code>history.<wbr>json</code></th><td>What you opened, visited folders, recent searches and favorites</td></tr>
 <tr><th scope="row"><code>index\</code></th><td>The index, for each drive</td></tr>
 </tbody></table>
 <p>To start fresh, quit Fynder and delete the folder. Your files are not affected. To use another folder, set the environment variable <code>FYNDER_DATA</code> before you start Fynder.</p>

@@ -43,19 +43,19 @@
 <main id="main">
   <section class="wrap feat wide" id="explorer" aria-labelledby="explorer-h">
     <div class="side"><h2 id="explorer-h">Type in Explorer</h2>
-      <p>Click into a folder and type. The bar opens in the bottom-right corner of that window. Matches from this folder and everything below it come first, then the rest of your drives.</p>
+      <p>Click into a folder and type. The bar opens in the bottom-right corner of that window. Matches from this folder and everything below it come first, then this drive, then the others. On the desktop, in This PC and in Home, all drives are searched alike.</p>
       <p>Enter opens a file. On a folder it takes the same window there. <span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span> shows the item in its folder.</p>
       <p>It works on the desktop and in standard open and save dialogs too. In a dialog, Enter puts the file name in, and you still press Open yourself.</p>
     </div>
-    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/explorer-dark.png"><img src="img/shots/explorer-light.png" width="900" height="560" alt="A file manager window with the Fynder bar in its bottom-right corner, listing matches for rep in this folder and everywhere."></picture><figcaption>The window behind the bar is a drawing. File names in the pictures are made up.</figcaption></figure></div>
+    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/explorer-dark.png"><img src="img/shots/explorer-light.png" width="900" height="560" alt="A file manager window with the Fynder bar in its bottom-right corner, listing matches for rep in sections from near to far."></picture><figcaption>The window behind the bar is a drawing. File names in the pictures are made up.</figcaption></figure></div>
   </section>
   <section class="wrap feat" id="launcher" aria-labelledby="launcher-h">
     <div class="side"><h2 id="launcher-h">The launcher</h2>
       <p>Tap <span class="keys"><kbd>Ctrl</kbd></span> twice, anywhere. Files, folders, apps, commands, web searches and sums share one list.</p>
       <p>Part of a name is enough. So are the first letters of its words: <code>qrep</code> finds “Quarterly report”. The letters that matched are marked.</p>
-      <p>Before you type, it lists your favorites, what you opened last and your apps. <span class="keys"><kbd>Tab</kbd></span> on a folder limits the search to it.</p>
+      <p>Before you type, it lists your favorites, recent files, recent folders and apps. <span class="keys"><kbd>Tab</kbd></span> on a folder limits the search to it.</p>
     </div>
-    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-dark.png"><img src="img/shots/launcher-light.png" width="640" height="454" alt="The launcher with results for report, matching letters in colour." loading="lazy" decoding="async"></picture></figure><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-start-dark.png"><img src="img/shots/launcher-start-light.png" width="640" height="494" alt="The empty launcher with sections for favorites, recent files and apps." loading="lazy" decoding="async"></picture><figcaption>Before anything is typed.</figcaption></figure></div>
+    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-dark.png"><img src="img/shots/launcher-light.png" width="640" height="454" alt="The launcher with results for report, matching letters in colour." loading="lazy" decoding="async"></picture></figure><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-start-dark.png"><img src="img/shots/launcher-start-light.png" width="640" height="558" alt="The empty launcher with sections for favorites, recent items and apps." loading="lazy" decoding="async"></picture><figcaption>Before anything is typed.</figcaption></figure></div>
   </section>
   <section class="wrap feat" id="actions" aria-labelledby="actions-h">
     <div class="side"><h2 id="actions-h">Actions</h2>
@@ -63,14 +63,14 @@
       <p>Delete always means the Recycle Bin, and Fynder asks first.</p>
       <p>You can add your own actions: a program and its arguments, with <code>{path}</code> where the file goes.</p>
     </div>
-    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-actions-dark.png"><img src="img/shots/launcher-actions-light.png" width="640" height="396" alt="Results on the left, the list of actions for the selected folder on the right." loading="lazy" decoding="async"></picture></figure></div>
+    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-actions-dark.png"><img src="img/shots/launcher-actions-light.png" width="640" height="408" alt="Results on the left, the list of actions for the selected folder on the right." loading="lazy" decoding="async"></picture></figure></div>
   </section>
   <section class="wrap feat" id="preview" aria-labelledby="preview-h">
     <div class="side"><h2 id="preview-h">Preview</h2>
       <p><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span> in the launcher shows a picture, the start of a text file or the contents of a folder, with size and dates.</p>
       <p>Previews are made only when you ask. Fynder does not load third-party preview handlers, and does not download files that are only online.</p>
     </div>
-    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-preview-dark.png"><img src="img/shots/launcher-preview-light.png" width="640" height="460" alt="The launcher with a preview of a document beside the results." loading="lazy" decoding="async"></picture></figure></div>
+    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-preview-dark.png"><img src="img/shots/launcher-preview-light.png" width="640" height="454" alt="The launcher with a preview of a document beside the results." loading="lazy" decoding="async"></picture></figure></div>
   </section>
   <section class="wrap feat" id="calculator" aria-labelledby="calculator-h">
     <div class="side"><h2 id="calculator-h">Sums, commands, web</h2>
@@ -78,7 +78,7 @@
       <p><code>lock</code>, <code>terminal</code> or <code>taskmgr</code> run a command. Shut down, restart and sign out ask first.</p>
       <p><code>gh slint</code> searches GitHub in your browser. There are keywords for common sites, and you can add your own. <a href="docs.html#commands">All commands and keywords</a>.</p>
     </div>
-    <div class="pics"><figure class="shot"><img src="img/shots/calculator-dark.png" width="640" height="196" alt="The launcher showing 57.6 as the result of 12% * 480, with a web search below it." loading="lazy" decoding="async"></figure></div>
+    <div class="pics"><figure class="shot"><img src="img/shots/calculator-dark.png" width="640" height="190" alt="The launcher showing 57.6 as the result of 12% * 480, with a web search below it." loading="lazy" decoding="async"></figure></div>
   </section>
   <section class="wrap" id="quick-switch" aria-labelledby="qs-h">
     <div class="note">
@@ -95,11 +95,11 @@
     <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/deep-search-dark.png"><img src="img/shots/deep-search-light.png" width="960" height="620" alt="The deep search window: filter buttons, a table with name, folder, size and date, and a preview pane." loading="lazy" decoding="async"></picture></figure></div>
   </section>
   <section class="wrap feat" id="settings" aria-labelledby="settings-h">
-    <div class="side"><h2 id="settings-h">Settings</h2><span class="tag">In progress</span>
+    <div class="side"><h2 id="settings-h">Settings</h2>
       <p>Pick the drives to index, leave folders out, change shortcuts, colours and text size.</p>
-      <p>This window is drawn but not connected yet. Until it is, you can change the same things in <a href="docs.html#settings">the settings file</a>.</p>
+      <p>Everything applies at once. The settings are kept in <a href="docs.html#settings">a file</a> that you can copy to another computer.</p>
     </div>
-    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-indexing-dark.png"><img src="img/shots/settings-indexing-light.png" width="820" height="860" alt="The Indexing page with a list of drives, extra folders and exclusions." loading="lazy" decoding="async"></picture><figcaption>Indexing, with sample drives.</figcaption></figure><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-hotkeys-dark.png"><img src="img/shots/settings-hotkeys-light.png" width="820" height="600" alt="The Hotkeys page." loading="lazy" decoding="async"></picture><figcaption>Hotkeys. The shortcuts shown are examples, not the defaults.</figcaption></figure><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-appearance-dark.png"><img src="img/shots/settings-appearance-light.png" width="820" height="600" alt="The Appearance page with theme, accent and text size." loading="lazy" decoding="async"></picture><figcaption>Appearance.</figcaption></figure></div>
+    <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-indexing-dark.png"><img src="img/shots/settings-indexing-light.png" width="820" height="820" alt="The Indexing page with a list of drives, extra folders and exclusions." loading="lazy" decoding="async"></picture><figcaption>Indexing, with sample drives.</figcaption></figure><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-hotkeys-dark.png"><img src="img/shots/settings-hotkeys-light.png" width="820" height="600" alt="The Hotkeys page." loading="lazy" decoding="async"></picture><figcaption>Hotkeys. The shortcuts shown are examples, not the defaults.</figcaption></figure><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-appearance-dark.png"><img src="img/shots/settings-appearance-light.png" width="820" height="600" alt="The Appearance page with theme, accent and text size." loading="lazy" decoding="async"></picture><figcaption>Appearance.</figcaption></figure></div>
   </section>
   <section class="wrap feat" id="access" aria-labelledby="access-h">
     <div class="side"><h2 id="access-h">Made for the keyboard</h2>
@@ -107,7 +107,7 @@
       <p>Fynder follows the light and dark mode, the accent colour and the contrast themes of Windows. Text can be made larger on top of the display scale.</p>
       <p>Rows and controls carry names and roles for screen readers. This is not yet tested with a real one. If you use one, <a href="https://github.com/rahee554/Fynder/issues">your report</a> would help a lot.</p>
     </div>
-    <div class="pics"><figure class="shot"><img src="img/shots/contrast-theme.png" width="640" height="328" alt="The launcher in a Windows contrast theme: black background, matches in bold and underlined." loading="lazy" decoding="async"><figcaption>In a Windows contrast theme.</figcaption></figure></div>
+    <div class="pics"><figure class="shot"><img src="img/shots/contrast-theme.png" width="640" height="322" alt="The launcher in a Windows contrast theme: black background, matches in bold and underlined." loading="lazy" decoding="async"><figcaption>In a Windows contrast theme.</figcaption></figure></div>
   </section>
   <section class="wrap" id="more" aria-labelledby="more-h">
     <h2 id="more-h">And the small things</h2>

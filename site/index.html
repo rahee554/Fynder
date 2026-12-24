@@ -100,7 +100,7 @@
           <svg viewBox="0 0 160 100" class="screen" aria-hidden="true"><path class="s0" d="M0 0H160V100H0Z"/><path class="s1" d="M20 14H140V86H20Z"/><path class="s2" d="M20 14H140V22H20ZM28 30H60V34H28ZM28 40H72V44H28ZM28 50H54V54H28ZM28 60H66V64H28Z"/><path class="hit" d="M88 58H140V86H88Z"/></svg>
           <h3>In File Explorer</h3>
           <p class="how">Start typing</p>
-          <p>Type while a file list has the focus. Results open in the bottom-right corner of that window, this folder first. Enter opens a file, or takes the same window to a folder.</p>
+          <p>Type while a file list has the focus. Results open in the bottom-right corner of that window: this folder first, then this drive, then the others. Enter opens a file, or takes the same window to a folder.</p>
         </li>
         <li>
           <svg viewBox="0 0 160 100" class="screen" aria-hidden="true"><path class="s0" d="M0 0H160V100H0Z"/><path class="hit" d="M40 24H120V60H40Z"/></svg>
@@ -160,10 +160,10 @@
     <div class="wrap">
       <h2 id="look-h">What it looks like</h2>
       <p class="intro">These are pictures of the real interface, drawn off screen by its own code. File names in the pictures are made up.</p>
-      <figure class="shot mid"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/explorer-dark.png"><img src="img/shots/explorer-light.png" width="900" height="560" alt="A file manager window. In its bottom-right corner the Fynder bar lists matches for rep, first from this folder, then from everywhere." loading="lazy" decoding="async"></picture><figcaption>Typing “rep” in a folder. The window behind the bar is a drawing.</figcaption></figure>
+      <figure class="shot mid"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/explorer-dark.png"><img src="img/shots/explorer-light.png" width="900" height="560" alt="A file manager window. In its bottom-right corner the Fynder bar lists matches for rep, in sections from near to far." loading="lazy" decoding="async"></picture><figcaption>Typing “rep” in a folder. The window behind the bar is a drawing.</figcaption></figure>
       <div class="pair">
         <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-dark.png"><img src="img/shots/launcher-light.png" width="640" height="454" alt="The launcher with eight results for report. The matching letters are highlighted." loading="lazy" decoding="async"></picture><figcaption>The launcher, opened with two taps of Ctrl.</figcaption></figure>
-        <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-actions-dark.png"><img src="img/shots/launcher-actions-light.png" width="640" height="396" alt="The launcher with a list of actions beside the results: open, show in folder, open with, copy, terminal, favorites, recycle bin." loading="lazy" decoding="async"></picture><figcaption>The actions of a result.</figcaption></figure>
+        <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-actions-dark.png"><img src="img/shots/launcher-actions-light.png" width="640" height="408" alt="The launcher with a list of actions beside the results: open, show in folder, open with, copy, terminal, favorites, recycle bin." loading="lazy" decoding="async"></picture><figcaption>The actions of a result.</figcaption></figure>
       </div>
       <p class="more"><a href="features.html">All features, with pictures</a></p>
     </div>
@@ -202,7 +202,7 @@
     <dl class="plain">
       <dt>What it stores</dt><dd>Names, folders, sizes and dates. The index never holds the contents of a file.</dd>
       <dt>What it reads as you type</dt><dd>Letters typed into a file list in Explorer, on the desktop or in a file dialog. Other typing passes by. It is not stored or logged.</dd>
-      <dt>What it remembers</dt><dd>What you open and the search that led to it, so that it ranks higher next time. Turn history off and that record is deleted.</dd>
+      <dt>What it remembers</dt><dd>What you open, the search that led to it and the folders you visit, so that they rank higher next time. Turn history off and that record is deleted.</dd>
       <dt>What goes online</dt><dd>Nothing by itself. A web keyword hands the search to your browser when you press Enter.</dd>
     </dl>
   </section>
@@ -215,14 +215,13 @@
         <div><h3>In the code</h3><ul class="list">
           <li>Launcher, Explorer bar and Quick Switch</li>
           <li>Index with live updates, search syntax, history</li>
+          <li>Settings window, optional turbo scan</li>
           <li>Apps, commands, web keywords, calculator</li>
           <li>Actions, previews, favorites</li>
           <li>Tray icon and desktop search box</li>
         </ul></div>
         <div><h3>In progress</h3><ul class="list">
           <li>Deep search window: drawn, not yet connected</li>
-          <li>Settings window: drawn, not yet connected. Until then, settings live in <a href="docs.html#settings">a file</a></li>
-          <li>Turbo scan: written, its button comes with the settings</li>
         </ul></div>
         <div><h3>Before the first release</h3><ul class="list">
           <li>Tests on more machines, and with screen readers</li>
