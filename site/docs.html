@@ -133,7 +133,7 @@ cargo run --release -p fynder</code></pre></li>
 <ul class="dots">
 <li>Click a column to sort by it.</li>
 <li><span class="keys"><kbd>Ctrl</kbd> + <kbd>1</kbd></span> to <span class="keys"><kbd>9</kbd></span> picks a filter, such as Folders or Pictures.</li>
-<li>Select several rows with <span class="keys"><kbd>Shift</kbd></span> and <span class="keys"><kbd>Ctrl</kbd></span>, then press <span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span> for the actions.</li>
+<li>Select several rows with <span class="keys"><kbd>Shift</kbd></span> and <span class="keys"><kbd>Ctrl</kbd></span>, then press <span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span> for the Windows menu.</li>
 <li><span class="keys"><kbd>Ctrl</kbd> + <kbd>S</kbd></span> saves the search as a filter.</li>
 </ul>
 </section>
@@ -203,7 +203,7 @@ cargo run --release -p fynder</code></pre></li>
 <p>Double <span class="keys"><kbd>Ctrl</kbd></span> can be turned off, and other shortcuts can be set, in <a href="#settings">the settings</a>.</p>
 </section>
 <section id="commands" aria-labelledby="commands-h"><h2 id="commands-h">Commands and web</h2>
-<p>Type the word and press Enter. Finding a command by its title works too, for example “recycle bin”.</p>
+<p>Type the word in the launcher and press Enter. Finding a command by its title works too, for example “recycle bin”. In the Explorer bar only <code>mkdir</code>, <code>touch</code> and <code>..</code> work. Web keywords and sums are for the launcher.</p>
 <table><caption>Commands</caption><thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead><tbody>
 <tr><th scope="row"><code>cmd</code> <code>psh</code> <code>terminal</code></th><td>Command prompt, PowerShell, Windows Terminal, in the Explorer folder if there is one</td></tr>
 <tr><th scope="row"><code>cmda</code> <code>psha</code></th><td>Command prompt or PowerShell as administrator. Windows asks first</td></tr>
@@ -257,11 +257,14 @@ cargo run --release -p fynder</code></pre></li>
   "index": {
     "removable_allowed": true,
     "extra_folders": ["\\\\server\\share"],
-    "exclusions": { "paths": ["D:\\Scratch"], "names": ["node_modules"] }
+    "exclusions": {
+      "paths": ["D:\\Scratch"],
+      "names": ["$Recycle.Bin", "System Volume Information", "node_modules"]
+    }
   },
   "appearance": { "theme": "dark", "font_scale": 1.1 }
 }</code></pre>
-<p>A backslash is written twice in this file. If the file can not be read, Fynder moves it aside as <code>settings.corrupt-1.json</code> and starts with the defaults.</p>
+<p>A backslash is written twice in this file. A list that you write replaces the default one, so the example keeps the two names that are left out by default. If the file can not be read, Fynder moves it aside as <code>settings.corrupt-1.json</code> and starts with the defaults.</p>
 <table><caption>The settings you are most likely to want</caption><thead><tr><th scope="col">Name</th><th scope="col">Default and meaning</th></tr></thead><tbody>
 <tr><th scope="row"><code>general.<wbr>max_<wbr>rows</code></th><td><code>10</code>. Rows in the launcher, 8 to 12</td></tr>
 <tr><th scope="row"><code>general.<wbr>close_<wbr>on_<wbr>blur</code></th><td><code>true</code>. Close when you click elsewhere</td></tr>
@@ -287,10 +290,11 @@ cargo run --release -p fynder</code></pre></li>
 </tbody></table>
 </section>
 <section id="data" aria-labelledby="data-h"><h2 id="data-h">Data folder</h2>
-<p>Fynder keeps everything in <code>%LOCALAPPDATA%\Fynder</code>:</p>
+<p>Fynder keeps everything in <code>%LOCALAPPDATA%\Fynder</code>. The portable version uses its <code>fynder-data</code> folder next to the program.</p>
 <table><caption>Files</caption><thead><tr><th scope="col">Name</th><th scope="col">Holds</th></tr></thead><tbody>
 <tr><th scope="row"><code>settings.<wbr>json</code></th><td>Your settings</td></tr>
 <tr><th scope="row"><code>history.<wbr>json</code></th><td>What you opened, visited folders, recent searches and favorites</td></tr>
+<tr><th scope="row"><code>saved-<wbr>searches.<wbr>txt</code></th><td>Searches you saved in deep search</td></tr>
 <tr><th scope="row"><code>index\</code></th><td>The index, for each drive</td></tr>
 </tbody></table>
 <p>To start fresh, quit Fynder and delete the folder. Your files are not affected. To use another folder, set the environment variable <code>FYNDER_DATA</code> before you start Fynder.</p>

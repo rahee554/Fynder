@@ -6,7 +6,7 @@
 
 # Security policy
 
-Fynder is pre-release, so there are no supported releases yet.
+Fynder is at version 0.1, a first public preview.
 
 ## Reporting a vulnerability
 
@@ -14,7 +14,7 @@ Please do not open a public issue for a security problem. Report it privately:
 
 1. Open the repository's **Security** tab on GitHub.
 2. Choose **Report a vulnerability**. This uses GitHub private vulnerability reporting.
-3. Describe the problem, the Windows build and the Fynder commit, and the steps to reproduce it. A small test file or script is ideal. Use fixtures or a virtual machine, not files you care about.
+3. Describe the problem, the Windows build, the Fynder version or commit, and the steps to reproduce it. A small test file or script is ideal. Use fixtures or a virtual machine, not files you care about.
 
 We will acknowledge the report and discuss it with you in the private advisory, and credit you there if you wish.
 
@@ -23,7 +23,7 @@ We will acknowledge the report and discuss it with you in the private advisory, 
 In scope:
 
 - The keyboard hook and any code that reads keyboard or focus state.
-- The elevated helper, if and when it exists, and its named pipe.
+- The elevated helper of the turbo scan and its named pipes.
 - The index files: how they are read, validated and stored.
 - Custom commands and action templates, including argument handling and confirmation.
 - Handling of file names, shortcuts, queries and network results, which are all treated as untrusted.

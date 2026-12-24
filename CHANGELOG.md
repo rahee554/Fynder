@@ -21,7 +21,7 @@ The first public version. It is a preview: the main features work, and reports f
 - Launcher with two taps of Ctrl: files, folders, apps, commands, web searches, sums and units in one list.
 - Type in a File Explorer window, on the desktop or in an open or save dialog, and results appear in the corner of that window: this folder first, then this drive, then all others.
 - Deep search window with a sortable table, filters, preview, multiple selection and saved searches.
-- First letters (`qrep` for “Quarterly report”), small typing mistakes, phrases, exclusions, `ext:`, `size:`, `modified:`, file kinds, a drive or a folder as the scope.
+- First letters (`qrep` for “Quarterly report”), a left out letter, phrases, exclusions, `ext:`, `size:`, `modified:`, file kinds, a drive or a folder as the scope.
 - Files you opened and folders you visited rank higher. One switch turns that off and clears it.
 
 ### Working with results
@@ -29,7 +29,7 @@ The first public version. It is a preview: the main features work, and reports f
 - Enter opens, Ctrl+Enter shows the file in its folder, Ctrl+1 to 9 opens a result directly.
 - Actions: open with, copy file or path, rename, terminal here, recycle, run as administrator, properties, the Windows menu, and your own commands.
 - Quick Switch: Ctrl+G takes an open or save dialog to the folder that is open in Explorer.
-- Preview of pictures, text and documents.
+- Preview of pictures, text files and folder contents.
 
 ### Index
 
