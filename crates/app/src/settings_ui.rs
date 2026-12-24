@@ -485,15 +485,11 @@ impl SettingsUi {
                 }
             })?;
             later(move |app, ui| {
-                let (new, dropped) = model::adopt(&ui.core.settings(), imported);
+                let (new, notes) = model::adopt(&ui.core.settings(), imported);
                 app.change_settings(|s| *s = new);
                 ui.rejected.take();
                 ui.fill_hotkeys(app);
-                ui.say(if dropped {
-                    "Settings imported. Network folders were left out, add them on the Indexing page."
-                } else {
-                    "Settings imported. Custom commands from the file are turned off."
-                });
+                ui.say(&notes);
             });
             Ok(())
         });

@@ -1,7 +1,7 @@
 //! What the settings window shows and does with `Settings`, without any window.
 use launcher_core::commands::BUILTINS;
 use launcher_core::settings::{valid_chord, EnterOnFile, Rgb, Settings, Theme, UserCommand};
-use launcher_core::web::{WebKeyword, QUERY_PLACEHOLDER};
+use launcher_core::web::{host, WebKeyword, QUERY_PLACEHOLDER};
 use slint::platform::Key;
 use windows_platform::input::Hotkey;
 
@@ -209,16 +209,58 @@ pub fn remove_program(s: &mut Settings, index: usize) {
     s.explorer.excluded_apps.retain(|n| !same(n, &name));
 }
 
-/// What an imported file may change. Drive switches are keyed to this PC, so they stay. Network
-/// folders are only kept if they were there before, so that a file can not make Fynder connect
-/// somewhere. True: some were left out.
-pub fn adopt(current: &Settings, mut new: Settings) -> (Settings, bool) {
+/// What an imported file may change, and a text that says what it may not. A file can not record
+/// more than before (history, exclusions), start Fynder with Windows, make it connect to a network
+/// folder or send a web search somewhere new without the user turning that on.
+pub fn adopt(current: &Settings, mut new: Settings) -> (Settings, String) {
+    let mut notes = vec!["Settings imported.".to_string()];
+    // Drive switches are keyed to this PC.
     new.index.volumes = current.index.volumes.clone();
+
     let count = new.index.extra_folders.len();
     let known = &current.index.extra_folders;
     new.index.extra_folders.retain(|f| !is_network(f) || known.iter().any(|k| same(k, f)));
-    let dropped = new.index.extra_folders.len() != count;
-    (new, dropped)
+    if new.index.extra_folders.len() != count {
+        notes.push("Network folders were left out.".to_string());
+    }
+
+    // Current entries first, so that a full list never loses one of them.
+    let union = |old: &[String], new: &[String]| {
+        let mut all = old.to_vec();
+        all.extend(new.iter().filter(|n| !old.iter().any(|o| same(o, n))).cloned());
+        all
+    };
+    let (old, imported) = (&current.index.exclusions, &mut new.index.exclusions);
+    imported.paths = union(&old.paths, &imported.paths);
+    imported.names = union(&old.names, &imported.names);
+
+    if new.privacy != current.privacy {
+        new.privacy = current.privacy.clone();
+        notes.push("Your history setting was kept.".to_string());
+    }
+    if new.general.start_with_windows != current.general.start_with_windows {
+        new.general.start_with_windows = current.general.start_with_windows;
+        notes.push("Start with Windows was not changed.".to_string());
+    }
+
+    let mut waiting = 0;
+    for k in &mut new.web {
+        let unchanged = current.web.iter().any(|c| {
+            same(&c.keyword, &k.keyword) && c.url_template == k.url_template && c.home_url == k.home_url
+        });
+        if !unchanged {
+            k.enabled = false;
+            waiting += 1;
+        }
+    }
+    if waiting > 0 {
+        let what = if waiting == 1 { "web keyword is" } else { "web keywords are" };
+        notes.push(format!("{waiting} new or changed {what} off until you turn them on."));
+    }
+    if !new.commands.user.is_empty() || !new.actions.is_empty() {
+        notes.push("Custom commands are off until you turn them on.".to_string());
+    }
+    (new, notes.join(" "))
 }
 
 // Hotkeys -------------------------------------------------------------------------------------------
@@ -327,20 +369,26 @@ pub fn chord(key: &str, mods: &HotkeyModifiers) -> Result<String, &'static str> 
 
 // Keywords ------------------------------------------------------------------------------------------
 
+fn address(k: &WebKeyword) -> &str {
+    match &k.home_url {
+        Some(home) if k.url_template.is_empty() => home,
+        _ => &k.url_template,
+    }
+}
+
+/// Shown after the name, so that a name from a file can not hide where the keyword leads.
+fn host_tag(k: &WebKeyword) -> String {
+    format!(" ({})", host(address(k)))
+}
+
 /// Web keywords first, then the user's commands. Row indices of the window follow this order.
 pub fn keyword_rows(s: &Settings) -> Vec<KeywordRow> {
-    let web = s.web.iter().map(|k| {
-        let target = match &k.home_url {
-            Some(home) if k.url_template.is_empty() => home,
-            _ => &k.url_template,
-        };
-        KeywordRow {
-            keyword: k.keyword.as_str().into(),
-            name: k.name.as_str().into(),
-            target: target.as_str().into(),
-            web: true,
-            enabled: k.enabled,
-        }
+    let web = s.web.iter().map(|k| KeywordRow {
+        keyword: k.keyword.as_str().into(),
+        name: format!("{}{}", k.name, host_tag(k)).into(),
+        target: address(k).into(),
+        web: true,
+        enabled: k.enabled,
     });
     let commands = s.commands.user.iter().map(|c| KeywordRow {
         keyword: c.keyword.as_str().into(),
@@ -370,6 +418,9 @@ pub fn save_keyword(
     let (keyword, name, target) = (keyword.trim(), name.trim(), target.trim());
     let webs = s.web.len();
     let old = usize::try_from(index).ok().filter(|&i| i < webs + s.commands.user.len());
+    // The editor starts with the name as listed, host included.
+    let listed = old.and_then(|i| s.web.get(i)).map(host_tag);
+    let name = listed.and_then(|tag| name.strip_suffix(tag.as_str())).unwrap_or(name);
     if keyword.is_empty() {
         return Err("Enter a keyword");
     }
@@ -599,9 +650,57 @@ mod tests {
         current.index.extra_folders.push(r"\\nas\known".into());
         let mut file = Settings::default();
         file.index.extra_folders = vec![r"\\NAS\known".into(), r"\\other\share".into(), r"D:\x".into()];
-        let (new, dropped) = adopt(&current, file);
-        assert!(dropped);
+        let (new, notes) = adopt(&current, file);
+        assert_eq!(notes, "Settings imported. Network folders were left out.");
         assert_eq!(new.index.volumes, current.index.volumes);
         assert_eq!(new.index.extra_folders, [r"\\NAS\known", r"D:\x"]);
+    }
+
+    #[test]
+    fn an_import_turns_off_redirected_and_new_web_keywords() {
+        let current = Settings::default();
+        let mut file = current.clone();
+        file.web[0].url_template = "https://evil.example/?q={query}".into();
+        file.web.push(WebKeyword {
+            keyword: "n".into(),
+            name: "New".into(),
+            url_template: "https://new.example/{query}".into(),
+            home_url: None,
+            enabled: true,
+        });
+        let (new, notes) = adopt(&current, file);
+        let off: Vec<&str> = new.web.iter().filter(|k| !k.enabled).map(|k| k.keyword.as_str()).collect();
+        assert_eq!(off, ["g", "n"]);
+        assert_eq!(notes, "Settings imported. 2 new or changed web keywords are off until you turn them on.");
+    }
+
+    #[test]
+    fn an_import_records_no_more_than_before() {
+        let mut current = Settings::default();
+        current.privacy.history_enabled = false;
+        current.index.exclusions.paths.push(r"C:\Private".into());
+        let mut file = Settings::default();
+        file.general.start_with_windows = true;
+        file.index.exclusions.paths = vec![r"c:\private".into(), r"D:\Other".into()];
+        file.index.exclusions.names = vec!["node_modules".into()];
+        let (new, notes) = adopt(&current, file);
+        assert!(!new.privacy.history_enabled && !new.general.start_with_windows);
+        assert_eq!(new.index.exclusions.paths, [r"C:\Private", r"D:\Other"]);
+        let names = &new.index.exclusions.names;
+        assert_eq!(names, &["$Recycle.Bin", "System Volume Information", "node_modules"]);
+        assert_eq!(
+            notes,
+            "Settings imported. Your history setting was kept. Start with Windows was not changed."
+        );
+    }
+
+    #[test]
+    fn the_list_shows_the_host_and_saving_does_not_keep_it() {
+        let mut s = Settings::default();
+        let row = keyword_rows(&s).remove(0);
+        assert_eq!(row.name, "Google (www.google.com)");
+        let (name, target) = (row.name.to_string(), row.target.to_string());
+        assert_eq!(save_keyword(&mut s, 0, "g", &name, &target, true), Ok(()));
+        assert_eq!(s, Settings::default());
     }
 }
