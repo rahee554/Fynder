@@ -1,4 +1,4 @@
-# Builds the release files: portable zip, its SHA-256, and the installer when Inno Setup 6 is present.
+# Builds the release files: portable zip, the installer when Inno Setup 6 is present, and their SHA-256 files.
 #   .\scripts\package.ps1 [-Version 0.1.0] [-SkipBuild] [-OutDir dist]
 # Works in Windows PowerShell 5.1 and PowerShell 7. Installs nothing and never elevates.
 param(
@@ -69,9 +69,12 @@ try {
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force
 }
-$hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLower()
-"$hash  $name.zip" | Set-Content -Encoding ascii -LiteralPath "$zip.sha256"
-$made = @($zip, "$zip.sha256")
+function Write-Checksum([string]$File) {
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $File).Hash.ToLower()
+    "$hash  $(Split-Path $File -Leaf)" | Set-Content -Encoding ascii -LiteralPath "$File.sha256"
+    "$File.sha256"
+}
+$made = @($zip, (Write-Checksum $zip))
 
 $candidates = @(${env:ProgramFiles(x86)}, $env:ProgramFiles, "$env:LOCALAPPDATA\Programs") |
     Where-Object { $_ } | ForEach-Object { Join-Path $_ 'Inno Setup 6\ISCC.exe' }
@@ -82,9 +85,10 @@ if (-not $iscc) {
 if ($iscc) {
     & $iscc /Qp "/O$out" "/DAppVersion=$Version" "/DSourceExe=$exe" (Join-Path $repo 'installer\fynder.iss')
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
-    $made += Join-Path $out "fynder-$Version-windows-x64-setup.exe"
+    $setup = Join-Path $out "fynder-$Version-windows-x64-setup.exe"
+    $made += $setup, (Write-Checksum $setup)
 } else {
-    Write-Warning 'ISCC.exe (Inno Setup 6) was not found; only the zip was built.'
+    Write-Warning 'ISCC.exe (Inno Setup 6) was not found; only the zip and its checksum were built.'
 }
 
 Get-Item -LiteralPath $made | ForEach-Object { '{0,12:N0} bytes  {1}' -f $_.Length, $_.FullName }

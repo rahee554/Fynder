@@ -172,7 +172,7 @@ pub(crate) mod testutil {
 
     impl TempDir {
         pub fn new(tag: &str) -> TempDir {
-            let dir = std::env::temp_dir().join(format!("swiftfind-sf11-{}-{tag}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("fynder-sf11-{}-{tag}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).expect("temp dir");
             TempDir(dir)

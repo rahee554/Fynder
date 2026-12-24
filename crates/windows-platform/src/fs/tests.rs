@@ -125,7 +125,7 @@ impl Temp {
     fn new(tag: &str) -> Temp {
         static N: AtomicU32 = AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "swiftfind-fs-{}-{}-{tag}",
+            "fynder-fs-{}-{}-{tag}",
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         ));
@@ -704,13 +704,13 @@ impl EntrySink for Count {
     }
 }
 
-/// Read only: names and metadata. Look for entries/s per line. `SWIFTFIND_WALK_QUICK`
+/// Read only: names and metadata. Look for entries/s per line. `FYNDER_WALK_QUICK`
 /// leaves the variants and thread counts out. The first line is the first walk of
 /// this process, not of a cold cache.
 #[test]
-#[ignore = "benchmark over a real drive; set SWIFTFIND_WALK_ROOT"]
+#[ignore = "benchmark over a real drive; set FYNDER_WALK_ROOT"]
 fn benchmark_walk() {
-    let root = std::env::var("SWIFTFIND_WALK_ROOT").expect("SWIFTFIND_WALK_ROOT");
+    let root = std::env::var("FYNDER_WALK_ROOT").expect("FYNDER_WALK_ROOT");
     let info = folder_root(&root).unwrap();
     let auto = walk::auto_threads(&info);
     println!("{} {} auto threads {auto}", info.root, info.file_system);
@@ -745,7 +745,7 @@ fn benchmark_walk() {
     };
     time("first default", Method::default(), auto);
     time("repeat default", Method::default(), auto);
-    if std::env::var_os("SWIFTFIND_WALK_QUICK").is_some() {
+    if std::env::var_os("FYNDER_WALK_QUICK").is_some() {
         return;
     }
     for round in 1..=2 {
