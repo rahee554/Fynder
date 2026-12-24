@@ -1,0 +1,817 @@
+//! The engine: one worker thread per volume keeps its state current; searches read all of them.
+use crate::base::{self, unpack_size, unpack_time, Meta};
+use crate::builder::Collector;
+use crate::persist::Store;
+use crate::provider::{Change, Cursor, EngineConfig, EntrySink, PollOutcome, Provider, ScanOutcome, VolumeInfo};
+use crate::rules::{self, Rules};
+use crate::search::{self, Ranked, SearchOptions, Target};
+use crate::state::State;
+use crossbeam_channel::{unbounded, Receiver, RecvTimeoutError, Sender};
+use parking_lot::{Mutex, RwLock, RwLockReadGuard};
+use search_core::cancel::CancelSource;
+use search_core::{text, CancelToken, Hit, Query, RecordRef, Scope, StableId};
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Longest wait for changes before the worker looks at its housekeeping.
+const POLL: Duration = Duration::from_secs(30);
+/// Changes applied under one write lock, so that a search never waits long.
+const APPLY_BATCH: usize = 2_000;
+/// Compact when the delta exceeds this and a twentieth of the volume.
+const COMPACT_MIN: usize = 20_000;
+/// Save the delta when the journal has moved this many bytes (it holds 32 MB by default).
+const SAVE_DISTANCE: i64 = 4 << 20;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum VolumeState {
+    /// Waiting for its worker.
+    Starting,
+    /// First scan or rescan; an older index keeps answering meanwhile.
+    Scanning,
+    Ready,
+    Paused,
+    Offline,
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VolumeStatus {
+    pub slot: u16,
+    pub info: VolumeInfo,
+    pub state: VolumeState,
+    /// Searchable records.
+    pub records: usize,
+    /// Entries read by the running scan.
+    pub scanned: u64,
+    /// Folders the last scan could not read.
+    pub skipped: u64,
+    /// Duration of the last full scan in this session, including the build.
+    pub last_scan: Option<Duration>,
+    /// Snapshot size on disk.
+    pub file_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EngineEvent {
+    /// `status()` of this volume changed.
+    Status(u16),
+    /// Records changed: an open result list may be stale.
+    Changed(u16),
+}
+
+/// What happened to the scope of a query.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScopeStatus {
+    #[default]
+    Ok,
+    /// The drive or folder is not part of the index. Nothing was searched.
+    NotIndexed,
+    /// At least one volume in scope has no index yet: results are incomplete.
+    Incomplete,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SearchResults {
+    pub hits: Vec<Ranked>,
+    /// Number of matches, of which `hits` holds the best.
+    pub total: usize,
+    pub scope: ScopeStatus,
+    /// Slots of the volumes that were read.
+    pub touched: Vec<u16>,
+    pub elapsed: Duration,
+}
+
+/// A one-off replacement for the provider's own scan, e.g. the elevated MFT scan.
+pub type ScanFn =
+    Box<dyn FnOnce(&mut dyn EntrySink, &dyn Fn(u64), &CancelToken) -> io::Result<ScanOutcome> + Send>;
+
+enum Command {
+    Rebuild,
+    ScanWith(ScanFn),
+    Pause,
+    Resume,
+    Rules(Rules),
+    Stop,
+}
+
+struct Volume {
+    slot: u16,
+    info: VolumeInfo,
+    state: RwLock<Option<State>>,
+    status: Mutex<VolumeStatus>,
+    scanned: AtomicU64,
+    commands: Sender<Command>,
+    /// Interrupts the worker's current wait or scan.
+    interrupt: CancelSource,
+}
+
+impl Volume {
+    fn send(&self, c: Command) {
+        // Order matters: the worker takes its token first and then looks for commands.
+        let _ = self.commands.send(c);
+        self.interrupt.next();
+    }
+}
+
+type OnEvent = Arc<dyn Fn(EngineEvent) + Send + Sync>;
+
+pub struct Engine {
+    volumes: RwLock<Vec<Arc<Volume>>>,
+    workers: Mutex<Vec<(u16, JoinHandle<()>)>>,
+    config: Mutex<EngineConfig>,
+    pool: rayon::ThreadPool,
+    on_event: OnEvent,
+    generations: Arc<AtomicU32>,
+    slots: AtomicU32,
+}
+
+fn now() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+impl Engine {
+    /// `on_event` is called from worker threads and must return quickly.
+    pub fn new(
+        config: EngineConfig,
+        on_event: impl Fn(EngineEvent) + Send + Sync + 'static,
+    ) -> io::Result<Engine> {
+        let cpus = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let threads = if config.search_threads > 0 { config.search_threads } else { (cpus / 2).clamp(2, 8) };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name(|i| format!("search-{i}"))
+            .build()
+            .map_err(io::Error::other)?;
+        std::fs::create_dir_all(&config.data_dir)?;
+        Ok(Engine {
+            volumes: RwLock::default(),
+            workers: Mutex::default(),
+            config: Mutex::new(config),
+            pool,
+            on_event: Arc::new(on_event),
+            // Not zero, so that a made-up reference never resolves.
+            generations: Arc::new(AtomicU32::new(1)),
+            slots: AtomicU32::new(0),
+        })
+    }
+
+    fn rules(&self, info: &VolumeInfo) -> Rules {
+        let c = self.config.lock();
+        Rules::new(&info.root, &c.exclusions, &c.high_priority, &c.low_priority)
+    }
+
+    /// Starts indexing a volume and returns its slot. A saved index is searchable at once.
+    pub fn add_volume(&self, provider: Box<dyn Provider>) -> io::Result<u16> {
+        let info = provider.info().clone();
+        let slot = self.slots.fetch_add(1, Relaxed) as u16;
+        let store = Store::new(&self.config.lock().data_dir, info.key)?;
+        let (commands, inbox) = unbounded();
+        let volume = Arc::new(Volume {
+            slot,
+            state: RwLock::new(None),
+            status: Mutex::new(VolumeStatus {
+                slot,
+                info: info.clone(),
+                state: VolumeState::Starting,
+                records: 0,
+                scanned: 0,
+                skipped: 0,
+                last_scan: None,
+                file_bytes: 0,
+            }),
+            scanned: AtomicU64::new(0),
+            commands,
+            interrupt: CancelSource::default(),
+            info: info.clone(),
+        });
+        let worker = Worker {
+            volume: volume.clone(),
+            provider,
+            store,
+            rules: self.rules(&info),
+            inbox,
+            on_event: self.on_event.clone(),
+            generations: self.generations.clone(),
+            seq: 0,
+            next_seq: 1,
+            cursor: None,
+            saved: None,
+            dirty: false,
+        };
+        self.volumes.write().push(volume);
+        let thread =
+            std::thread::Builder::new().name(format!("index-{}", info.root)).spawn(move || worker.run())?;
+        self.workers.lock().push((slot, thread));
+        Ok(slot)
+    }
+
+    /// Stops indexing a volume. `forget` also deletes its files.
+    pub fn remove_volume(&self, slot: u16, forget: bool) {
+        let Some(v) = self.volume(slot) else { return };
+        self.volumes.write().retain(|v| v.slot != slot);
+        v.send(Command::Stop);
+        let mut workers = self.workers.lock();
+        if let Some(i) = workers.iter().position(|w| w.0 == slot) {
+            let _ = workers.swap_remove(i).1.join();
+        }
+        if forget {
+            *v.state.write() = None;
+            if let Ok(store) = Store::new(&self.config.lock().data_dir, v.info.key) {
+                if let (Some((base, seq)), _) = store.load() {
+                    drop(base);
+                    store.remove(seq);
+                }
+            }
+        }
+    }
+
+    fn volume(&self, slot: u16) -> Option<Arc<Volume>> {
+        self.volumes.read().iter().find(|v| v.slot == slot).cloned()
+    }
+    fn command(&self, slot: u16, c: Command) {
+        if let Some(v) = self.volume(slot) {
+            v.send(c);
+        }
+    }
+    pub fn rebuild(&self, slot: u16) {
+        self.command(slot, Command::Rebuild);
+    }
+    pub fn pause(&self, slot: u16) {
+        self.command(slot, Command::Pause);
+    }
+    pub fn resume(&self, slot: u16) {
+        self.command(slot, Command::Resume);
+    }
+    /// Rebuilds from another source. If it fails, the volume's own scan is not started: the previous
+    /// index stays and the status says why.
+    pub fn scan_with(&self, slot: u16, scan: ScanFn) {
+        self.command(slot, Command::ScanWith(scan));
+    }
+
+    /// Applies new exclusions and priorities; affected volumes are rescanned.
+    pub fn configure(&self, change: impl FnOnce(&mut EngineConfig)) {
+        change(&mut self.config.lock());
+        for v in self.volumes.read().iter() {
+            v.send(Command::Rules(self.rules(&v.info)));
+        }
+    }
+
+    pub fn status(&self) -> Vec<VolumeStatus> {
+        let read = |v: &Arc<Volume>| {
+            let mut s = v.status.lock().clone();
+            s.scanned = v.scanned.load(Relaxed);
+            s
+        };
+        self.volumes.read().iter().map(read).collect()
+    }
+
+    /// Saves pending changes and stops all workers.
+    pub fn shutdown(&self) {
+        for v in self.volumes.read().iter() {
+            v.send(Command::Stop);
+        }
+        for (_, w) in self.workers.lock().drain(..) {
+            let _ = w.join();
+        }
+    }
+
+    // ---- searching ----------------------------------------------------------------------------
+
+    pub fn search(&self, query: &Query, opts: &SearchOptions, cancel: &CancelToken) -> SearchResults {
+        let started = Instant::now();
+        let volumes = self.volumes.read().clone();
+        let mut out = SearchResults::default();
+        let picked = select(&volumes, query);
+        if picked.is_empty() {
+            out.scope = ScopeStatus::NotIndexed;
+            return out;
+        }
+        let guards: Vec<_> = picked.iter().map(|(v, folders)| (v.slot, v.state.read(), folders)).collect();
+        let mut targets = Vec::new();
+        for (slot, guard, folders) in &guards {
+            let Some(state) = guard.as_ref() else {
+                out.scope = ScopeStatus::Incomplete;
+                continue;
+            };
+            let view = state.base.view();
+            let dirs: Vec<u32> = folders.iter().filter_map(|f| state.lookup(&view, f)).collect();
+            if !dirs.is_empty() {
+                targets.push(Target { slot: *slot, state, dirs });
+            }
+        }
+        if targets.is_empty() {
+            if out.scope == ScopeStatus::Ok {
+                out.scope = ScopeStatus::NotIndexed;
+            }
+            return out;
+        }
+        out.touched = targets.iter().map(|t| t.slot).collect();
+        let found = self.pool.install(|| search::run(&targets, query, opts, cancel));
+        (out.hits, out.total, out.elapsed) = (found.hits, found.total, started.elapsed());
+        out
+    }
+
+    /// Reads a record for display. `None` when it is gone or the index was rebuilt since.
+    pub fn resolve(&self, r: RecordRef) -> Option<Hit> {
+        let volume = self.volume(r.slot)?;
+        let guard = volume.state.read();
+        let st = guard.as_ref().filter(|s| s.generation == r.generation)?;
+        let v = st.base.view();
+        if st.current(r.index) != Some(r.index) {
+            return None;
+        }
+        Some(hit(st, &v, r, st.rel_path(&v, r.index)?))
+    }
+
+    pub fn resolve_all(&self, hits: &[Ranked]) -> Vec<Hit> {
+        let scored = |r: &Ranked| self.resolve(r.record).map(|h| Hit { score: r.score, ..h });
+        hits.iter().filter_map(scored).collect()
+    }
+
+    /// The record for an absolute path, if it is indexed.
+    pub fn lookup(&self, path: &str) -> Option<Hit> {
+        self.with_folder(path, |slot, st, node| {
+            let v = st.base.view();
+            let index = st.current(node)?;
+            let r = RecordRef { generation: st.generation, slot, index };
+            Some(hit(st, &v, r, st.rel_path(&v, index)?))
+        })
+        .flatten()
+    }
+
+    /// Direct children of an indexed folder, folders first, by name; at most `limit`.
+    pub fn list_folder(&self, path: &str, limit: usize) -> Vec<Hit> {
+        self.with_folder(path, |slot, st, node| {
+            let v = st.base.view();
+            let mut nodes = st.children(&v, node);
+            nodes.sort_by_cached_key(|&n| {
+                let is_dir = st.meta(&v, n).flags & search_core::flags::DIR != 0;
+                (!is_dir, st.folded(&v, n).to_vec())
+            });
+            nodes.truncate(limit);
+            let to_hit = |index: u32| {
+                let r = RecordRef { generation: st.generation, slot, index };
+                Some(hit(st, &v, r, st.rel_path(&v, index)?))
+            };
+            nodes.into_iter().filter_map(to_hit).collect()
+        })
+        .unwrap_or_default()
+    }
+
+    fn with_folder<R>(&self, path: &str, f: impl FnOnce(u16, &State, u32) -> R) -> Option<R> {
+        let volumes = self.volumes.read().clone();
+        let (volume, comps) = owner(&volumes, path)?;
+        let guard: RwLockReadGuard<_> = volume.state.read();
+        let st = guard.as_ref()?;
+        let node = st.lookup(&st.base.view(), &comps)?;
+        Some(f(volume.slot, st, node))
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn hit(st: &State, v: &base::View, record: RecordRef, (rel, name_at): (Vec<u8>, usize)) -> Hit {
+    let m = st.meta(v, record.index);
+    let mut path = st.info.root.clone();
+    let mut path_wide: Vec<u16> = path.encode_utf16().collect();
+    // The two parts are converted on their own so that `name_start` is right after replacements.
+    path.push_str(&String::from_utf8_lossy(&rel[..name_at]));
+    let name_start = path.len();
+    path.push_str(&String::from_utf8_lossy(&rel[name_at..]));
+    text::wtf8_to_wide(&rel, &mut path_wide);
+    if rel.is_empty() {
+        path.push('\\');
+        path_wide.push(b'\\' as u16);
+    }
+    Hit {
+        record,
+        id: StableId { volume: st.info.key, file: st.id(v, record.index) },
+        path,
+        path_wide,
+        name_start,
+        flags: m.flags,
+        size: unpack_size(m.size),
+        modified: unpack_time(m.modified),
+        score: 0,
+    }
+}
+
+/// The volume that covers `path` most closely, and the components below its root.
+fn owner(volumes: &[Arc<Volume>], path: &str) -> Option<(Arc<Volume>, Vec<Vec<u8>>)> {
+    let covering = volumes.iter().filter_map(|v| Some((v, rules::components_below(&v.info.root, path)?)));
+    covering.max_by_key(|(v, _)| v.info.root.len()).map(|(v, c)| (v.clone(), c))
+}
+
+type Folders = Vec<Vec<Vec<u8>>>;
+
+/// Volumes in scope with the folders (components below the root) to search in each. The root itself
+/// is an empty component list.
+fn select(volumes: &[Arc<Volume>], query: &Query) -> Vec<(Arc<Volume>, Folders)> {
+    // Folder restrictions of custom filters, cut down to the scope.
+    let scope = match &query.scope {
+        Scope::Global => None,
+        Scope::Drive(d) => Some(format!("{d}:")),
+        Scope::Dir(d) => Some(d.clone()),
+    };
+    let inside = |outer: &str, inner: &str| rules::components_below(outer, inner).is_some();
+    let paths: Option<Vec<String>> = match (scope, query.within.is_empty()) {
+        (None, true) => None,
+        (None, false) => Some(query.within.clone()),
+        (Some(s), true) => Some(vec![s]),
+        (Some(s), false) => {
+            let cut = |w: &String| {
+                if inside(&s, w) {
+                    Some(w.clone())
+                } else {
+                    inside(w, &s).then(|| s.clone())
+                }
+            };
+            Some(query.within.iter().filter_map(cut).collect())
+        }
+    };
+    let Some(paths) = paths else {
+        return volumes.iter().map(|v| (v.clone(), vec![Vec::new()])).collect();
+    };
+    let mut out: Vec<(Arc<Volume>, Folders)> = Vec::new();
+    for path in paths {
+        let mut found: Vec<(Arc<Volume>, Vec<Vec<u8>>)> = owner(volumes, &path).into_iter().collect();
+        if found.is_empty() {
+            // Folders that are indexed on their own below the wanted place.
+            let below = volumes.iter().filter(|v| inside(&path, &v.info.root));
+            found.extend(below.map(|v| (v.clone(), Vec::new())));
+        }
+        for (v, comps) in found {
+            match out.iter_mut().find(|(o, _)| o.slot == v.slot) {
+                Some((_, folders)) => folders.push(comps),
+                None => out.push((v, vec![comps])),
+            }
+        }
+    }
+    out
+}
+
+// ---- worker ------------------------------------------------------------------------------------
+
+struct Worker {
+    volume: Arc<Volume>,
+    provider: Box<dyn Provider>,
+    store: Store,
+    rules: Rules,
+    inbox: Receiver<Command>,
+    on_event: OnEvent,
+    generations: Arc<AtomicU32>,
+    /// Sequence number of the snapshot in use, and of the next one.
+    seq: u32,
+    next_seq: u32,
+    /// Position up to which changes are applied.
+    cursor: Option<Cursor>,
+    /// Position covered by the files on disk.
+    saved: Option<Cursor>,
+    /// Changes applied since the files were written.
+    dirty: bool,
+}
+
+/// What the worker does next.
+enum Next {
+    Poll,
+    Scan(Option<ScanFn>),
+    Stop,
+}
+
+impl Worker {
+    fn run(mut self) {
+        let mut next = self.load();
+        loop {
+            next = match next {
+                Next::Stop => break,
+                Next::Scan(source) => self.scan(source),
+                Next::Poll => self.poll(),
+            };
+        }
+        self.save_delta();
+    }
+
+    fn set(&self, state: VolumeState) {
+        let records = self.volume.state.read().as_ref().map_or(0, State::live);
+        let bytes = self.volume.state.read().as_ref().map_or(0, |s| s.base.file_len() as u64);
+        {
+            let mut s = self.volume.status.lock();
+            if s.state == state && s.records == records && s.file_bytes == bytes {
+                return;
+            }
+            (s.state, s.records, s.file_bytes) = (state, records, bytes);
+        }
+        (self.on_event)(EngineEvent::Status(self.volume.slot));
+    }
+
+    fn publish(&self, base: base::Base) {
+        let generation = self.generations.fetch_add(1, Relaxed);
+        let state = State::new(self.volume.info.clone(), Arc::new(base), self.rules.clone(), generation);
+        let old = self.volume.state.write().replace(state);
+        if let Some(old) = old {
+            old.base.retire();
+        }
+    }
+
+    /// Opens the saved index. It answers searches before it has been checked or brought up to date.
+    fn load(&mut self) -> Next {
+        let (found, next_seq) = self.store.load();
+        self.next_seq = next_seq;
+        let Some((base, seq)) = found else { return Next::Scan(None) };
+        let same_root = base.meta.root_id == self.volume.info.root_id;
+        if !same_root || base.meta.rules != self.rules.hash {
+            drop(base);
+            self.store.remove(seq);
+            return Next::Scan(None);
+        }
+        self.seq = seq;
+        self.cursor = base.meta.cursor;
+        self.publish(base);
+        if let Some((cursor, changes)) = self.store.load_delta(seq) {
+            if self.cursor.is_some_and(|c| c.journal_id == cursor.journal_id && c.next <= cursor.next) {
+                self.apply(changes);
+                self.cursor = Some(cursor);
+            }
+        }
+        (self.saved, self.dirty) = (self.cursor, false);
+        self.set(VolumeState::Ready);
+        (self.on_event)(EngineEvent::Changed(self.volume.slot));
+        let base = self.volume.state.read().as_ref().map(|s| s.base.clone());
+        if !base.is_some_and(|b| b.verify()) {
+            *self.volume.state.write() = None;
+            self.store.remove(seq);
+            return Next::Scan(None);
+        }
+        // Without a persistent change stream nobody knows what happened since the last run.
+        if self.cursor.is_none() { Next::Scan(None) } else { Next::Poll }
+    }
+
+    fn command(&mut self, c: Command) -> Option<Next> {
+        Some(match c {
+            Command::Stop => Next::Stop,
+            Command::Rebuild => Next::Scan(None),
+            Command::ScanWith(f) => Next::Scan(Some(f)),
+            Command::Rules(r) => {
+                if r.hash == self.rules.hash {
+                    return None;
+                }
+                self.rules = r;
+                Next::Scan(None)
+            }
+            Command::Resume => return None,
+            Command::Pause => {
+                self.save_delta();
+                self.set(VolumeState::Paused);
+                loop {
+                    match self.inbox.recv() {
+                        Ok(Command::Pause) => {}
+                        Ok(Command::Resume) => {
+                            self.set(VolumeState::Ready);
+                            // The gap is replayed from the journal; without one a scan is needed.
+                            return Some(if self.cursor.is_some() { Next::Poll } else { Next::Scan(None) });
+                        }
+                        Ok(Command::Rules(r)) => {
+                            // Remember that a scan is due after resuming.
+                            if r.hash != self.rules.hash {
+                                (self.rules, self.cursor) = (r, None);
+                            }
+                        }
+                        Ok(c) => return self.command(c),
+                        Err(_) => return Some(Next::Stop),
+                    }
+                }
+            }
+        })
+    }
+
+    fn scan(&mut self, source: Option<ScanFn>) -> Next {
+        let token = self.volume.interrupt.next();
+        while let Ok(c) = self.inbox.try_recv() {
+            match self.command(c) {
+                Some(Next::Scan(Some(f))) => return Next::Scan(Some(f)),
+                Some(Next::Stop) => return Next::Stop,
+                _ => {}
+            }
+        }
+        let started = Instant::now();
+        let volume = self.volume.clone();
+        volume.scanned.store(0, Relaxed);
+        self.set(VolumeState::Scanning);
+        let progress = |n: u64| {
+            volume.scanned.store(n, Relaxed);
+            (self.on_event)(EngineEvent::Status(volume.slot));
+        };
+        let own_scan = source.is_none();
+        let mut entries = Collector::default();
+        let result = match source {
+            Some(f) => f(&mut entries, &progress, &token),
+            None => self.provider.scan(&mut entries, &progress, &token),
+        };
+        let outcome = match result {
+            Ok(o) if o.complete => o,
+            Ok(_) => return self.after_failed_scan(None, own_scan),
+            Err(e) => return self.after_failed_scan(Some(e), own_scan),
+        };
+        let columns = entries.finish(volume.info.root_id, &self.rules, volume.info.is_drive());
+        let written = self.write(&columns, outcome.cursor);
+        drop(columns);
+        if let Err(e) = written {
+            return self.after_failed_scan(Some(e), own_scan);
+        }
+        {
+            let mut s = volume.status.lock();
+            (s.last_scan, s.skipped) = (Some(started.elapsed()), outcome.skipped);
+        }
+        self.set(VolumeState::Ready);
+        (self.on_event)(EngineEvent::Changed(volume.slot));
+        Next::Poll
+    }
+
+    fn after_failed_scan(&mut self, error: Option<io::Error>, own_scan: bool) -> Next {
+        let Some(e) = error else {
+            // Interrupted by a command, which `poll` picks up. If there is no index yet, a new scan
+            // follows from there.
+            return if self.volume.state.read().is_some() { Next::Poll } else { self.wait_or_scan() };
+        };
+        let gone = matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotConnected);
+        self.set(if gone { VolumeState::Offline } else { VolumeState::Failed(e.to_string()) });
+        if !own_scan && self.volume.state.read().is_some() {
+            return Next::Poll;
+        }
+        // Try again later, or as soon as someone asks for it.
+        match self.inbox.recv_timeout(Duration::from_secs(if gone { 30 } else { 300 })) {
+            Ok(c) => self.command(c).unwrap_or(Next::Scan(None)),
+            Err(RecvTimeoutError::Timeout) => Next::Scan(None),
+            Err(RecvTimeoutError::Disconnected) => Next::Stop,
+        }
+    }
+
+    fn wait_or_scan(&mut self) -> Next {
+        match self.inbox.try_recv() {
+            Ok(c) => self.command(c).unwrap_or(Next::Scan(None)),
+            Err(_) => Next::Scan(None),
+        }
+    }
+
+    /// Writes a snapshot and makes it the current state.
+    fn write(&mut self, columns: &base::Columns, cursor: Option<Cursor>) -> io::Result<()> {
+        let seq = self.next_seq;
+        let meta = Meta {
+            key: self.volume.info.key,
+            root_id: self.volume.info.root_id,
+            cursor,
+            built: now(),
+            rules: self.rules.hash,
+        };
+        let path = self.store.snapshot_path(seq);
+        let base = base::write(&path, &meta, columns).inspect_err(|_| {
+            let _ = std::fs::remove_file(&path);
+        })?;
+        self.publish(base);
+        self.store.remove_delta(self.seq);
+        (self.seq, self.next_seq) = (seq, seq.wrapping_add(1).max(1));
+        (self.cursor, self.saved, self.dirty) = (cursor, cursor, false);
+        Ok(())
+    }
+
+    fn apply(&mut self, changes: Vec<Change>) {
+        let mut new_dirs = Vec::new();
+        let mut changes = changes.into_iter().peekable();
+        while changes.peek().is_some() {
+            let mut guard = self.volume.state.write();
+            let Some(st) = guard.as_mut() else { return };
+            changes.by_ref().take(APPLY_BATCH).for_each(|c| st.apply(c, &mut new_dirs));
+        }
+        self.fill_new_folders(new_dirs);
+    }
+
+    /// A folder that the index did not know may have come with content: list it.
+    fn fill_new_folders(&mut self, dirs: Vec<u32>) {
+        struct Owned(Vec<Change>);
+        impl EntrySink for Owned {
+            fn push(&mut self, e: crate::provider::RawEntry<'_>) {
+                self.0.push(Change::Upsert(crate::provider::OwnedEntry {
+                    id: e.id,
+                    parent: e.parent,
+                    name: e.name.to_vec(),
+                    size: e.size,
+                    modified: e.modified,
+                    flags: e.flags,
+                }));
+            }
+        }
+        let token = self.volume.interrupt.next();
+        for node in dirs {
+            let known = {
+                let guard = self.volume.state.read();
+                guard.as_ref().and_then(|st| {
+                    let v = st.base.view();
+                    let node = st.current(node)?;
+                    let r = RecordRef { generation: st.generation, slot: self.volume.slot, index: node };
+                    let h = hit(st, &v, r, st.rel_path(&v, node)?);
+                    st.children(&v, node).is_empty().then_some((h.path_wide, h.id.file))
+                })
+            };
+            let Some((path, id)) = known else { continue };
+            let mut found = Owned(Vec::new());
+            // The folder may be gone again; whatever was read is still right.
+            let _ = self.provider.scan_folder(&path, id, &mut found, &token);
+            // `scan_folder` is recursive, so new folders among these need no further look.
+            for batch in found.0.chunks(APPLY_BATCH) {
+                if let Some(st) = self.volume.state.write().as_mut() {
+                    batch.iter().cloned().for_each(|c| st.apply(c, &mut Vec::new()));
+                }
+            }
+        }
+    }
+
+    fn poll(&mut self) -> Next {
+        let token = self.volume.interrupt.next();
+        while let Ok(c) = self.inbox.try_recv() {
+            if let Some(next) = self.command(c) {
+                return next;
+            }
+        }
+        if token.is_cancelled() {
+            return Next::Poll;
+        }
+        let mut cursor = self.cursor.unwrap_or_default();
+        let mut changes = Vec::new();
+        match self.provider.poll(&mut cursor, &mut changes, POLL, &token) {
+            Ok(PollOutcome::Ok) => {
+                if self.cursor.is_some() {
+                    self.cursor = Some(cursor);
+                }
+                if !changes.is_empty() {
+                    self.apply(changes);
+                    self.dirty = true;
+                    self.housekeeping();
+                    self.set(VolumeState::Ready);
+                    (self.on_event)(EngineEvent::Changed(self.volume.slot));
+                } else if self.volume.status.lock().state == VolumeState::Offline {
+                    self.set(VolumeState::Ready);
+                }
+                Next::Poll
+            }
+            Ok(PollOutcome::Lost) => Next::Scan(None),
+            Ok(PollOutcome::Offline) => {
+                self.set(VolumeState::Offline);
+                self.wait(Duration::from_secs(10))
+            }
+            Err(e) => {
+                self.set(VolumeState::Failed(e.to_string()));
+                self.wait(Duration::from_secs(60))
+            }
+        }
+    }
+
+    fn wait(&mut self, time: Duration) -> Next {
+        match self.inbox.recv_timeout(time) {
+            Ok(c) => self.command(c).unwrap_or(Next::Poll),
+            Err(RecvTimeoutError::Timeout) => Next::Poll,
+            Err(RecvTimeoutError::Disconnected) => Next::Stop,
+        }
+    }
+
+    fn housekeeping(&mut self) {
+        let (delta, records) =
+            self.volume.state.read().as_ref().map_or((0, 0), |s| (s.delta_size(), s.live()));
+        if delta > COMPACT_MIN.max(records / 20) {
+            let mut entries = Collector::default();
+            if let Some(st) = self.volume.state.read().as_ref() {
+                st.export(&mut entries);
+            }
+            let info = &self.volume.info;
+            let columns = entries.finish(info.root_id, &self.rules, info.is_drive());
+            // On failure the delta simply keeps growing until the next attempt.
+            let _ = self.write(&columns, self.cursor);
+        } else if let (Some(c), Some(s)) = (self.cursor, self.saved) {
+            if c.next.saturating_sub(s.next) > SAVE_DISTANCE {
+                self.save_delta();
+            }
+        }
+    }
+
+    fn save_delta(&mut self) {
+        let (true, Some(cursor)) = (self.dirty, self.cursor) else { return };
+        let changes = self.volume.state.read().as_ref().map(State::delta_changes);
+        if let Some(changes) = changes {
+            if self.store.save_delta(self.seq, cursor, &changes).is_ok() {
+                (self.saved, self.dirty) = (Some(cursor), false);
+            }
+        }
+    }
+}
+
+/// Default folder for index files below a per-user data folder.
+pub fn index_dir(data: &std::path::Path) -> PathBuf {
+    data.join("index")
+}
