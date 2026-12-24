@@ -1,5 +1,5 @@
 //! State shared by all threads: engine, settings, history, applications and mounted volumes.
-use index_engine::{index_dir, Engine, EngineEvent, VolumeState};
+use index_engine::{index_dir, Engine, EngineEvent, VolumeState, VolumeStatus};
 use index_engine::{EngineConfig, Exclusions, VolumeInfo};
 use launcher_core::history::{self, History};
 use launcher_core::settings::{Settings, VolumeSetting};
@@ -572,7 +572,9 @@ impl Core {
     pub fn summary(&self) -> Summary {
         let status = self.engine.status();
         let total: usize = status.iter().map(|v| v.records).sum();
-        let scanning: Vec<_> = status.iter().filter(|v| v.state == VolumeState::Scanning).collect();
+        // A drive that is only compared with its index is as good as ready.
+        let indexing = |v: &&VolumeStatus| v.state == VolumeState::Scanning && !v.checking;
+        let scanning: Vec<_> = status.iter().filter(indexing).collect();
         let failed = status.iter().find_map(|v| match &v.state {
             VolumeState::Failed(_) => Some(v.info.root.clone()),
             _ => None,

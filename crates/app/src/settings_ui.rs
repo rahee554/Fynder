@@ -90,6 +90,9 @@ fn volume_row(m: &Mounted, status: Option<&VolumeStatus>) -> VolumeRow {
             };
             let (state, mut detail) = match &v.state {
                 Indexing::Starting => (VolumeState::Scanning, "Starting".into()),
+                Indexing::Scanning if v.checking => {
+                    (VolumeState::Ready, format!("{ready}, checking for changes"))
+                }
                 Indexing::Scanning => {
                     if v.records > 0 {
                         progress = (v.scanned as f32 / v.records as f32).min(0.99);
