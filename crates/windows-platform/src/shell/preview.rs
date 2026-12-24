@@ -15,6 +15,7 @@ use super::{is_remote, needs_network, wide, ComGuard};
 const MAX_TEXT: usize = 64 * 1024;
 const MAX_IMAGE_FILE: u64 = 32 << 20;
 const IMAGE_SIDE: i32 = 512;
+const IMAGE_TYPES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "ico"];
 const SCAN_LIMIT: usize = 10_000;
 const SHOWN_ENTRIES: usize = 100;
 
@@ -197,10 +198,9 @@ pub fn preview(path: &Path, max_bytes: usize, allow_network: bool, cancel: &Canc
         return info(&meta, false);
     }
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let is_image = matches!(
-        ext.as_str(),
-        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "tif" | "tiff" | "heic" | "ico"
-    );
+    // Thumbnails are decoded in this process by the Windows codecs, from files nobody vouched for:
+    // only common formats, up to MAX_IMAGE_FILE. Isolating the decoder is not done.
+    let is_image = IMAGE_TYPES.contains(&ext.as_str());
     let content = if !is_image {
         text(path, max_bytes, cancel)
     } else if meta.len() <= MAX_IMAGE_FILE {
@@ -259,6 +259,10 @@ mod tests {
         std::fs::write(&pic, bmp).expect("write");
         let shown = get(&pic);
         assert!(matches!(shown, Preview::Image(_)), "{shown:?}");
+        // The same picture under a type outside the list is not decoded.
+        let tif = dir.path().join("p.tif");
+        std::fs::copy(&pic, &tif).expect("copy");
+        assert!(!matches!(get(&tif), Preview::Image(_)));
         assert!(matches!(
             get(Path::new(r"\\no-such-host\s\f.txt")),
             Preview::Info(Info { offline: true, .. })
