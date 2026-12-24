@@ -7,13 +7,14 @@
 # Packaging and release
 
 ## Making a release
-1. Set `version` under `[workspace.package]` in `Cargo.toml`.
+1. Set `version` under `[workspace.package]` in `Cargo.toml` and add a section `## [<version>] - <date>` to
+   `CHANGELOG.md`; it becomes the text of the release.
 2. Check locally: `.\scripts\package.ps1` (options `-Version`, `-SkipBuild`, `-OutDir`; default `dist`).
    It writes `fynder-v<version>-windows-x64.zip` and, if Inno Setup 6.3 or later is installed,
    `fynder-<version>-windows-x64-setup.exe`, each with a `.sha256` file.
 3. Test install, upgrade and uninstall in a virtual machine (checklist below).
-4. Tag `v<version>` and push the tag. `.github/workflows/release.yml` builds the same files and creates
-   a draft release. Edit the notes and publish it.
+4. Tag `v<version>` and push the tag. `.github/workflows/release.yml` builds the same files and publishes
+   the release. Versions below 1.0 are marked as previews.
 
 ## Code signing
 The files are not code signed yet. Windows SmartScreen may warn when they are downloaded or started

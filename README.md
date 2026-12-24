@@ -48,10 +48,6 @@
 | **Remembers for you** | Files you opened and folders you visited rise to the top. One switch turns that off. |
 | **Private** | No account, no telemetry, no ads. Everything stays on your computer. |
 
-## Light on your computer
-
-<!-- numbers -->
-
 ## A closer look
 
 <table>
