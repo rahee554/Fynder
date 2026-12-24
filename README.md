@@ -173,7 +173,7 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DECISIONS.md](docs/D
 
 ## Privacy
 
-- The index holds names, folders, sizes and dates, never the contents of files. It stays in `%LOCALAPPDATA%\Fynder` with your settings and history.
+- The index holds names, folders, sizes and dates, never the contents of files. It stays in `%LOCALAPPDATA%\Fynder` with your settings and history. The portable version keeps them next to the program.
 - Fynder never goes online by itself. A web keyword opens your browser, and only when you press Enter.
 - A low-level keyboard hook makes double Ctrl and typing in Explorer possible. Windows shows such a hook every key press. Fynder turns keys into text only when a file list has the focus, and never logs or stores them.
 
