@@ -4,6 +4,7 @@ pub mod cancel;
 pub mod kinds;
 pub mod matcher;
 pub mod parser;
+pub mod pinyin;
 pub mod query;
 pub mod text;
 pub mod types;
