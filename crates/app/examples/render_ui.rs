@@ -409,6 +409,16 @@ fn filter_states(dir: &Path) {
             s.key(Key::Return);
             s.save(dir, &format!("settings-filter-editor-{name}@{scale}"));
         }
+        // "Edit" of the first filter.
+        let mut s = Stage::new(SettingsWindow::new(), 1.0);
+        theme(&s.ui, dark);
+        fill_settings(&s.ui);
+        s.ui.set_page(1);
+        slint::platform::update_timers_and_animations();
+        s.resize(820.0, 600.0);
+        s.draw_all();
+        s.click(747.0, 432.0);
+        s.save(dir, &format!("settings-filter-edit-{name}"));
         // No filters yet, then a new one saved without extensions.
         let mut s = Stage::new(SettingsWindow::new(), 1.0);
         theme(&s.ui, dark);

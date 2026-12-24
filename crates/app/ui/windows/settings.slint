@@ -381,12 +381,15 @@ export component SettingsWindow inherits Window {
                             border-width: Theme.high-contrast ? 1px : 0px;
                             border-color: Theme.line;
                             background: Theme.base;
+                            // The editor ends the page: show all of it. Also when the reason for a
+                            // refusal makes it taller, which is only laid out after `save` returns.
+                            function reveal() { flick.content-y = min(0px, flick.height - content.preferred-height); }
+                            changed height => { if (root.editing-filter != -2) { self.reveal(); } }
                             function open(index: int) {
                                 root.editing-filter = index;
                                 root.filter-problem = "";
                                 e-filter-keyword.focus();
-                                // The editor ends the page: show all of it.
-                                flick.content-y = min(0px, flick.height - content.preferred-height);
+                                self.reveal();
                             }
                             function close() {
                                 root.editing-filter = -2;
@@ -395,7 +398,6 @@ export component SettingsWindow inherits Window {
                             function save() {
                                 root.filter-problem = root.filter-saved(root.editing-filter, e-filter-keyword.text, e-filter-exts.text);
                                 if (root.filter-problem == "") { self.close(); }
-                                else { flick.content-y = min(0px, flick.height - content.preferred-height); }
                             }
                             filter-ed := VerticalLayout {
                                 padding: 14px;
@@ -403,7 +405,7 @@ export component SettingsWindow inherits Window {
                                 HorizontalLayout {
                                     spacing: 8px;
                                     e-filter-keyword := TextField { horizontal-stretch: 0; width: 100px * Theme.font-scale; label: "Keyword"; placeholder: "Keyword"; accepted => { filter-editor.save(); } }
-                                    e-filter-exts := TextField { label: "Extensions"; placeholder: "rs;toml"; accepted => { filter-editor.save(); } }
+                                    e-filter-exts := TextField { label: "Extensions"; placeholder: "Extensions, such as rs;toml"; accepted => { filter-editor.save(); } }
                                 }
                                 if root.filter-problem != "": Label { text: root.filter-problem; color: Theme.warning; accessible-live-region: polite; wrap: word-wrap; }
                                 HorizontalLayout {
