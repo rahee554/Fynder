@@ -945,6 +945,42 @@ fn a_failing_or_panicking_scan_gives_the_disk_back() {
     assert!(!DISKS.busy(DISK));
 }
 
+#[test]
+fn a_full_scan_does_not_wait_for_a_check_of_another_volume() {
+    const DISK: u32 = 900_006;
+    let (a, b) = (Temp::new("running-check"), Temp::new("new-full"));
+    let (started, running) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let count = AtomicUsize::new(0);
+    let gave_up = &count;
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            // A long check: it holds its permit until the full scan is through. The limit only
+            // keeps a failing test from hanging.
+            let mut check = on_disk(
+                &a,
+                |_| Some(DISK),
+                move || {
+                    started.send(()).unwrap();
+                    if released.recv_timeout(Duration::from_secs(10)).is_err() {
+                        gave_up.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Ok(())
+                },
+            );
+            check.quiet(true);
+            scan(&mut check, &CancelToken::never());
+        });
+        running.recv().unwrap();
+        let mut full = on_disk(&b, |_| Some(DISK), || Ok(()));
+        assert!(scan(&mut full, &CancelToken::never()).complete);
+        let waited = gave_up.load(Ordering::SeqCst);
+        release.send(()).unwrap();
+        assert_eq!(waited, 0, "the full scan waited for the check");
+    });
+    assert!(!DISKS.busy(DISK));
+}
+
 // ---- background and batches ------------------------------------------------------------------
 
 #[test]
