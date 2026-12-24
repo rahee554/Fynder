@@ -153,6 +153,15 @@ fn system_icon(path: &[u16], attributes: FILE_FLAGS_AND_ATTRIBUTES, size_px: u32
     // The shell fails concurrent first lookups while it builds the system image list.
     static LOOKUP: Mutex<()> = Mutex::new(());
     let _one = LOOKUP.lock();
+    // Other parts of the shell may be building it too, so a failure is looked up again.
+    (0..3).find_map(|again| {
+        std::thread::sleep(std::time::Duration::from_millis(again * 50));
+        look_up(path, attributes, list)
+    })
+}
+
+/// `list` is the number of the system image list (SHIL_*).
+fn look_up(path: &[u16], attributes: FILE_FLAGS_AND_ATTRIBUTES, list: i32) -> Option<IconPixels> {
     let mut info = SHFILEINFOW::default();
     // SAFETY: path is NUL terminated, info has the size passed; with USEFILEATTRIBUTES the file is
     // not opened. The image list is a shared system object, GetIcon gives us an owned HICON.
@@ -863,7 +872,8 @@ mod tests {
         let cache = IconCache::new(move |k| drop(tx.send(k.clone())));
         let k = IconKey::for_file(Path::new(r"C:\x\a.TXT"), false, 32);
         assert!(cache.request(&k).is_none());
-        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(20)).expect("ready"), k);
+        let ready = rx.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(ready, Ok(k.clone()), "icon now: {}", icon_for_ext("txt", false, 32).is_some());
         assert!(cache.request(&k).is_some());
         assert!(cache.bytes() > 0 && cache.bytes() <= CACHE_BYTES);
     }

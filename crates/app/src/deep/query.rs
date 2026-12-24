@@ -52,6 +52,11 @@ pub fn chips(filters: &[CustomFilter], saved: &[Saved]) -> Vec<(String, Chip, bo
     out
 }
 
+/// A chip as a query of its own. Not as the first word, where a filter `c:` would be drive C.
+fn chip_text(chip: &str) -> String {
+    format!("\"\" {chip}")
+}
+
 /// Narrows the typed query by the chip: both have to hold. False: nothing can match both.
 pub fn combine(query: &mut Query, chip: Query) -> bool {
     let (q, c) = (&mut query.filters, chip.filters);
@@ -250,7 +255,7 @@ fn run(core: &Core, request: Request, cancel: &CancelToken) -> Answer {
     }
     let mut possible = true;
     if let Some(chip) = &request.chip {
-        match parse(chip, &context) {
+        match parse(&chip_text(chip), &context) {
             Ok(chip) => possible = combine(&mut query, chip),
             Err(e) => {
                 answer.message = warning(sentence(&e.0));
@@ -309,7 +314,7 @@ mod tests {
 
     fn joined(typed: &str, chip: &str) -> Option<Query> {
         let mut query = q(typed);
-        combine(&mut query, q(chip)).then_some(query)
+        combine(&mut query, q(&chip_text(chip))).then_some(query)
     }
 
     #[test]
@@ -317,10 +322,21 @@ mod tests {
         for (label, chip, custom) in chips(&[], &[]) {
             assert!(!custom);
             match chip {
-                Chip::Token(t) => assert!(!q(&t).filters.is_empty(), "{label}"),
+                Chip::Token(t) => {
+                    assert_eq!(q(&chip_text(&t)), q(&t), "{label}");
+                    assert!(!q(&t).filters.is_empty(), "{label}");
+                }
                 _ => assert_eq!(chip, Chip::All),
             }
         }
+    }
+
+    #[test]
+    fn the_chip_of_a_one_letter_filter_is_not_a_drive() {
+        let c = CustomFilter { keyword: "c".into(), exts: vec!["h".into()], dirs: None, folders: Vec::new() };
+        let context = ParseContext { custom_filters: vec![c], now: 1_800_000_000, utc_offset: 0 };
+        let chip = parse(&chip_text("c:"), &context).expect("query");
+        assert_eq!((chip.filters.exts, chip.scope), (vec!["h".to_string()], q("").scope));
     }
 
     #[test]
