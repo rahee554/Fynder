@@ -3,14 +3,14 @@
 //! One pass per query term scans the folded name blob with a SIMD substring search; every hit is
 //! checked against the rest of the query and scored in place. Work is split into chunks of records
 //! that a small thread pool shares. Nothing here allocates per record.
-use crate::base::{unpack_size, unpack_time, View, NONE};
+use crate::base::{unpack_size, unpack_time, View, HAN_BLOCK, NONE};
 use crate::builder::EXT_NONE;
 use crate::rules::{self, BIAS_SCALE};
 use crate::state::State;
 use memchr::memmem::Finder;
 use rayon::prelude::*;
 use search_core::matcher::{self, Needle, TIER_SUBSTR};
-use search_core::{flags, kinds, CancelToken, Query, RecordRef, StableId, TermKind};
+use search_core::{flags, kinds, pinyin, CancelToken, Query, RecordRef, StableId, TermKind};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -97,6 +97,8 @@ struct CTerm {
     needle: Needle,
     finder: Finder<'static>,
     kind: Kind,
+    /// May also match Chinese names by Pinyin.
+    pinyin: bool,
 }
 
 impl CTerm {
@@ -113,7 +115,8 @@ impl CTerm {
                 (t.text.as_str(), Kind::Path(dirs))
             }
         };
-        CTerm { needle: Needle::new(text), finder: Finder::new(text.as_bytes()).into_owned(), kind }
+        let pinyin = matches!(kind, Kind::Contiguous { fuzzy: true }) && pinyin::applies(text.as_bytes());
+        CTerm { needle: Needle::new(text), finder: Finder::new(text.as_bytes()).into_owned(), kind, pinyin }
     }
 
     /// Plain or quoted text, which may also match a parent folder.
@@ -129,6 +132,14 @@ impl CTerm {
             _ if self.needle.text.is_empty() => Some(0),
             _ => self.finder.find(folded),
         }
+    }
+
+    /// Score of the Pinyin match in a name that does not contain the text itself. Out of line: the
+    /// loops over Latin names must not pay for it.
+    #[cold]
+    #[inline(never)]
+    fn by_pinyin(&self, folded: &[u8], orig: &[u8]) -> Option<i32> {
+        pinyin::score(folded, orig, &self.needle.text)
     }
 
     fn score(&self, folded: &[u8], orig: &[u8], pos: usize) -> i32 {
@@ -162,6 +173,8 @@ struct Volume<'a> {
     v: View<'a>,
     /// Verdict per extension id; empty when there is no extension filter.
     ext: Vec<u8>,
+    /// `Base::han_blocks`; empty when no term can match by Pinyin or no name is Chinese.
+    han: &'a [bool],
     ranges: Vec<Range<u32>>,
 }
 
@@ -215,7 +228,20 @@ impl<'a> Volume<'a> {
                 _ => merged.push(r),
             }
         }
-        Volume { target, st, v, ext, ranges: merged }
+        let mut han: &[bool] = &[];
+        if plan.terms.iter().any(|t| t.pinyin) {
+            han = st.base.han_blocks();
+            if !han.contains(&true) {
+                han = &[];
+            }
+        }
+        Volume { target, st, v, ext, han, ranges: merged }
+    }
+
+    /// Is a Pinyin match worth a look? Changed records are few and always are.
+    #[inline]
+    fn may_have_han(&self, node: u32) -> bool {
+        node >= self.st.n() || self.han.get((node / HAN_BLOCK) as usize) == Some(&true)
     }
 
     fn in_scope(&self, node: u32) -> bool {
@@ -365,7 +391,13 @@ impl<'a> Eval<'a> {
                     up => {
                         let folded = vol.st.folded(&vol.v, cur);
                         let terms = self.plan.terms.iter().enumerate();
-                        let own = terms.filter(|(_, t)| t.contiguous() && t.finder.find(folded).is_some());
+                        let own = terms.filter(|(_, t)| {
+                            t.contiguous()
+                                && (t.finder.find(folded).is_some()
+                                    || (t.pinyin
+                                        && vol.may_have_han(cur)
+                                        && t.by_pinyin(folded, folded).is_some()))
+                        });
                         own.fold(up, |bits, (k, _)| bits | 1 << k)
                     }
                 }
@@ -420,8 +452,18 @@ impl<'a> Eval<'a> {
                     sum += s;
                     named += 1;
                 }
-                None if plan.terms.len() > 1 && t.contiguous() => missing |= 1 << k,
-                None => return None,
+                None => {
+                    let by_pinyin = t.pinyin && vol.may_have_han(node);
+                    match by_pinyin.then(|| t.by_pinyin(folded, orig)).flatten() {
+                        Some(s) => {
+                            min = min.min(s);
+                            sum += s;
+                            named += 1;
+                        }
+                        None if plan.terms.len() > 1 && t.contiguous() => missing |= 1 << k,
+                        None => return None,
+                    }
+                }
             }
         }
         if named == 0 {
@@ -519,6 +561,30 @@ impl<'a> Eval<'a> {
         }
     }
 
+    /// Reports the Chinese names that only Pinyin finds: no scan for a term's text leads to them.
+    fn scan_pinyin(&mut self, range: Range<u32>, best: &mut Best) {
+        let vol = self.vol;
+        let mut from = range.start;
+        while from < range.end {
+            let to = (from / HAN_BLOCK + 1).saturating_mul(HAN_BLOCK).min(range.end);
+            let wanted = if vol.may_have_han(from) { from..to } else { from..from };
+            from = to;
+            let Some(masks) = vol.v.mask.get(wanted.start as usize..wanted.end as usize) else { return };
+            for (node, &mask) in wanted.zip(masks) {
+                if mask & matcher::MASK_NON_ASCII == 0 {
+                    continue;
+                }
+                let folded = vol.v.folded(node as usize);
+                if pinyin::has_han(folded) && self.plan.terms.iter().all(|t| t.finder.find(folded).is_none())
+                {
+                    if let Some(score) = self.score(node, folded, None) {
+                        best.push(vol.record(node), score);
+                    }
+                }
+            }
+        }
+    }
+
     fn scan_fuzzy(&mut self, range: Range<u32>, best: &mut Best) {
         let vol = self.vol;
         let Some(masks) = vol.v.mask.get(range.start as usize..range.end as usize) else { return };
@@ -549,6 +615,7 @@ enum Pass {
     /// Scan for the text of this term.
     Term(usize),
     All,
+    Pinyin,
     Fuzzy,
 }
 
@@ -595,7 +662,7 @@ fn everywhere(
     let has_text = |t: &CTerm| !t.needle.text.is_empty();
     // A pattern or path must match the name, so its own scan finds everything. Plain terms may also
     // match a parent, so each needs a scan.
-    let passes: Vec<Pass> = if plan.terms.is_empty() {
+    let mut passes: Vec<Pass> = if plan.terms.is_empty() {
         vec![Pass::All]
     } else if all_contiguous && plan.terms.iter().all(has_text) {
         (0..plan.terms.len()).map(Pass::Term).collect()
@@ -603,6 +670,11 @@ fn everywhere(
         let driver = plan.terms.iter().position(|t| !t.contiguous() && has_text(t));
         vec![driver.map_or(Pass::All, Pass::Term)]
     };
+    // A scan of everything, or for a pattern that the name must hold, sees these names anyway.
+    let by_text = all_contiguous && matches!(passes.first(), Some(Pass::Term(_)));
+    if by_text && plan.terms.iter().any(|t| t.pinyin) {
+        passes.push(Pass::Pinyin);
+    }
     let mut best = scan(plan, volumes, &passes, all_contiguous, cap, cancel);
 
     let too_few = best.total < FUZZY_BELOW.min(opts.limit);
@@ -625,6 +697,9 @@ fn scan(
     let mut jobs: Vec<(&Volume, Pass, Range<u32>)> = Vec::new();
     for vol in volumes {
         for &pass in passes {
+            if matches!(pass, Pass::Pinyin) && vol.han.is_empty() {
+                continue;
+            }
             for r in &vol.ranges {
                 let mut from = r.start;
                 while from < r.end {
@@ -641,6 +716,7 @@ fn scan(
             match *pass {
                 Pass::Term(k) => eval.scan_term(k, dedupe, range.clone(), &mut best),
                 Pass::All => eval.scan_all(range.clone(), &mut best),
+                Pass::Pinyin => eval.scan_pinyin(range.clone(), &mut best),
                 Pass::Fuzzy => eval.scan_fuzzy(range.clone(), &mut best),
             }
         }

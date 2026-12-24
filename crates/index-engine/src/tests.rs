@@ -1760,3 +1760,80 @@ fn a_pile_of_changes_is_saved_without_a_journal() {
     s.lock().log.extend((60..200).map(new));
     wait("saved while running", || deltas() == 1);
 }
+
+/// `cargo test --release -p index-engine bench_latin -- --ignored --nocapture`
+#[test]
+#[ignore = "micro benchmark: read the printed times"]
+fn bench_latin_names() {
+    const WORDS: [&str; 12] = [
+        "report", "invoice", "photo", "setup", "readme", "backup", "project", "music", "notes", "draft",
+        "budget", "config",
+    ];
+    let dir = TempDir::new();
+    let mut r = Rng(0x2545_F491_4F6C_DD1D);
+    let mut list: Vec<_> = (0..1_000).map(|i| entry(10 + i, ROOT, &format!("folder{i}"), true)).collect();
+    for i in 0..1_000_000u64 {
+        let (a, b) = (WORDS[r.below(WORDS.len())], WORDS[r.below(WORDS.len())]);
+        list.push(entry(2_000 + i, 10 + i % 1_000, &format!("{a}_{b} {}.dat", r.below(10_000)), false));
+    }
+    let st = build(&dir, 1, collect(list), &Rules::default());
+    for text in ["b", "bj", "report", "beijing", "zqxv", "photo draft"] {
+        let q = query(text);
+        let mut times = Vec::new();
+        let mut total = 0;
+        for _ in 0..31 {
+            let start = Instant::now();
+            let target = [Target { slot: 0, state: &st, dirs: vec![0] }];
+            total = run(&target, &q, &SearchOptions::default(), &CancelToken::never()).total;
+            times.push(start.elapsed());
+        }
+        times.sort();
+        println!("{text:12} median {:?} min {:?}, {total} results", times[15], times[0]);
+    }
+}
+
+#[test]
+fn pinyin_finds_chinese_names() {
+    let dir = TempDir::new();
+    let list = vec![
+        entry(10, ROOT, "北京", true),
+        entry(11, 10, "report.txt", false),
+        entry(12, ROOT, "银行账单.pdf", false),
+        entry(13, ROOT, "my 上海report", false),
+        entry(14, ROOT, "bj.txt", false),
+        entry(15, ROOT, "Ünïcode job", false),
+    ];
+    let st = build(&dir, 1, collect(list), &Rules::default());
+    let names = |text: &str| {
+        let (mut found, total) = find(&st, text, vec![0], &SearchOptions::default());
+        assert_eq!(found.len(), total, "{text}: reported twice");
+        found.sort();
+        found
+    };
+    assert_eq!(find(&st, "bj", vec![0], &all()).0, ["\\bj.txt", "\\北京"]);
+    assert_eq!(names("beij"), ["\\北京"]);
+    assert_eq!(names("yhzd"), ["\\银行账单.pdf"]);
+    assert_eq!(names("yhzd ext:pdf"), ["\\银行账单.pdf"]);
+    assert_eq!(names("shrep"), ["\\my 上海report"]);
+    assert_eq!(names("sh report"), ["\\my 上海report"]);
+    assert_eq!(names("bj report"), ["\\北京\\report.txt"], "the folder matches by Pinyin");
+    assert_eq!(names("zd 银行"), ["\\银行账单.pdf"]);
+    assert_eq!(names("report -bj"), ["\\my 上海report", "\\北京\\report.txt"], "exclusion is literal");
+    assert!(names("\"bj\"") == ["\\bj.txt"] && names("zzz").is_empty());
+
+    let only = SearchOptions { only: Some(vec![StableId { volume: 1, file: 10 }]), ..Default::default() };
+    assert_eq!(find(&st, "bj", vec![0], &only).1, 1);
+}
+
+#[test]
+fn pinyin_looks_only_at_blocks_with_chinese_names() {
+    let dir = TempDir::new();
+    let count = u64::from(base::HAN_BLOCK) * 3;
+    let mut list: Vec<_> = (0..count).map(|i| entry(10 + i, ROOT, &format!("a{i} é"), false)).collect();
+    list.push(entry(10 + count, ROOT, "北京", false));
+    let st = build(&dir, 1, collect(list), &Rules::default());
+    let blocks = st.base.han_blocks();
+    assert_eq!(blocks.iter().filter(|&&b| b).count(), 1, "{blocks:?}");
+    assert_eq!(find(&st, "bj", vec![0], &all()).0, ["\\北京"]);
+    assert_eq!(find(&st, "bj a1", vec![0], &all()).1, 0);
+}

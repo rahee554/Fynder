@@ -2,6 +2,7 @@
 //!
 //! Tiers (docs/SEARCH.md): exact > prefix > word boundary > substring > fuzzy. Frequent use alone
 //! orders items within a tier. Only an item picked before for the same search may pass one tier.
+use crate::pinyin;
 use crate::query::TermKind;
 
 pub const TIER_EXACT: i32 = 10_000;
@@ -26,6 +27,9 @@ impl Needle {
     }
 }
 
+/// The bit of [`char_mask`] for any non-ASCII byte.
+pub const MASK_NON_ASCII: u32 = 1 << 29;
+
 /// Set of characters in a folded name: bits 0–25 `a`–`z`, 26 digits, 27 space `-` `_` `.`,
 /// 28 other ASCII, 29 non-ASCII. `needle.mask & !name_mask != 0` proves that a name cannot contain
 /// the needle, not even as a subsequence.
@@ -38,7 +42,7 @@ pub fn char_mask(folded: &[u8]) -> u32 {
                 b'0'..=b'9' => 26,
                 b' ' | b'-' | b'_' | b'.' => 27,
                 0..=0x7F => 28,
-                _ => 29,
+                _ => MASK_NON_ASCII.trailing_zeros() as u8,
             }
     })
 }
@@ -50,7 +54,7 @@ const MAX_FUZZY_CHARS: usize = 64;
 
 /// Shorter names score higher: smooth, monotonic and below [`LEN_SPAN`] for any non-empty name.
 #[inline]
-fn len_bonus(len: usize) -> i32 {
+pub(crate) fn len_bonus(len: usize) -> i32 {
     (LEN_SPAN as usize * 64 / (64 + len)) as i32
 }
 
@@ -81,7 +85,7 @@ fn char_at(s: &[u8], i: usize) -> Option<char> {
 }
 
 /// Does a word start at byte `p`: after a separator, at a digit/letter change or a camelCase hump.
-fn is_boundary(folded: &[u8], orig: &[u8], p: usize) -> bool {
+pub(crate) fn is_boundary(folded: &[u8], orig: &[u8], p: usize) -> bool {
     if p == 0 {
         return true;
     }
@@ -242,18 +246,21 @@ pub fn score_fuzzy(folded: &[u8], orig: &[u8], needle: &Needle) -> Option<i32> {
     align(folded, orig, &needle.text, &mut [0; MAX_FUZZY_CHARS])
 }
 
-/// Every needle must match, contiguously or as an abbreviation; for short lists such as apps and
+/// Every needle must match, contiguously, by Pinyin or as an abbreviation; for short lists such as apps and
 /// commands. The weakest needle decides the tier, the others only order within it. No needles: 0.
 pub fn score_terms(folded: &[u8], orig: &[u8], needles: &[Needle]) -> Option<i32> {
     let mask = char_mask(folded);
     let (mut min, mut sum) = (i32::MAX, 0i64);
     for needle in needles {
-        if needle.mask & !mask != 0 {
+        // A Chinese name lacks the letters that its Pinyin matches.
+        if needle.mask & !mask != 0 && (mask & MASK_NON_ASCII == 0 || !pinyin::has_han(folded)) {
             return None;
         }
         let score = match memchr::memmem::find(folded, &needle.text) {
             Some(pos) => score_substring(folded, orig, pos, needle),
-            None => score_fuzzy(folded, orig, needle)?,
+            None => {
+                pinyin::score(folded, orig, &needle.text).or_else(|| score_fuzzy(folded, orig, needle))?
+            }
         };
         min = min.min(score);
         sum += i64::from(score);
@@ -333,6 +340,10 @@ pub fn highlight(original: &str, terms: &[crate::query::Term]) -> Vec<(usize, us
         } else if let Some(pos) = memchr::memmem::find(folded, needle) {
             let pos = best_occurrence(folded, orig, pos, needle).0;
             ranges.push((pos, pos + needle.len()));
+        } else if let Some(range) =
+            pinyin::find(folded, orig, needle).filter(|_| term.kind == TermKind::Plain)
+        {
+            ranges.push(range);
         } else if term.kind != TermKind::Phrase {
             let mut at = [0; MAX_FUZZY_CHARS];
             if align(folded, orig, needle, &mut at).is_some() {

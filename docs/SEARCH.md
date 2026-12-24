@@ -50,6 +50,14 @@ Grammar checked against `crates/search-core/src/parser.rs` at 96756b7. Items mar
 - Negative terms exclude after the search.
 - No regex.
 
+## Pinyin (SF-24, after 0.1.0)
+- A plain word with a Latin letter also finds Chinese names by Pinyin (`crates/search-core/src/pinyin.rs`): full syllables (`beijing` finds 北京), first letters (`bj`), both mixed (`beij`, `bjing`), the last syllable possibly half typed. `ü` is typed `v` (`lue` also works for `lüe`). `zh`, `ch` and `sh` are not one first letter inside a word: use `z`, `c`, `s`.
+- The match is one contiguous run of the name; other characters match as written (`bjrep` finds `北京report`). Up to 4 readings per character. Only U+4E00..U+9FFF.
+- A Pinyin match scores 1000 below the direct match of the same kind (exact, prefix, word, substring), so the direct one wins.
+- Quoted phrases, globs, path terms and excluded words stay literal. Parent folders match by Pinyin like names. Words over 63 bytes are literal.
+- Cost: names without Chinese characters are never decoded. For plain words with a letter the engine first notes, once per snapshot and in memory only, which blocks of 4096 records hold such a character, and looks by Pinyin only there; the index format is unchanged.
+- The table is built by `crates/search-core/build.rs` from the `pinyin` crate and its pinyin-data (MIT); only the table is linked.
+
 ## Query pipeline (current shape)
 Parse, then scan the partitions that the scope selects, then score, then return the best hits. What an offline drive or share shows is not verified on Windows; SF-19 M5 describes an offline extra folder losing its index (fix claimed in 59fd4b6). A rescan can be lost (SF-19 H3, open).
 

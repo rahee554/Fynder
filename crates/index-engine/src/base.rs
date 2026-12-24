@@ -9,11 +9,13 @@
 use crate::provider::Cursor;
 use memmap2::Mmap;
 use rayon::prelude::*;
+use search_core::pinyin;
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
+use std::sync::OnceLock;
 use std::thread::JoinHandle;
 
 pub const NONE: u32 = u32::MAX;
@@ -87,7 +89,12 @@ pub struct Base {
     count: usize,
     content_sum: u64,
     sect: [(usize, usize); SECTIONS],
+    /// See [`Base::han_blocks`]; not part of the file.
+    han: OnceLock<Vec<bool>>,
 }
+
+/// Records per entry of [`Base::han_blocks`].
+pub const HAN_BLOCK: u32 = 4096;
 
 /// All columns as slices; obtained once per search.
 #[derive(Clone, Copy)]
@@ -310,6 +317,24 @@ impl Writer {
 }
 
 impl Base {
+    /// Which blocks of [`HAN_BLOCK`] records may hold a name with a Chinese character. Looked for
+    /// once, at the first search that needs it.
+    pub fn han_blocks(&self) -> &[bool] {
+        self.han.get_or_init(|| {
+            let v = self.view();
+            let n = v.name_off.len().saturating_sub(1);
+            let block = HAN_BLOCK as usize;
+            (0..n.div_ceil(block))
+                .into_par_iter()
+                .map(|b| {
+                    let at = |record: usize| v.name_off.get(record.min(n)).map(|&o| o as usize);
+                    let names = at(b * block).zip(at((b + 1) * block));
+                    names.and_then(|(from, to)| v.folded.get(from..to)).is_none_or(pinyin::has_han)
+                })
+                .collect()
+        })
+    }
+
     /// Maps and validates the header and section layout. Content is verified by [`Base::verify`];
     /// until then every accessor is bounds checked, so damage can only give wrong names.
     pub fn open(path: &Path) -> io::Result<Base> {
@@ -362,6 +387,7 @@ impl Base {
             map: Some(map),
             path: path.to_path_buf(),
             delete_on_drop: AtomicBool::new(false),
+            han: OnceLock::new(),
             meta: Meta {
                 key: words[W_KEY],
                 root_id: words[W_ROOT_ID],

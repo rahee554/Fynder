@@ -6,3 +6,6 @@ edition.workspace = true
 [dependencies]
 memchr.workspace = true
 serde.workspace = true
+
+[build-dependencies]
+pinyin.workspace = true
