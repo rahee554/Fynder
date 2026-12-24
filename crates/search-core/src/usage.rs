@@ -20,8 +20,8 @@ const MAX_PATH_BYTES: usize = 3 * 32_767;
 
 // Bonus parts; their sum is `MAX_BONUS`. A pick for the same search outweighs frequency alone.
 const FREQUENCY_BONUS: f32 = 500.0;
-const SAME_QUERY_BONUS: f32 = 1_000.0;
-const RELATED_QUERY_BONUS: f32 = 600.0;
+const SAME_QUERY_BONUS: f32 = 1_700.0;
+const RELATED_QUERY_BONUS: f32 = 900.0;
 const FAVORITE_BONUS: i32 = 400;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

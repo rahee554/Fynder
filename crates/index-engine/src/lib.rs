@@ -8,6 +8,8 @@ pub mod provider;
 mod rules;
 mod search;
 mod state;
+#[cfg(test)]
+mod tests;
 
 pub use engine::{
     index_dir, Engine, EngineEvent, ScanFn, ScopeStatus, SearchResults, VolumeState, VolumeStatus,

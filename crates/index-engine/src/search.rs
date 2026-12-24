@@ -359,16 +359,17 @@ impl<'a> Eval<'a> {
         }
         let vol = self.vol;
         let bits = match vol.st.current(dir) {
-            Some(cur) if depth < MAX_DEPTH => match self.parent_terms(vol.st.parent(&vol.v, cur), depth + 1)
-            {
-                GONE => GONE,
-                up => {
-                    let folded = vol.st.folded(&vol.v, cur);
-                    let terms = self.plan.terms.iter().enumerate();
-                    let own = terms.filter(|(_, t)| t.contiguous() && t.finder.find(folded).is_some());
-                    own.fold(up, |bits, (k, _)| bits | 1 << k)
+            Some(cur) if depth < MAX_DEPTH => {
+                match self.parent_terms(vol.st.parent(&vol.v, cur), depth + 1) {
+                    GONE => GONE,
+                    up => {
+                        let folded = vol.st.folded(&vol.v, cur);
+                        let terms = self.plan.terms.iter().enumerate();
+                        let own = terms.filter(|(_, t)| t.contiguous() && t.finder.find(folded).is_some());
+                        own.fold(up, |bits, (k, _)| bits | 1 << k)
+                    }
                 }
-            },
+            }
             _ => GONE,
         };
         self.parents[at] = (dir, bits);
@@ -603,8 +604,7 @@ fn everywhere(
     let mut best = scan(plan, volumes, &passes, all_contiguous, cap, cancel);
 
     let too_few = best.total < FUZZY_BELOW.min(opts.limit);
-    let worth_it =
-        |t: &CTerm| matches!(t.kind, Kind::Contiguous { fuzzy: true }) && t.needle.text.len() > 1;
+    let worth_it = |t: &CTerm| matches!(t.kind, Kind::Contiguous { fuzzy: true }) && t.needle.text.len() > 1;
     let fuzzy = opts.fuzzy && too_few && all_contiguous && plan.terms.iter().any(worth_it);
     if fuzzy && !cancel.is_cancelled() {
         best = best.merge(scan(plan, volumes, &[Pass::Fuzzy], false, cap, cancel));
@@ -724,9 +724,8 @@ fn boost(plan: &Plan, volumes: &[Volume], opts: &SearchOptions, mut best: Best, 
 fn sort(volumes: &[Volume], hits: &mut [Ranked], opts: &SearchOptions) {
     let find = |r: &Ranked| volumes.iter().find(|v| v.target.slot == r.record.slot);
     let name = |r: &Ranked| find(r).map_or(&[][..], |v| v.st.folded(&v.v, r.record.index));
-    let is_dir = |r: &Ranked| {
-        find(r).is_some_and(|v| v.st.meta(&v.v, r.record.index).flags & flags::DIR != 0)
-    };
+    let is_dir =
+        |r: &Ranked| find(r).is_some_and(|v| v.st.meta(&v.v, r.record.index).flags & flags::DIR != 0);
     let by_name = |a: &Ranked, b: &Ranked| name(a).cmp(name(b)).then_with(|| better(a, b));
     let flip = |o: Ordering| if opts.descending { o.reverse() } else { o };
     match opts.sort {

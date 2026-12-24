@@ -2,7 +2,9 @@
 use crate::base::{self, unpack_size, unpack_time, Meta};
 use crate::builder::Collector;
 use crate::persist::Store;
-use crate::provider::{Change, Cursor, EngineConfig, EntrySink, PollOutcome, Provider, ScanOutcome, VolumeInfo};
+use crate::provider::{
+    Change, Cursor, EngineConfig, EntrySink, PollOutcome, Provider, ScanOutcome, VolumeInfo,
+};
 use crate::rules::{self, Rules};
 use crate::search::{self, Ranked, SearchOptions, Target};
 use crate::state::State;
@@ -512,9 +514,12 @@ impl Worker {
         (self.on_event)(EngineEvent::Status(self.volume.slot));
     }
 
-    fn publish(&self, base: base::Base) {
+    /// Makes a snapshot, with changes saved for it already applied, the current state.
+    fn publish(&self, base: base::Base, changes: Vec<Change>) {
         let generation = self.generations.fetch_add(1, Relaxed);
-        let state = State::new(self.volume.info.clone(), Arc::new(base), self.rules.clone(), generation);
+        let mut state = State::new(self.volume.info.clone(), Arc::new(base), self.rules.clone(), generation);
+        // Folders that are new here come with their content, so there is nothing to list.
+        changes.into_iter().for_each(|c| state.apply(c, &mut Vec::new()));
         let old = self.volume.state.write().replace(state);
         if let Some(old) = old {
             old.base.retire();
@@ -534,13 +539,13 @@ impl Worker {
         }
         self.seq = seq;
         self.cursor = base.meta.cursor;
-        self.publish(base);
+        let mut saved = Vec::new();
         if let Some((cursor, changes)) = self.store.load_delta(seq) {
             if self.cursor.is_some_and(|c| c.journal_id == cursor.journal_id && c.next <= cursor.next) {
-                self.apply(changes);
-                self.cursor = Some(cursor);
+                (self.cursor, saved) = (Some(cursor), changes);
             }
         }
+        self.publish(base, saved);
         (self.saved, self.dirty) = (self.cursor, false);
         self.set(VolumeState::Ready);
         (self.on_event)(EngineEvent::Changed(self.volume.slot));
@@ -551,7 +556,11 @@ impl Worker {
             return Next::Scan(None);
         }
         // Without a persistent change stream nobody knows what happened since the last run.
-        if self.cursor.is_none() { Next::Scan(None) } else { Next::Poll }
+        if self.cursor.is_none() {
+            Next::Scan(None)
+        } else {
+            Next::Poll
+        }
     }
 
     fn command(&mut self, c: Command) -> Option<Next> {
@@ -675,7 +684,7 @@ impl Worker {
         let base = base::write(&path, &meta, columns).inspect_err(|_| {
             let _ = std::fs::remove_file(&path);
         })?;
-        self.publish(base);
+        self.publish(base, Vec::new());
         self.store.remove_delta(self.seq);
         (self.seq, self.next_seq) = (seq, seq.wrapping_add(1).max(1));
         (self.cursor, self.saved, self.dirty) = (cursor, cursor, false);

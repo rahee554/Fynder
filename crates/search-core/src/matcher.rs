@@ -1,7 +1,7 @@
 //! Name matching and scoring. Owner: SF-03. Called in the engine's hot loop: no allocation.
 //!
-//! Tiers (docs/SEARCH.md): exact > prefix > word boundary > substring > fuzzy. The usage bonus is
-//! bounded to less than one tier.
+//! Tiers (docs/SEARCH.md): exact > prefix > word boundary > substring > fuzzy. Frequent use alone
+//! orders items within a tier. Only an item picked before for the same search may pass one tier.
 use crate::query::TermKind;
 
 pub const TIER_EXACT: i32 = 10_000;
@@ -9,8 +9,8 @@ pub const TIER_PREFIX: i32 = 8_000;
 pub const TIER_WORD: i32 = 6_000;
 pub const TIER_SUBSTR: i32 = 4_000;
 pub const TIER_FUZZY: i32 = 1_000;
-/// Largest usage/favorite bonus; below the distance of two tiers.
-pub const MAX_BONUS: i32 = 1_900;
+/// Largest usage/favorite bonus: more than one tier, clearly less than two.
+pub const MAX_BONUS: i32 = 2_600;
 
 /// Folded needle prepared once per query.
 #[derive(Clone, Debug)]

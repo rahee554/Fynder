@@ -95,9 +95,6 @@ impl State {
     pub fn is_dead(&self, i: u32) -> bool {
         self.dead.get(i as usize / 64).is_some_and(|w| w >> (i % 64) & 1 != 0)
     }
-    pub fn has_dead(&self) -> bool {
-        self.dead_count > 0
-    }
     /// Number of live records without the root.
     pub fn live(&self) -> usize {
         self.base.len() - self.dead_count + self.live_slots - 1

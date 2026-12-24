@@ -30,7 +30,8 @@ pub struct Collector {
 impl EntrySink for Collector {
     fn push(&mut self, e: RawEntry<'_>) {
         // Room for the longest name, and for one NUL per record later on.
-        if self.names.len() + self.id.len() + 4 * 1024 >= NONE as usize || self.id.len() >= NONE as usize - 2 {
+        if self.names.len() + self.id.len() + 4 * 1024 >= NONE as usize || self.id.len() >= NONE as usize - 2
+        {
             self.dropped += 1;
             return;
         }
@@ -204,8 +205,7 @@ impl Collector {
         c.modified = pick(&self.modified, 0);
         c.flags = order.par_iter().map(|&o| if o == 0 { flags::DIR } else { self.flags[entry(o)] }).collect();
         c.id = order.par_iter().map(|&o| if o == 0 { root_id } else { self.id[entry(o)] }).collect();
-        let mut by_id: Vec<(u64, u32)> =
-            c.id.par_iter().enumerate().map(|(i, &id)| (id, i as u32)).collect();
+        let mut by_id: Vec<(u64, u32)> = c.id.par_iter().enumerate().map(|(i, &id)| (id, i as u32)).collect();
         by_id.par_sort_unstable();
         c.by_id = by_id.par_iter().map(|p| p.1).collect();
         drop(by_id);
