@@ -271,6 +271,8 @@ fn bar(dark: bool, scale: f32, query: &str, rows: impl Fn(Hit) -> Vec<ResultRow>
 /// Eight rows under three headings, the most that `max-rows` allows.
 fn bar_rows(hit: Hit) -> Vec<ResultRow> {
     let mut rows = files("rep", hit, 8);
+    // D: first, it is "this drive".
+    rows[4..].rotate_left(2);
     for r in rows.iter_mut().take(3) {
         r.path_head = Default::default();
         r.path_tail = Default::default();

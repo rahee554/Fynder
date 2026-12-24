@@ -367,11 +367,15 @@ export component PreviewPane inherits Rectangle {
             min-height: 60px;
             clip: true;
             if preview.image.width > 0: Image {
+                width: parent.width;
+                height: parent.height;
                 source: preview.image;
                 image-fit: contain;
                 accessible-role: none;
             }
             if preview.image.width == 0 && preview.text != "": Text {
+                width: parent.width;
+                height: parent.height;
                 text: preview.text;
                 color: Theme.text;
                 font-family: "Consolas";
