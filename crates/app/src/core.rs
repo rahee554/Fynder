@@ -91,6 +91,9 @@ pub struct Core {
     /// Held while drives are opened and closed, so only [`Core::sync_volumes`] and background jobs
     /// lock it. Everybody else reads `volumes`.
     mounted: Mutex<Vec<Mounted>>,
+    /// Held from the look at the disks to the end of its consequences, so that an older look never
+    /// replaces a newer one.
+    syncing: Mutex<()>,
     /// A thread looks for new drives.
     looking: AtomicBool,
     volumes: RwLock<Vec<Mounted>>,
@@ -190,6 +193,7 @@ impl Core {
             history: Mutex::new(history),
             apps: RwLock::default(),
             mounted: Mutex::default(),
+            syncing: Mutex::default(),
             looking: AtomicBool::new(false),
             volumes: RwLock::default(),
             may_save: !matches!(note, LoadNote::Unreadable { .. }),
@@ -446,8 +450,7 @@ impl Core {
         if !self.may_save {
             return;
         }
-        // First, so that an older look at the drives never replaces a newer one.
-        let mut mounted = self.mounted.lock();
+        let _one_at_a_time = self.syncing.lock();
         let settings = self.settings();
         let mut found: Vec<(VolumeInfo, bool)> = fs::list_volumes().into_iter().map(|v| (v, false)).collect();
         for folder in &settings.index.extra_folders {
@@ -455,6 +458,7 @@ impl Core {
                 found.push((info, true));
             }
         }
+        let mut mounted = self.mounted.lock();
         let before: Vec<_> = mounted.iter().map(|m| (m.info.key, m.slot)).collect();
         // Gone drives stay, so that their last known content can still be found. Removed folders go.
         mounted.retain(|m| {
@@ -663,7 +667,10 @@ impl Core {
                 n => format!("{n} drives"),
             };
             out.busy = true;
-            out.text = format!("Indexing {place}, {} items", format::count(scanned as usize));
+            out.text = match scanned {
+                0 => format!("Indexing {place}"),
+                n => format!("Indexing {place}, {} items", format::count(n as usize)),
+            };
             if known > 0 {
                 out.progress = (scanned as f32 / known as f32).min(0.99);
             }
@@ -747,18 +754,13 @@ impl Core {
         self.history_dirty.store(true, Relaxed);
     }
 
-    /// Where a remembered item is now. It keeps its id when it is renamed or its drive gets another
-    /// letter, and its path when it is made again. What changed is remembered.
+    /// Where a remembered item is now. What changed is remembered.
     pub fn locate(&self, e: &UsageEntry) -> Option<Hit> {
         let at_path = self.engine.lookup(&e.path);
         if at_path.as_ref().is_some_and(|h| h.id == e.id) {
             return at_path;
         }
-        let same_kind = at_path.filter(|h| h.is_dir() == e.is_dir);
-        // The bin is only in the index if the user took it off the exclusions.
-        let moved =
-            self.engine.lookup_id(e.id).filter(|h| !h.path.to_lowercase().contains(r":\$recycle.bin\"));
-        let hit = moved.or(same_kind)?;
+        let hit = current(e, at_path, || self.engine.lookup_id(e.id))?;
         self.history.lock().usage.found_again(e.id, hit.id, &hit.path);
         self.history_dirty.store(true, Relaxed);
         Some(hit)
@@ -856,9 +858,68 @@ fn score_name(folded: &[u8], original: &[u8], needles: &[Needle]) -> Option<i32>
     needles.iter().all(fits).then(|| matcher::score_terms(folded, original, needles)).flatten()
 }
 
+/// What a remembered item is now, if its path has another id or none. The path comes first: many programs
+/// save by renaming the old file and writing a new one. But only on the same volume, because another stick
+/// can have the same letter. Then the id, which stays when the item is renamed or the letter changes.
+fn current(e: &UsageEntry, at_path: Option<Hit>, by_id: impl FnOnce() -> Option<Hit>) -> Option<Hit> {
+    let same = at_path.filter(|h| h.is_dir() == e.is_dir && h.id.volume == e.id.volume);
+    // The bin is only in the index if the user took it off the exclusions.
+    let kept = |h: &Hit| !h.path.to_lowercase().contains(r":\$recycle.bin\");
+    same.or_else(|| by_id().filter(kept))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use search_core::{flags, RecordRef};
+
+    fn found(path: &str, volume: u64, file: u64, flags: u8) -> Hit {
+        Hit {
+            record: RecordRef { generation: 1, slot: 0, index: 0 },
+            id: StableId { volume, file },
+            path: path.into(),
+            path_wide: path.encode_utf16().collect(),
+            name_start: 3,
+            flags,
+            size: None,
+            modified: None,
+            score: 0,
+        }
+    }
+
+    fn favorite(path: &str, is_dir: bool) -> UsageEntry {
+        let mut usage = search_core::usage::UsageStore::new();
+        usage.set_favorite(StableId { volume: 1, file: 7 }, path, is_dir, true);
+        usage.favorites()[0].clone()
+    }
+
+    #[test]
+    fn a_favorite_stays_with_the_saved_file_not_its_backup() {
+        let e = favorite(r"E:\plan.txt", false);
+        let saved = found(r"E:\plan.txt", 1, 8, 0);
+        let backup = || Some(found(r"E:\plan.bak", 1, 7, 0));
+        assert_eq!(current(&e, Some(saved.clone()), backup), Some(saved));
+    }
+
+    #[test]
+    fn a_favorite_is_not_taken_over_by_another_stick() {
+        let e = favorite(r"E:\photos", true);
+        let other = found(r"E:\photos", 2, 7, flags::DIR);
+        // Its own volume is not loaded, so nothing is known and nothing is written.
+        assert_eq!(current(&e, Some(other.clone()), || None), None);
+        let own = found(r"F:\photos", 1, 7, flags::DIR);
+        assert_eq!(current(&e, Some(other), || Some(own.clone())), Some(own));
+    }
+
+    #[test]
+    fn a_renamed_favorite_is_found_by_its_id() {
+        let e = favorite(r"E:\photos", true);
+        let renamed = found(r"E:\pictures", 1, 7, flags::DIR);
+        assert_eq!(current(&e, None, || Some(renamed.clone())), Some(renamed.clone()));
+        let file = found(r"E:\photos", 1, 9, 0);
+        assert_eq!(current(&e, Some(file), || Some(renamed.clone())), Some(renamed), "a file is no folder");
+        assert_eq!(current(&e, None, || Some(found(r"E:\$Recycle.Bin\S-1\$R1", 1, 7, flags::DIR))), None);
+    }
 
     #[test]
     fn app_abbreviations() {

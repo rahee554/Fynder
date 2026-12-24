@@ -88,6 +88,8 @@ export component LauncherWindow inherits Window {
     function open-actions(index: int) {
         if (rows.length > 0) {
             root.actions-requested(index);
+            // Nothing can be done while the rows are about to change.
+            if (root.actions.length == 0) { return; }
             panel.current = 0;
             root.preview-open = false;
             root.actions-open = true;

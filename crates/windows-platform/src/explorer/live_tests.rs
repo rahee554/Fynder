@@ -1,6 +1,7 @@
 //! Tests that open windows and send input. They run on the desktop of whoever starts them:
 //! `cargo test -p windows-platform explorer::live_tests -- --ignored --nocapture --test-threads=1`
 //! Do not touch the keyboard or mouse while they run.
+use super::service::Start;
 use super::{dialogs, focus, window, ExplorerService};
 use crate::events::{RawHwnd, TypeHost};
 use std::path::PathBuf;
@@ -132,12 +133,12 @@ fn drive_dialog(save: bool, title: &'static str) {
     let _close = Close(hwnd);
     std::thread::sleep(Duration::from_millis(500));
 
-    let service = ExplorerService::start().expect("service");
-    service.navigate_dialog(hwnd, &sub).expect("navigate");
+    let start = Start::default();
+    dialogs::navigate_dialog(hwnd, &sub, &start).expect("navigate");
     let folder = eventually("the folder", || dialogs::current_folder(hwnd));
     assert!(super::paths::same(&folder, &sub), "{folder}");
-    service.pick_file(hwnd, &format!(r"{sub}\target.txt")).expect("pick");
-    service.navigate_dialog(hwnd, &tree.path()).expect("navigate keeps the name");
+    dialogs::pick_file(hwnd, &format!(r"{sub}\target.txt"), &start).expect("pick");
+    dialogs::navigate_dialog(hwnd, &tree.path(), &start).expect("navigate keeps the name");
     // SAFETY: plain query.
     assert!(unsafe { IsWindow(Some(window::hwnd(hwnd))) }.as_bool(), "dialog was confirmed");
 

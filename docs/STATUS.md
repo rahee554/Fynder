@@ -18,17 +18,19 @@ Release 0.1.0, 2026-12-25. The gates and what was left out are in [TASKS.md](TAS
 ## Memory and CPU
 Private working set unless noted, release build of 9d12679, Windows 11 build 26300, a busy machine.
 
-| Situation | 7 real drives, 4.5 million items, index 393 MB | Sample index, 105 items |
+| Situation | 8 real drives, 7.4 million items, index 618 MB | Sample index, 105 items |
 |---|---|---|
-| In the tray | 8.3 to 12.2 MB (private bytes 33.7 to 36.6) | 1.2 MB (private bytes 11.9) |
-| Launcher open | 13.0 MB | 2.7 MB |
-| After four searches | 19.8 MB | 9.3 MB |
-| Deep search | 25.8 MB (peak private bytes 119.9 during searches) | 13.0 MB |
-| Hidden again | 10.2 MB after 30 s | 2.5 MB after 75 s |
-| Peak private bytes at the start | 38 MB | not recorded |
+| In the tray | 12.9 to 16.5 MB (private bytes 18 to 22) | 1.2 MB (private bytes 11.9) |
+| Launcher open | 16.5 MB | 2.7 MB |
+| After four searches | 19.7 MB | 9.3 MB |
+| Deep search | 26.9 MB (peak private bytes 105 during searches) | 13.0 MB |
+| Hidden again | 8.1 MB after 30 s, 20.7 MB after 150 s (see below) | 2.5 MB after 75 s |
+| Peak private bytes at the start | 18 MB, 23 MB in the first two minutes | not recorded |
 
-- The two drives on a slow hard disk were still in their first scan during that run, so the idle processor use seen (4 % of one core) is not an idle value. Deep searches over all seven drives: 6, 71, 27 and 9 ms, as shown in the window.
-- First index of the system SSD (4.3 million items) and the small drives: about 2 minutes, without administrator rights.
+- A ninth drive on a slow hard disk was in its first scan during the whole run, with other programs using the same disk. That scan is part of the numbers after 150 s, and the processor use seen in the tray (3.4 % of one core) is not an idle value. The idle value is not measured.
+- Deep searches over all eight drives: 6, 27, 21 and 8 ms, as shown in the window.
+- An earlier run with 7 drives, 4.5 million items: 8 to 12 MB in the tray, 25.8 MB in deep search.
+- First index, without administrator rights: system SSD with 4.3 million items about 2 minutes; 2.9 million items on the busy hard disk 100 minutes; peak private bytes 505 MB.
 - Synthetic index of 4 million items (index-engine, SF-17a): a restart with nothing changed needs 3.4 MiB of extra memory (455 before) and writes no index file; a full build 216 MiB (453 before).
 - Before SF-17a and SF-17b (a32620d, 8 drives, 5.5 million items): in the tray 27 to 33 MB, peak private memory 72 MB at the start and 824 MB during the first full index.
 - Program alone (105-item sample index, a32620d): 10 MB private memory; 0.8 to 4 MB private working set while hidden.

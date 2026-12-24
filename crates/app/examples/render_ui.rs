@@ -625,6 +625,9 @@ fn places_checks() {
             s.chord(Key::Control, "d");
             assert_eq!(take(), "", "the action panel has the keyboard");
             s.key(Key::Escape);
+            s.ui.set_actions(model(Vec::new()));
+            s.chord(Key::Control, "o");
+            assert!(!s.ui.get_actions_open(), "an empty panel stays closed");
             s.ui.set_rows(model(Vec::new()));
             s.ui.invoke_results_updated(0);
             s.chord(Key::Control, "d");

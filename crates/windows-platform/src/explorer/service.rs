@@ -4,16 +4,22 @@ use super::{dialogs, paths};
 use crate::events::RawHwnd;
 use crossbeam_channel::{bounded, Sender};
 use std::fmt;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
 const TIMEOUT: Duration = Duration::from_secs(1);
-/// Dialog navigation waits for the address edit and for the user to release modifier keys.
-const DIALOG_TIMEOUT: Duration = Duration::from_secs(3);
+/// For everything that changes a window. Explorer can need seconds for a folder on a slow disk, and a
+/// dialog waits for the user to release modifier keys.
+const ACTION_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExplorerError {
+    /// No answer in time. An action was started and may still finish.
     Timeout,
+    /// No time was left to start the action. Nothing was changed and nothing will be.
+    NotStarted,
     /// No such window, folder or item.
     NotFound,
     /// The window cannot do this safely.
@@ -26,6 +32,7 @@ impl fmt::Display for ExplorerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Timeout => f.write_str("Explorer did not answer in time"),
+            Self::NotStarted => f.write_str("Explorer is busy, nothing was changed"),
             Self::NotFound => f.write_str("window, folder or item not found"),
             Self::Unsupported => f.write_str("not supported for this window"),
             Self::Os(code) => write!(f, "Windows error 0x{code:08X}"),
@@ -43,12 +50,28 @@ impl From<windows::core::Error> for ExplorerError {
 
 pub type Result<T> = std::result::Result<T, ExplorerError>;
 
-/// Nothing may be started for a caller who has given up: it would happen out of the blue.
-pub(super) fn in_time(deadline: Instant) -> Result<()> {
-    if Instant::now() < deadline {
-        Ok(())
-    } else {
-        Err(ExplorerError::Timeout)
+/// Settles whether an action takes place: either the worker begins it or the caller gives up on it, never
+/// both. So the caller may try something else after [`ExplorerError::NotStarted`].
+#[derive(Clone, Default)]
+pub struct Start(Arc<AtomicU8>);
+
+impl Start {
+    const BEGUN: u8 = 1;
+    const GIVEN_UP: u8 = 2;
+
+    /// The worker calls this before it changes anything, as often as it likes.
+    pub fn begin(&self) -> Result<()> {
+        match self.0.compare_exchange(0, Self::BEGUN, Ordering::AcqRel, Ordering::Acquire) {
+            Ok(_) | Err(Self::BEGUN) => Ok(()),
+            Err(_) => Err(ExplorerError::NotStarted),
+        }
+    }
+
+    fn give_up(&self) -> ExplorerError {
+        match self.0.compare_exchange(0, Self::GIVEN_UP, Ordering::AcqRel, Ordering::Acquire) {
+            Err(Self::BEGUN) => ExplorerError::Timeout,
+            _ => ExplorerError::NotStarted,
+        }
     }
 }
 
@@ -108,6 +131,22 @@ impl ExplorerService {
         result.recv_deadline(deadline).unwrap_or(Err(ExplorerError::Timeout))
     }
 
+    /// Like `call`, for something that changes a window. The callers below look at the disk first, on
+    /// their own thread: a disk that wakes up takes seconds and must neither use up the time nor hold up
+    /// the worker.
+    fn act<T: Send + 'static>(
+        &self,
+        timeout: Duration,
+        run: impl FnOnce(&Start, Instant) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let start = Start::default();
+        let worker = start.clone();
+        match self.call(timeout, move |deadline| run(&worker, deadline)) {
+            Err(ExplorerError::Timeout) => Err(start.give_up()),
+            other => other,
+        }
+    }
+
     /// Folder of the visible tab; `None` for This PC, libraries and other virtual folders.
     pub fn active_folder(&self, hwnd: RawHwnd) -> Result<Option<String>> {
         self.call(TIMEOUT, move |_| shell::active_folder(hwnd))
@@ -128,19 +167,16 @@ impl ExplorerService {
         self.call(TIMEOUT, |_| Ok(dialogs::dialog_targets(&shell::list()?)))
     }
 
-    /// Navigates the visible tab of `hwnd` and focuses its file list. `Ok` once it is on its way.
-    ///
-    /// This and the calls below first look at the disk, on the thread of the caller: a disk that wakes
-    /// up takes seconds and must neither use up the timeout nor hold up the worker.
+    /// Navigates the visible tab of `hwnd` and focuses its file list.
     pub fn navigate(&self, hwnd: RawHwnd, folder: &str) -> Result<NavigateMethod> {
         let folder = shell::directory(folder)?;
-        self.call(TIMEOUT, move |deadline| shell::navigate(hwnd, &folder, deadline))
+        self.act(ACTION_TIMEOUT, move |start, deadline| shell::navigate(hwnd, &folder, start, deadline))
     }
 
     /// Selects, shows and focuses `path` in `hwnd`, navigating to its parent first if needed.
     pub fn select(&self, hwnd: RawHwnd, path: &str) -> Result<()> {
         let (parent, path) = shell::item(path)?;
-        self.call(TIMEOUT, move |deadline| shell::select(hwnd, &parent, &path, deadline))
+        self.act(ACTION_TIMEOUT, move |start, deadline| shell::select(hwnd, &parent, &path, start, deadline))
     }
 
     pub fn selected_items(&self, hwnd: RawHwnd) -> Result<Vec<String>> {
@@ -150,18 +186,18 @@ impl ExplorerService {
     /// Shows `path` selected in an Explorer window, reusing one already on its folder.
     pub fn reveal(&self, path: &str) -> Result<()> {
         let (parent, path) = shell::item(path)?;
-        self.call(TIMEOUT, move |deadline| shell::reveal(&parent, &path, deadline))
+        self.act(ACTION_TIMEOUT, move |start, deadline| shell::reveal(&parent, &path, start, deadline))
     }
 
     pub fn navigate_dialog(&self, hwnd: RawHwnd, folder: &str) -> Result<()> {
         let folder = shell::directory(folder)?;
-        self.call(DIALOG_TIMEOUT, move |deadline| dialogs::navigate_dialog(hwnd, &folder, deadline))
+        self.act(ACTION_TIMEOUT, move |start, _| dialogs::navigate_dialog(hwnd, &folder, start))
     }
 
     pub fn pick_file(&self, hwnd: RawHwnd, path: &str) -> Result<()> {
-        let (parent, leaf) = paths::split(path).ok_or(ExplorerError::NotFound)?;
-        let parent = shell::directory(&parent)?;
-        self.call(DIALOG_TIMEOUT, move |deadline| dialogs::pick_file(hwnd, &parent, &leaf, deadline))
+        shell::directory(&paths::split(path).ok_or(ExplorerError::NotFound)?.0)?;
+        let path = path.to_owned();
+        self.act(ACTION_TIMEOUT, move |start, _| dialogs::pick_file(hwnd, &path, start))
     }
 }
 
@@ -173,9 +209,10 @@ mod tests {
     fn a_missing_folder_never_reaches_the_worker() {
         let service = ExplorerService::start().expect("thread");
         let busy = service.clone();
+        let pause = Duration::from_millis(400);
         let hung = std::thread::spawn(move || {
-            busy.call(Duration::from_millis(400), |_| {
-                std::thread::sleep(Duration::from_millis(400));
+            busy.call(pause * 2, move |_| {
+                std::thread::sleep(pause);
                 Ok(())
             })
         });
@@ -188,14 +225,7 @@ mod tests {
         assert_eq!(service.select(0, missing), Err(ExplorerError::NotFound));
         assert_eq!(service.reveal(missing), Err(ExplorerError::NotFound));
         assert!(start.elapsed() < Duration::from_millis(300), "did not wait for the worker");
-        let _ = hung.join();
-    }
-
-    #[test]
-    fn a_late_job_starts_nothing() {
-        assert_eq!(in_time(Instant::now() + TIMEOUT), Ok(()));
-        let late = Instant::now();
-        assert_eq!(in_time(late), Err(ExplorerError::Timeout));
+        assert_eq!(hung.join().ok(), Some(Ok(())));
     }
 
     #[test]
@@ -217,5 +247,26 @@ mod tests {
         assert!(start.elapsed() < Duration::from_millis(190));
         assert_eq!(service.call(TIMEOUT, |_| Ok(7)), Ok(7));
         assert!(seen.try_recv().is_err());
+    }
+
+    #[test]
+    fn an_action_is_begun_or_given_up_never_both() {
+        let service = ExplorerService::start().expect("thread");
+        let short = Duration::from_millis(50);
+        let slow = Duration::from_millis(150);
+        let begun = service.act(short, move |start, _| {
+            start.begin()?;
+            std::thread::sleep(slow);
+            start.begin()
+        });
+        assert_eq!(begun, Err(ExplorerError::Timeout));
+        let (told, seen) = bounded(1);
+        let late = service.act(slow + slow, move |start, _| {
+            std::thread::sleep(slow * 3);
+            let _ = told.send(start.begin());
+            Ok(())
+        });
+        assert_eq!(late, Err(ExplorerError::NotStarted));
+        assert_eq!(seen.recv(), Ok(Err(ExplorerError::NotStarted)));
     }
 }

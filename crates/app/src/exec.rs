@@ -198,11 +198,14 @@ pub fn open(core: &Core, item: &Item, context: &Context, how: Open) -> Result {
     }
 }
 
-/// Whether the window did nothing and a new one may open instead. After a timeout it may still get
-/// there, and the user would have two.
+/// Whether the window did nothing and a new one may open instead. After a timeout it still gets there,
+/// and the user would have two.
 fn did_nothing(e: ExplorerError) -> bool {
     match e {
-        ExplorerError::NotFound | ExplorerError::Unsupported | ExplorerError::Os(_) => true,
+        ExplorerError::NotStarted
+        | ExplorerError::NotFound
+        | ExplorerError::Unsupported
+        | ExplorerError::Os(_) => true,
         ExplorerError::Timeout => false,
     }
 }
@@ -217,27 +220,26 @@ fn open_path(core: &Core, path: &Path, is_dir: bool, context: &Context, how: Ope
                 return core.explorer.pick_file(h.top, name).map_err(text);
             }
             match core.explorer.navigate_dialog(h.top, name) {
-                // For example closed in the meantime.
+                // For example closed in the meantime. A dialog that did not follow is reported.
                 Err(e) if did_nothing(e) => run(Action::Open, &target).map(|_| ()),
                 done => done.map_err(text),
             }
         }
         (Some(h), Some(name), Open::Default) if h.host == TypeHost::Explorer && is_dir => {
             match core.explorer.navigate(h.top, name) {
-                Ok(_) => Ok(()),
                 Err(e) if did_nothing(e) => run(Action::Open, &target).map(|_| ()),
-                Err(e) => Err(text(e)),
+                _ => Ok(()),
             }
         }
         (Some(h), Some(name), Open::Reveal) if h.host == TypeHost::Explorer => {
             match core.explorer.select(h.top, name) {
                 Err(e) if did_nothing(e) => run(Action::Reveal, &target).map(|_| ()),
-                done => done.map_err(text),
+                _ => Ok(()),
             }
         }
         (_, Some(name), Open::Reveal) => match core.explorer.reveal(name) {
-            Ok(()) => Ok(()),
-            Err(_) => run(Action::Reveal, &target).map(|_| ()),
+            Err(e) if did_nothing(e) => run(Action::Reveal, &target).map(|_| ()),
+            _ => Ok(()),
         },
         (_, None, Open::Reveal) => run(Action::Reveal, &target).map(|_| ()),
         (_, _, Open::Admin) => run(Action::OpenAsAdmin, &target).map(|_| ()),
@@ -392,7 +394,8 @@ mod tests {
     #[test]
     fn no_second_window_after_a_timeout() {
         assert!(!did_nothing(ExplorerError::Timeout));
-        for e in [ExplorerError::NotFound, ExplorerError::Unsupported, ExplorerError::Os(-1)] {
+        use ExplorerError as E;
+        for e in [E::NotStarted, E::NotFound, E::Unsupported, E::Os(-1)] {
             assert!(did_nothing(e));
         }
     }

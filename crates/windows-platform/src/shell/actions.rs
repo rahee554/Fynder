@@ -182,6 +182,15 @@ fn verify(target: &Target) -> Result<bool, ActionError> {
     Ok(is_dir)
 }
 
+/// A drive root such as `E:\` whose letter is in `mask`. Opening one that is locked by BitLocker asks
+/// for the key, but reading anything about it fails before that.
+fn is_drive_in(mask: u32, path: &Path) -> bool {
+    match path.as_os_str().as_encoded_bytes() {
+        [l, b':', b'\\'] if l.is_ascii_alphabetic() => mask & (1 << (l.to_ascii_uppercase() - b'A')) != 0,
+        _ => false,
+    }
+}
+
 pub(crate) fn valid_name(name: &str) -> Result<(), ActionError> {
     let base = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
     let device = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
@@ -209,7 +218,8 @@ pub fn execute(action: &Action, targets: &[Target], owner_hwnd: isize) -> Result
     }
     let mut dirs = Vec::with_capacity(targets.len());
     for t in targets {
-        dirs.push(verify(t)?);
+        let unread = *action == Action::Open && is_drive_in(crate::sys::drive_mask(), &t.path);
+        dirs.push(unread || verify(t)?);
     }
     match run(action, targets, &dirs, owner_hwnd) {
         Err(ActionError::Cancelled) => Ok(Outcome::Cancelled),
@@ -707,6 +717,14 @@ fn open_terminal(dir: &Path, admin: bool, owner: isize) -> Result<(), ActionErro
 mod tests {
     use super::super::testutil::TempDir;
     use super::*;
+
+    #[test]
+    fn drives_are_opened_without_reading_them() {
+        let is = |path: &str| is_drive_in(0b10000, Path::new(path));
+        assert!(is(r"E:\") && is(r"e:\"));
+        assert!(!is(r"D:\"), "no such drive");
+        assert!(!is(r"E:\x") && !is("E:") && !is(r"\\nas\x"));
+    }
 
     #[test]
     fn name_rules() {

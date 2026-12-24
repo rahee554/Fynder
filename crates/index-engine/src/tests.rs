@@ -724,6 +724,7 @@ fn live_changes_restart_and_delta_file() {
     let files = std::fs::read_dir(&dir.0).unwrap().count();
     assert_eq!(files, 1, "one snapshot is left");
     e.remove_volume(slot, true);
+    assert!(e.lookup_id(id(10)).is_none(), "not loaded");
     assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
 }
 

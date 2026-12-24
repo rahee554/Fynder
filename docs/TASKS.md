@@ -45,7 +45,7 @@ Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 10
 
 ## Release 0.1.0 gates
 - Tests, clippy, formatting: passed on GitHub Actions at 0c17e60 (whole workspace); 341 passed, 0 failed, 20 ignored in the last local run. The Release workflow repeats them on the tagged commit and publishes only if they pass.
-- Real drives: 8 to 12 MB in the tray and 26 MB in deep search with 4.5 million items (STATUS).
+- Real drives: 8 to 21 MB in the tray and 27 MB in deep search with 7.4 million items (STATUS).
 - Installer: built and tested by the Release workflow from the tagged commit.
 - Security: no critical, high or medium finding open in the program or in setup. Tags are not protected (STATUS).
 - Not done: installer as a standard user and on a personal PC, Explorer typing, double Ctrl and Quick Switch by hand, turbo scan with a real administrator prompt, screen reader and IME tests, code signing.
