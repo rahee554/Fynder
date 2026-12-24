@@ -661,8 +661,8 @@ fn scan(
             let node = vol.st.n() + s as u32;
             let score = match fuzzy {
                 true if plan.mask & !slot.mask != 0 => None,
-                true => eval.score_fuzzy(node, &slot.folded),
-                false => eval.score(node, &slot.folded, None),
+                true => eval.score_fuzzy(node, slot.folded()),
+                false => eval.score(node, slot.folded(), None),
             };
             if let Some(score) = score.filter(|_| whole || vol.in_scope(node)) {
                 best.push(vol.record(node), score);

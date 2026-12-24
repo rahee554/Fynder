@@ -9,6 +9,8 @@ pub struct Memory {
     pub private_bytes: u64,
     /// `None` on Windows versions that do not report it.
     pub private_working_set: Option<u64>,
+    /// Highest private bytes (commit charge) of the process so far.
+    pub peak_private_bytes: u64,
 }
 
 #[cfg(windows)]
@@ -71,6 +73,7 @@ pub fn memory() -> Option<Memory> {
                 working_set: c.working_set as u64,
                 private_bytes: c.private_usage as u64,
                 private_working_set: (size == full).then_some(c.private_working_set as u64),
+                peak_private_bytes: c.peak_pagefile as u64,
             });
         }
     }

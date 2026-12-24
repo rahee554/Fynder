@@ -5,6 +5,7 @@ mod builder;
 mod engine;
 mod persist;
 pub mod provider;
+mod rescan;
 mod rules;
 mod search;
 mod state;

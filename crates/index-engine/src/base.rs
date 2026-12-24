@@ -8,23 +8,31 @@
 //! A snapshot is never modified afterwards; its successor gets a new file name.
 use crate::provider::Cursor;
 use memmap2::Mmap;
+use rayon::prelude::*;
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
+use std::thread::JoinHandle;
 
 pub const NONE: u32 = u32::MAX;
 const MAGIC: u64 = u64::from_le_bytes(*b"FYNDIDX1");
 /// 2: older snapshots may hold names from a turbo scan that this user may not list.
-const VERSION: u64 = 2;
+/// 3: sections are written one by one and checksummed in blocks.
+const VERSION: u64 = 3;
+/// The content checksum is taken over blocks of this size.
+const BLOCK: usize = 1 << 20;
+/// Elements that [`Writer::gather`] makes and writes together.
+const PIECE: usize = 64 * 1024;
 const ALIGN: usize = 64;
 const HEADER_WORDS: usize = 48;
 const HEADER_LEN: usize = HEADER_WORDS * 8;
 
-/// Sections in file order.
+/// Sections, by their place in the header table. The file holds them in the order they were made.
 #[derive(Clone, Copy)]
 #[repr(usize)]
-enum Sect {
+pub enum Sect {
     NameOff,
     Parent,
     End,
@@ -35,6 +43,7 @@ enum Sect {
     Flags,
     Bias,
     Id,
+    /// Record numbers ordered by id.
     ById,
     Folded,
     Names,
@@ -58,27 +67,6 @@ const W_CONTENT_SUM: usize = 10;
 const W_FILE_LEN: usize = 11;
 const W_SECT: usize = 12; // offset, length per section
 const W_HEADER_SUM: usize = HEADER_WORDS - 1;
-
-/// Column data for a new snapshot; all columns have one element per record, `name_off` one more.
-#[derive(Default)]
-pub struct Columns {
-    pub name_off: Vec<u32>,
-    pub parent: Vec<u32>,
-    pub end: Vec<u32>,
-    pub modified: Vec<u32>,
-    pub size: Vec<u32>,
-    pub mask: Vec<u32>,
-    pub ext: Vec<u16>,
-    pub flags: Vec<u8>,
-    pub bias: Vec<i8>,
-    pub id: Vec<u64>,
-    /// Record numbers ordered by id.
-    pub by_id: Vec<u32>,
-    pub folded: Vec<u8>,
-    pub names: Vec<u8>,
-    pub ext_off: Vec<u32>,
-    pub ext_text: Vec<u8>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Meta {
@@ -122,7 +110,7 @@ pub struct View<'a> {
 }
 
 /// Integers without padding or invalid bit patterns.
-trait Pod: Copy {}
+pub trait Pod: Copy {}
 impl Pod for u8 {}
 impl Pod for i8 {}
 impl Pod for u16 {}
@@ -158,60 +146,167 @@ fn corrupt(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("index snapshot: {what}"))
 }
 
-/// Writes a complete snapshot to `path` and maps it.
-pub fn write(path: &Path, meta: &Meta, c: &Columns) -> io::Result<Base> {
-    let sections: [&[u8]; SECTIONS] = [
-        bytes_of(&c.name_off),
-        bytes_of(&c.parent),
-        bytes_of(&c.end),
-        bytes_of(&c.modified),
-        bytes_of(&c.size),
-        bytes_of(&c.mask),
-        bytes_of(&c.ext),
-        bytes_of(&c.flags),
-        bytes_of(&c.bias),
-        bytes_of(&c.id),
-        bytes_of(&c.by_id),
-        &c.folded,
-        &c.names,
-        bytes_of(&c.ext_off),
-        &c.ext_text,
-    ];
-    let mut words = [0u64; HEADER_WORDS];
-    let mut at = HEADER_LEN;
-    let mut sum = 0;
-    let mut file = File::options().read(true).write(true).create(true).truncate(true).open(path)?;
-    file.write_all(&[0u8; HEADER_LEN])?;
-    for (i, s) in sections.iter().enumerate() {
-        words[W_SECT + 2 * i] = at as u64;
-        words[W_SECT + 2 * i + 1] = s.len() as u64;
-        file.write_all(s)?;
-        sum = checksum(sum, s);
-        let pad = s.len().next_multiple_of(ALIGN) - s.len();
-        file.write_all(&[0u8; ALIGN][..pad])?;
-        at += s.len() + pad;
+/// The sums of all sections, in the order of the header table.
+fn content_sum(sums: impl IntoIterator<Item = u64>) -> u64 {
+    sums.into_iter().fold(0, |s, part| checksum(s, &part.to_le_bytes()))
+}
+
+fn section_sum(data: &[u8]) -> u64 {
+    data.chunks(BLOCK).fold(0, checksum)
+}
+
+/// A block on its way to the file, with the section whose sum it goes into; padding has none.
+type Block = (Option<usize>, Vec<u8>);
+
+/// Sums and writes the blocks on a thread of its own, while the next ones are made. Used blocks go
+/// back to be filled again.
+fn write_blocks(
+    mut file: File,
+    blocks: Receiver<Block>,
+    used: Sender<Vec<u8>>,
+) -> io::Result<(File, [u64; SECTIONS])> {
+    let mut sums = [0; SECTIONS];
+    let mut done = Ok(());
+    for (section, mut block) in blocks {
+        if let Some(s) = section {
+            sums[s] = checksum(sums[s], &block);
+        }
+        // After an error the rest is only taken off the queue; `finish` reports it.
+        if done.is_ok() {
+            done = file.write_all(&block);
+        }
+        block.clear();
+        let _ = used.send(block);
     }
-    words[W_MAGIC] = MAGIC;
-    words[W_VERSION] = VERSION;
-    words[W_COUNT] = c.parent.len() as u64;
-    words[W_KEY] = meta.key;
-    words[W_ROOT_ID] = meta.root_id;
-    if let Some(cur) = meta.cursor {
-        words[W_HAS_CURSOR] = 1;
-        words[W_JOURNAL] = cur.journal_id;
-        words[W_NEXT] = cur.next as u64;
+    done.map(|()| (file, sums))
+}
+
+/// Writes a new snapshot section by section, so that no section needs to be in memory as a whole.
+/// The file is valid only after [`Writer::finish`].
+pub struct Writer {
+    blocks: SyncSender<Block>,
+    used: Receiver<Vec<u8>>,
+    thread: JoinHandle<io::Result<(File, [u64; SECTIONS])>>,
+    path: PathBuf,
+    /// Position of the next byte.
+    at: usize,
+    /// Bytes of the open section that are not yet a full block.
+    block: Vec<u8>,
+    open: usize,
+    words: [u64; HEADER_WORDS],
+}
+
+impl Writer {
+    pub fn create(path: &Path) -> io::Result<Writer> {
+        let mut file = File::options().read(true).write(true).create(true).truncate(true).open(path)?;
+        file.write_all(&[0u8; HEADER_LEN])?;
+        let (blocks, queued) = sync_channel(2);
+        let (back, used) = channel();
+        let thread = std::thread::Builder::new()
+            .name("index-write".into())
+            .spawn(move || write_blocks(file, queued, back))?;
+        Ok(Writer {
+            blocks,
+            used,
+            thread,
+            path: path.to_path_buf(),
+            at: HEADER_LEN,
+            block: Vec::with_capacity(BLOCK),
+            open: 0,
+            words: [0; HEADER_WORDS],
+        })
     }
-    words[W_BUILT] = meta.built as u64;
-    words[W_RULES] = meta.rules;
-    words[W_CONTENT_SUM] = sum;
-    words[W_FILE_LEN] = at as u64;
-    words[W_HEADER_SUM] = checksum(0, bytes_of(&words[..W_HEADER_SUM]));
-    file.sync_data()?;
-    file.seek(SeekFrom::Start(0))?;
-    file.write_all(bytes_of(&words))?;
-    file.sync_data()?;
-    drop(file);
-    Base::open(path)
+
+    pub fn begin(&mut self, s: Sect) {
+        self.open = s as usize;
+        self.words[W_SECT + 2 * self.open] = self.at as u64;
+    }
+
+    /// Adds to the open section.
+    pub fn push<T: Pod>(&mut self, data: &[T]) -> io::Result<()> {
+        let mut bytes = bytes_of(data);
+        while !bytes.is_empty() {
+            let (now, later) = bytes.split_at(bytes.len().min(BLOCK - self.block.len()));
+            self.block.extend_from_slice(now);
+            bytes = later;
+            if self.block.len() == BLOCK {
+                self.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn send(&mut self, section: Option<usize>, block: Vec<u8>) -> io::Result<()> {
+        self.at += block.len();
+        self.blocks.send((section, block)).map_err(|_| io::Error::other("index writer stopped"))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if self.block.is_empty() {
+            return Ok(());
+        }
+        let next = self.used.try_recv().unwrap_or_else(|_| Vec::with_capacity(BLOCK));
+        let block = std::mem::replace(&mut self.block, next);
+        self.words[W_SECT + 2 * self.open + 1] += block.len() as u64;
+        self.send(Some(self.open), block)
+    }
+
+    pub fn end(&mut self) -> io::Result<()> {
+        self.flush()?;
+        let pad = self.at.next_multiple_of(ALIGN) - self.at;
+        self.send(None, vec![0; pad])
+    }
+
+    pub fn section<T: Pod>(&mut self, s: Sect, data: &[T]) -> io::Result<()> {
+        self.begin(s);
+        self.push(data)?;
+        self.end()
+    }
+
+    /// A section with `value(node)` for each node in `order`.
+    pub fn gather<T: Pod + Default + Send>(
+        &mut self,
+        s: Sect,
+        order: &[u32],
+        value: impl Fn(u32) -> T + Sync,
+    ) -> io::Result<()> {
+        let mut piece = vec![T::default(); order.len().min(PIECE)];
+        self.begin(s);
+        for nodes in order.chunks(PIECE) {
+            let out = &mut piece[..nodes.len()];
+            out.par_iter_mut().zip(nodes).for_each(|(o, &node)| *o = value(node));
+            self.push(out)?;
+        }
+        self.end()
+    }
+
+    /// Writes the header, which makes the file valid, and maps it.
+    pub fn finish(self, meta: &Meta) -> io::Result<Base> {
+        let Writer { blocks, thread, path, at, mut words, .. } = self;
+        drop(blocks);
+        let (mut file, sums) = thread.join().map_err(|_| io::Error::other("index writer failed"))??;
+        words[W_MAGIC] = MAGIC;
+        words[W_VERSION] = VERSION;
+        words[W_COUNT] = words[W_SECT + 2 * Sect::Parent as usize + 1] / 4;
+        words[W_KEY] = meta.key;
+        words[W_ROOT_ID] = meta.root_id;
+        if let Some(cur) = meta.cursor {
+            words[W_HAS_CURSOR] = 1;
+            words[W_JOURNAL] = cur.journal_id;
+            words[W_NEXT] = cur.next as u64;
+        }
+        words[W_BUILT] = meta.built as u64;
+        words[W_RULES] = meta.rules;
+        words[W_CONTENT_SUM] = content_sum(sums);
+        words[W_FILE_LEN] = at as u64;
+        words[W_HEADER_SUM] = checksum(0, bytes_of(&words[..W_HEADER_SUM]));
+        file.sync_data()?;
+        file.seek(SeekFrom::Start(0))?;
+        file.write_all(bytes_of(&words))?;
+        file.sync_data()?;
+        drop(file);
+        Base::open(&path)
+    }
 }
 
 impl Base {
@@ -282,12 +377,16 @@ impl Base {
 
     /// Reads everything once and compares the checksum.
     pub fn verify(&self) -> bool {
-        let sum = (0..SECTIONS).fold(0, |s, i| checksum(s, self.bytes(i)));
-        sum == self.content_sum
+        content_sum((0..SECTIONS).map(|i| section_sum(self.bytes(i)))) == self.content_sum
     }
 
     pub fn len(&self) -> usize {
         self.count
+    }
+
+    /// Tells this snapshot apart from others that had its file name: saved changes belong to one.
+    pub fn identity(&self) -> u64 {
+        checksum(self.content_sum, &self.meta.built.to_le_bytes())
     }
 
     /// Size of the file on disk.

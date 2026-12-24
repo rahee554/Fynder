@@ -76,10 +76,58 @@ fn print_memory(when: &str, m: &Value, mapped: u64) {
 fn drives(records: u64, o: &Options, journals: [Arc<Journal>; 2]) -> [Synth; 2] {
     let second = records / 4;
     let [c, d] = journals;
-    [
-        Synth { info: synth::volume("C:", 1), seed: o.seed, records: records - second, journal: c },
-        Synth { info: synth::volume("D:", 2), seed: o.seed ^ 0x5EED, records: second, journal: d },
-    ]
+    [synth_drive("C:", 1, o.seed, records - second, c), synth_drive("D:", 2, o.seed ^ 0x5EED, second, d)]
+}
+
+fn synth_drive(root: &str, key: u64, seed: u64, records: u64, journal: Arc<Journal>) -> Synth {
+    let info = synth::volume(root, key);
+    Synth { info, seed, records, journal, journaled: true, changed: 0 }
+}
+
+/// Indexes one drive without a change journal, or reads it again over the saved index, and reports
+/// the time and the private memory that this took.
+pub fn scan(records: u64, changed: u64, dir: &Path, o: &Options) -> Result<Value, String> {
+    let mut provider = synth_drive("C:", 1, o.seed, records, Default::default());
+    (provider.journaled, provider.changed) = (false, changed);
+    let e = engine(dir)?;
+    let snapshots = snapshot_number(dir);
+    let before = sys::memory().ok_or("memory counters")?;
+    let slot = e.add_volume(Box::new(provider)).map_err(|e| e.to_string())?;
+    // A saved index is Ready before the scan has even started, so wait for the scan itself.
+    let until = Instant::now() + TIMEOUT;
+    let seconds = loop {
+        let status = e.status().into_iter().find(|s| s.slot == slot).ok_or("volume gone")?;
+        match (status.last_scan, status.state) {
+            (Some(t), VolumeState::Ready) => break t.as_secs_f64(),
+            (_, VolumeState::Failed(why)) => return Err(format!("indexing failed: {why}")),
+            _ if Instant::now() > until => return Err("indexing timed out".into()),
+            _ => std::thread::sleep(Duration::from_millis(1)),
+        }
+    };
+    let indexed: u64 = e.status().iter().map(|s| s.records as u64).sum();
+    let ready = sys::memory().ok_or("memory counters")?;
+    e.shutdown();
+    let after = sys::memory().ok_or("memory counters")?;
+    let written = snapshot_number(dir) != snapshots;
+    let extra = after.peak_private_bytes.saturating_sub(before.private_bytes);
+    let mib = |b: u64| b as f64 / 1048576.0;
+    println!(
+        "{records} records, {changed} permille changed: {seconds:.3} s, peak extra private {:.1} MiB \
+         ({:.1} bytes/record), private after {:.1} MiB, new snapshot: {written}",
+        mib(extra),
+        extra as f64 / indexed.max(1) as f64,
+        mib(ready.private_bytes)
+    );
+    Ok(json!({
+        "records": indexed,
+        "changed_permille": changed,
+        "seconds": seconds,
+        "private_before_bytes": before.private_bytes,
+        "peak_private_bytes": after.peak_private_bytes,
+        "peak_extra_private_bytes": extra,
+        "private_ready_bytes": ready.private_bytes,
+        "snapshot_written": written,
+    }))
 }
 
 fn engine(dir: &Path) -> Result<Engine, String> {

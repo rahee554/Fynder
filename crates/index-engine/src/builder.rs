@@ -1,53 +1,123 @@
-//! Turns an unordered stream of entries into the pre-ordered columns of a snapshot.
-use crate::base::{pack_size, pack_time, Columns, NONE};
+//! Turns an unordered stream of entries into the pre-ordered columns of a snapshot and writes them.
+//!
+//! A drive has millions of records, so no column is held twice: the collector keeps its data in
+//! chunks, each section of the file is made and written in pieces, and what no later section needs
+//! is freed at once.
+use crate::base::{pack_size, pack_time, Base, Meta, Sect, Writer, NONE};
 use crate::provider::{EntrySink, RawEntry};
 use crate::rules::{self, PathRule, Rules};
 use rayon::prelude::*;
 use search_core::{flags, matcher, text};
 use std::collections::HashMap;
+use std::io;
+use std::path::Path;
 
 /// Extension id for "too many different extensions"; such records are matched by name.
 pub const EXT_OTHER: u16 = u16::MAX;
 /// Extension id of names without one.
 pub const EXT_NONE: u16 = 0;
 const MAX_EXT_LEN: usize = 16;
+/// Bytes in a full chunk of a collector column.
+const CHUNK_BYTES: usize = 1 << 20;
+/// Records that are gathered, converted and written together.
+const PIECE: usize = 64 * 1024;
+
+/// Folded names, NUL separated, and the length and character mask of each.
+type Folded = (Vec<u8>, Vec<(u32, u32)>);
+
+/// A column that grows without moving what it holds, and with at most one chunk of slack. The first
+/// chunk grows as a `Vec` does, so that a small volume stays small.
+struct Chunks<T> {
+    full: Vec<Vec<T>>,
+}
+
+impl<T> Default for Chunks<T> {
+    fn default() -> Self {
+        Chunks { full: Vec::new() }
+    }
+}
+
+impl<T: Copy> Chunks<T> {
+    const PER: usize = CHUNK_BYTES / size_of::<T>();
+
+    fn push(&mut self, value: T) {
+        match self.full.last_mut() {
+            Some(c) if c.len() < Self::PER => c.push(value),
+            Some(_) => {
+                let mut c = Vec::with_capacity(Self::PER);
+                c.push(value);
+                self.full.push(c);
+            }
+            None => self.full.push(vec![value]),
+        }
+    }
+    #[inline]
+    fn get(&self, i: usize) -> T {
+        self.full[i / Self::PER][i % Self::PER]
+    }
+    fn len(&self) -> usize {
+        self.full.last().map_or(0, |c| (self.full.len() - 1) * Self::PER + c.len())
+    }
+}
+
+/// Names one after the other; none of them crosses a chunk. A position is chunk and offset in one.
+#[derive(Default)]
+struct Arena {
+    chunks: Vec<Vec<u8>>,
+}
+
+impl Arena {
+    /// The chunk that takes the next name, of at most `room` bytes.
+    fn tail(&mut self, room: usize) -> &mut Vec<u8> {
+        if self.chunks.last().is_none_or(|c| c.len() + room > CHUNK_BYTES) {
+            let c = if self.chunks.is_empty() { Vec::new() } else { Vec::with_capacity(CHUNK_BYTES) };
+            self.chunks.push(c);
+        }
+        let last = self.chunks.len() - 1;
+        &mut self.chunks[last]
+    }
+    fn end(&self) -> usize {
+        self.chunks.last().map_or(0, |c| (self.chunks.len() - 1) * CHUNK_BYTES + c.len())
+    }
+    /// The name that ends at `end`, the one before it having ended at `before`.
+    #[inline]
+    fn get(&self, before: usize, end: usize) -> &[u8] {
+        let chunk = (end - 1) / CHUNK_BYTES;
+        let base = chunk * CHUNK_BYTES;
+        &self.chunks[chunk][before.max(base) - base..end - base]
+    }
+}
 
 /// Collects entries in arrival order.
 #[derive(Default)]
 pub struct Collector {
-    id: Vec<u64>,
-    parent: Vec<u64>,
+    id: Chunks<u64>,
+    /// Entries come folder by folder, so the parent is kept once per run: the first entry of each
+    /// run and the parent of it.
+    run_start: Chunks<u32>,
+    run_parent: Chunks<u64>,
+    last_parent: u64,
     /// End of each name in `names`.
-    name_end: Vec<u32>,
-    names: Vec<u8>,
-    size: Vec<u32>,
-    modified: Vec<u32>,
-    flags: Vec<u8>,
+    name_end: Chunks<u32>,
+    names: Arena,
+    size: Chunks<u32>,
+    modified: Chunks<u32>,
+    flags: Chunks<u8>,
     /// Entries refused because a 32-bit limit was reached.
     pub dropped: u64,
 }
 
 impl EntrySink for Collector {
     fn push(&mut self, e: RawEntry<'_>) {
-        // Room for the longest name, and for one NUL per record later on.
-        if self.names.len() + self.id.len() + 4 * 1024 >= NONE as usize || self.id.len() >= NONE as usize - 2
-        {
-            self.dropped += 1;
+        if e.name.is_empty() || !self.fits() {
             return;
         }
-        if e.name.is_empty() {
-            return;
-        }
-        let start = self.names.len();
-        text::wide_to_wtf8(e.name, &mut self.names);
+        let names = self.names.tail(3 * e.name.len());
+        let start = names.len();
+        text::wide_to_wtf8(e.name, names);
         // NUL separates names in the snapshot.
-        self.names[start..].iter_mut().filter(|b| **b == 0).for_each(|b| *b = b'?');
-        self.id.push(e.id);
-        self.parent.push(e.parent);
-        self.name_end.push(self.names.len() as u32);
-        self.size.push(pack_size(e.size));
-        self.modified.push(pack_time(e.modified));
-        self.flags.push(e.flags);
+        names[start..].iter_mut().filter(|b| **b == 0).for_each(|b| *b = b'?');
+        self.add(e.id, e.parent, pack_size(e.size), pack_time(e.modified), e.flags);
     }
 }
 
@@ -56,35 +126,94 @@ impl Collector {
         self.id.len()
     }
 
-    fn name(&self, i: usize) -> &[u8] {
-        let start = if i == 0 { 0 } else { self.name_end[i - 1] as usize };
-        &self.names[start..self.name_end[i] as usize]
+    /// Takes an entry that is in the form of the index already.
+    pub fn push_packed(&mut self, id: u64, parent: u64, name: &[u8], size: u32, modified: u32, flags: u8) {
+        if name.is_empty() || !self.fits() {
+            return;
+        }
+        self.names.tail(name.len()).extend_from_slice(name);
+        self.add(id, parent, size, modified, flags);
     }
 
-    /// Builds the columns. `at_drive_root` says whether the root is a whole volume, which makes the
-    /// built-in rules for `Windows` and the like apply.
-    pub fn finish(self, root_id: u64, rules: &Rules, at_drive_root: bool) -> Columns {
+    /// Room for the longest name, and for one NUL per record later on.
+    fn fits(&mut self) -> bool {
+        let full = self.names.end() + self.len() + 2 * CHUNK_BYTES >= NONE as usize
+            || self.len() >= NONE as usize - 2;
+        self.dropped += u64::from(full);
+        !full
+    }
+
+    /// The rest of an entry whose name has just been added.
+    fn add(&mut self, id: u64, parent: u64, size: u32, modified: u32, flags: u8) {
+        if self.len() == 0 || parent != self.last_parent {
+            self.run_start.push(self.len() as u32);
+            self.run_parent.push(parent);
+            self.last_parent = parent;
+        }
+        self.id.push(id);
+        self.name_end.push(self.names.end() as u32);
+        self.size.push(size);
+        self.modified.push(modified);
+        self.flags.push(flags);
+    }
+
+    fn name(&self, i: usize) -> &[u8] {
+        let before = if i == 0 { 0 } else { self.name_end.get(i - 1) as usize };
+        self.names.get(before, self.name_end.get(i) as usize)
+    }
+
+    /// The node of each entry's parent folder. Node numbers: 0 is the root, entry i is node i + 1.
+    fn parent_nodes(&self, root_id: u64) -> Vec<u32> {
         let n = self.len();
         // Folders by id. A folder has exactly one name, so the first entry is the only one.
         let mut dirs: Vec<(u64, u32)> = (0..n)
             .into_par_iter()
-            .filter(|&i| self.flags[i] & flags::DIR != 0)
-            .map(|i| (self.id[i], i as u32))
+            .filter(|&i| self.flags.get(i) & flags::DIR != 0)
+            .map(|i| (self.id.get(i), i as u32))
             .collect();
         dirs.par_sort_unstable();
-        // Node numbers: 0 is the root, entry i is node i + 1.
-        let parent_node: Vec<u32> = self
-            .parent
-            .par_iter()
-            .map(|&p| {
-                if p == root_id {
-                    return 0;
+        let runs = self.run_start.len();
+        let mut out = vec![NONE; n];
+        out.par_chunks_mut(PIECE).enumerate().for_each(|(k, piece)| {
+            let from = k * PIECE;
+            // The last run that starts at or before the first entry of this piece.
+            let (mut low, mut high) = (0, runs);
+            while high - low > 1 {
+                let mid = (low + high) / 2;
+                if self.run_start.get(mid) as usize <= from {
+                    low = mid;
+                } else {
+                    high = mid;
                 }
-                let at = dirs.partition_point(|d| d.0 < p);
-                dirs.get(at).filter(|d| d.0 == p).map_or(NONE, |d| d.1 + 1)
-            })
-            .collect();
-        drop(dirs);
+            }
+            let mut at = 0;
+            for run in low..runs {
+                let next = if run + 1 < runs { self.run_start.get(run + 1) as usize } else { n };
+                let parent = self.run_parent.get(run);
+                let node = if parent == root_id {
+                    0
+                } else {
+                    let found = dirs.partition_point(|d| d.0 < parent);
+                    dirs.get(found).filter(|d| d.0 == parent).map_or(NONE, |d| d.1 + 1)
+                };
+                let end = (next - from).min(piece.len());
+                piece[at..end].fill(node);
+                at = end;
+                if at == piece.len() {
+                    break;
+                }
+            }
+        });
+        out
+    }
+
+    /// Writes the snapshot and maps it. `at_drive_root` says whether the root is a whole volume, which makes the
+    /// built-in rules for `Windows` and the like apply.
+    pub fn write(mut self, path: &Path, meta: &Meta, rules: &Rules, at_drive_root: bool) -> io::Result<Base> {
+        let n = self.len();
+        let parent_node = self.parent_nodes(meta.root_id);
+        self.run_start = Chunks::default();
+        self.run_parent = Chunks::default();
 
         // Children per node, in arrival order (counting sort).
         let mut first = vec![0u32; n + 2];
@@ -94,15 +223,16 @@ impl Collector {
         for i in 1..first.len() {
             first[i] += first[i - 1];
         }
-        let mut next = first.clone();
         let mut children = vec![0u32; first[n + 1] as usize];
         for (i, &p) in parent_node.iter().enumerate().filter(|(_, &p)| p != NONE) {
-            let slot = &mut next[p as usize];
-            children[*slot as usize] = i as u32 + 1;
-            *slot += 1;
+            let at = &mut first[p as usize];
+            children[*at as usize] = i as u32 + 1;
+            *at += 1;
         }
-        drop(next);
         drop(parent_node);
+        // Every start has moved to the end of its node, which is the start of the next one.
+        first.rotate_right(1);
+        first[0] = 0;
         let kids = |node: u32| &children[first[node as usize] as usize..first[node as usize + 1] as usize];
 
         let special = self.special_nodes(rules, &kids);
@@ -110,34 +240,33 @@ impl Collector {
         // Pre-order walk. Entries that can not be reached from the root (orphans, cycles), excluded
         // subtrees and the content of folders that the user can not list are left out.
         let mut order: Vec<u32> = Vec::with_capacity(n + 1);
-        let mut c = Columns::default();
-        c.parent.reserve_exact(n + 1);
-        c.bias.reserve_exact(n + 1);
-        c.end = vec![0; n + 1];
+        let mut parents: Vec<u32> = Vec::with_capacity(n + 1);
+        let mut bias: Vec<i8> = Vec::with_capacity(n + 1);
+        let mut ends = vec![0u32; n + 1];
         order.push(0);
-        c.parent.push(NONE);
-        let root_bias = match special.get(&0) {
+        parents.push(NONE);
+        bias.push(match special.get(&0) {
             Some(PathRule::Bias(b)) => *b,
             _ => 0,
-        };
-        c.bias.push(root_bias);
+        });
         // (record, next child, end of children)
         let mut stack: Vec<(u32, u32, u32)> = vec![(0, first[0], first[1])];
         let mut fold = Vec::new();
         while let Some(top) = stack.last_mut() {
             if top.1 == top.2 {
-                c.end[top.0 as usize] = order.len() as u32;
+                ends[top.0 as usize] = order.len() as u32;
                 stack.pop();
                 continue;
             }
             let node = children[top.1 as usize];
             top.1 += 1;
             let (parent, i) = (top.0, node as usize - 1);
-            let parent_bias = c.bias[parent as usize];
+            let parent_bias = bias[parent as usize];
             fold.clear();
             text::fold_wtf8(self.name(i), &mut fold);
-            let is_dir = self.flags[i] & flags::DIR != 0;
-            let bias = if is_dir {
+            let entry_flags = self.flags.get(i);
+            let is_dir = entry_flags & flags::DIR != 0;
+            let own = if is_dir {
                 let rule = special.get(&node);
                 if rule == Some(&PathRule::Exclude) || rules.excludes_name(&fold) {
                     continue;
@@ -151,18 +280,27 @@ impl Collector {
             };
             let record = order.len() as u32;
             order.push(node);
-            c.parent.push(parent);
-            c.bias.push(bias);
-            if is_dir && self.flags[i] & flags::UNLISTED == 0 {
+            parents.push(parent);
+            bias.push(own);
+            if is_dir && entry_flags & flags::UNLISTED == 0 {
                 stack.push((record, first[node as usize], first[node as usize + 1]));
             } else {
-                c.end[record as usize] = record + 1;
+                ends[record as usize] = record + 1;
             }
         }
         drop(children);
         drop(first);
-        c.end.truncate(order.len());
-        self.fill(order, root_id, c)
+        ends.truncate(order.len());
+
+        let mut out = Writer::create(path)?;
+        out.section(Sect::Parent, &parents)?;
+        drop(parents);
+        out.section(Sect::End, &ends)?;
+        drop(ends);
+        out.section(Sect::Bias, &bias)?;
+        drop(bias);
+        self.write_records(&mut out, order, meta.root_id)?;
+        out.finish(meta)
     }
 
     /// Nodes that a path rule applies to.
@@ -186,94 +324,133 @@ impl Collector {
         special
     }
 
-    /// Copies the per-record data into record order.
-    fn fill(self, order: Vec<u32>, root_id: u64, mut c: Columns) -> Columns {
+    /// The sections that are copied or derived from the entries, in record order. `order` holds the
+    /// node of each record.
+    fn write_records(mut self, out: &mut Writer, order: Vec<u32>, root_id: u64) -> io::Result<()> {
         let n = order.len();
         let entry = |node: u32| node as usize - 1;
-        c.name_off = Vec::with_capacity(n + 1);
+
+        let modified = std::mem::take(&mut self.modified);
+        out.gather(Sect::Modified, &order, |o| if o == 0 { 0 } else { modified.get(entry(o)) })?;
+        drop(modified);
+        let size = std::mem::take(&mut self.size);
+        out.gather(Sect::Size, &order, |o| if o == 0 { NONE } else { size.get(entry(o)) })?;
+        drop(size);
+
+        // Folded names, a piece at a time; offsets, masks and extension ids are noted on the way.
+        let mut name_off: Vec<u32> = Vec::with_capacity(n + 1);
+        let mut masks: Vec<u32> = Vec::with_capacity(n);
+        let mut exts: Vec<u16> = Vec::with_capacity(n);
+        let mut table: HashMap<Vec<u8>, u16> = HashMap::new();
+        let mut ext_off = vec![0u32, 0];
+        let mut ext_text = Vec::new();
         let mut at = 0u32;
-        for &node in &order {
-            c.name_off.push(at);
-            at += if node == 0 { 1 } else { self.name(entry(node)).len() as u32 + 1 };
-        }
-        c.name_off.push(at);
-
-        let pick = |src: &[u32], root: u32| -> Vec<u32> {
-            order.par_iter().map(|&o| if o == 0 { root } else { src[entry(o)] }).collect()
-        };
-        c.size = pick(&self.size, NONE);
-        c.modified = pick(&self.modified, 0);
-        c.flags = order
-            .par_iter()
-            .map(|&o| if o == 0 { flags::DIR } else { self.flags[entry(o)] & !flags::UNLISTED })
-            .collect();
-        c.id = order.par_iter().map(|&o| if o == 0 { root_id } else { self.id[entry(o)] }).collect();
-        let mut by_id: Vec<(u64, u32)> = c.id.par_iter().enumerate().map(|(i, &id)| (id, i as u32)).collect();
-        by_id.par_sort_unstable();
-        c.by_id = by_id.par_iter().map(|p| p.1).collect();
-        drop(by_id);
-
-        // Names, folded names and masks, in chunks of records whose output ranges are disjoint.
-        const CHUNK: usize = 16 * 1024;
-        c.names = vec![0; at as usize];
-        c.folded = vec![0; at as usize];
-        c.mask = vec![0; n];
-        let mut jobs = Vec::new();
-        let (mut names, mut folded, mut masks) = (&mut c.names[..], &mut c.folded[..], &mut c.mask[..]);
-        for (k, chunk) in order.chunks(CHUNK).enumerate() {
-            let from = c.name_off[k * CHUNK];
-            let len = (c.name_off[k * CHUNK + chunk.len()] - from) as usize;
-            let (a, rest) = names.split_at_mut(len);
-            names = rest;
-            let (b, rest) = folded.split_at_mut(len);
-            folded = rest;
-            let (m, rest) = masks.split_at_mut(chunk.len());
-            masks = rest;
-            jobs.push((chunk, a, b, m));
-        }
-        jobs.into_par_iter().for_each(|(chunk, names, folded, masks)| {
-            let mut at = 0;
-            let mut buf = Vec::new();
-            for (&node, mask) in chunk.iter().zip(masks) {
-                if node != 0 {
-                    let name = self.name(entry(node));
-                    let to = at..at + name.len();
-                    buf.clear();
-                    text::fold_wtf8(name, &mut buf);
-                    names[to.clone()].copy_from_slice(name);
-                    folded[to].copy_from_slice(&buf);
-                    *mask = matcher::char_mask(&buf);
-                    at += name.len();
+        out.begin(Sect::Folded);
+        for piece in order.chunks(PIECE) {
+            let jobs: Vec<Folded> = piece
+                .par_chunks(PIECE / 16)
+                .map(|nodes| {
+                    let mut folded = Vec::with_capacity(nodes.len() * 24);
+                    let mut records = Vec::with_capacity(nodes.len());
+                    for &node in nodes {
+                        let from = folded.len();
+                        if node != 0 {
+                            text::fold_wtf8(self.name(entry(node)), &mut folded);
+                        }
+                        let name = &folded[from..];
+                        records.push((name.len() as u32, matcher::char_mask(name)));
+                        folded.push(0);
+                    }
+                    (folded, records)
+                })
+                .collect();
+            let mut nodes = piece.iter();
+            for (folded, records) in jobs {
+                let mut from = 0;
+                for ((len, mask), &node) in records.into_iter().zip(&mut nodes) {
+                    let name = &folded[from..from + len as usize];
+                    from += len as usize + 1;
+                    name_off.push(at);
+                    at += len + 1;
+                    let is_dir = node == 0 || self.flags.get(entry(node)) & flags::DIR != 0;
+                    masks.push(if node == 0 { 0 } else { mask });
+                    let ext = if is_dir { &[][..] } else { rules::ext_of(name) };
+                    exts.push(if ext.is_empty() {
+                        EXT_NONE
+                    } else if let Some(&id) = table.get(ext) {
+                        id
+                    } else if ext.len() <= MAX_EXT_LEN && table.len() < EXT_OTHER as usize - 2 {
+                        let id = table.len() as u16 + 1;
+                        table.insert(ext.to_vec(), id);
+                        ext_text.extend_from_slice(ext);
+                        ext_off.push(ext_text.len() as u32);
+                        id
+                    } else {
+                        EXT_OTHER
+                    });
                 }
-                at += 1;
+                out.push(&folded)?;
             }
-        });
-
-        // Extension ids.
-        let mut table: HashMap<&[u8], u16> = HashMap::new();
-        c.ext_off = vec![0, 0];
-        c.ext = Vec::with_capacity(n);
-        for i in 0..n {
-            let ext = if c.flags[i] & flags::DIR != 0 {
-                &[][..]
-            } else {
-                rules::ext_of(&c.folded[c.name_off[i] as usize..c.name_off[i + 1] as usize - 1])
-            };
-            let id = if ext.is_empty() {
-                EXT_NONE
-            } else if let Some(&id) = table.get(ext) {
-                id
-            } else if ext.len() <= MAX_EXT_LEN && table.len() < EXT_OTHER as usize - 2 {
-                let id = table.len() as u16 + 1;
-                table.insert(ext, id);
-                c.ext_text.extend_from_slice(ext);
-                c.ext_off.push(c.ext_text.len() as u32);
-                id
-            } else {
-                EXT_OTHER
-            };
-            c.ext.push(id);
         }
-        c
+        out.end()?;
+        drop(table);
+        name_off.push(at);
+        out.section(Sect::NameOff, &name_off)?;
+        drop(name_off);
+        out.section(Sect::Mask, &masks)?;
+        drop(masks);
+        out.section(Sect::Ext, &exts)?;
+        drop(exts);
+        out.section(Sect::ExtOff, &ext_off)?;
+        out.section(Sect::ExtText, &ext_text)?;
+
+        out.begin(Sect::Names);
+        for piece in order.chunks(PIECE) {
+            let parts: Vec<Vec<u8>> = piece
+                .par_chunks(PIECE / 16)
+                .map(|nodes| {
+                    let mut names = Vec::with_capacity(nodes.len() * 24);
+                    for &node in nodes {
+                        if node != 0 {
+                            names.extend_from_slice(self.name(entry(node)));
+                        }
+                        names.push(0);
+                    }
+                    names
+                })
+                .collect();
+            for names in parts {
+                out.push(&names)?;
+            }
+        }
+        out.end()?;
+        self.names = Arena::default();
+        self.name_end = Chunks::default();
+
+        let kind = std::mem::take(&mut self.flags);
+        out.gather(Sect::Flags, &order, |o| {
+            if o == 0 {
+                flags::DIR
+            } else {
+                kind.get(entry(o)) & !flags::UNLISTED
+            }
+        })?;
+        drop(kind);
+        let id = std::mem::take(&mut self.id);
+        let id_of = |o: u32| if o == 0 { root_id } else { id.get(entry(o)) };
+        out.gather(Sect::Id, &order, id_of)?;
+        let mut by_id: Vec<(u64, u32)> =
+            order.par_iter().enumerate().map(|(r, &o)| (id_of(o), r as u32)).collect();
+        drop(id);
+        drop(order);
+        by_id.par_sort_unstable();
+        out.begin(Sect::ById);
+        let mut records = Vec::with_capacity(PIECE);
+        for piece in by_id.chunks(PIECE) {
+            records.clear();
+            records.extend(piece.iter().map(|p| p.1));
+            out.push(&records)?;
+        }
+        out.end()
     }
 }

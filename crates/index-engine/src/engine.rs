@@ -5,6 +5,7 @@ use crate::persist::Store;
 use crate::provider::{
     Change, Cursor, EngineConfig, EntrySink, Interrupter, PollOutcome, Provider, ScanOutcome, VolumeInfo,
 };
+use crate::rescan::{Compare, Scanned, APPLY_BATCH};
 use crate::rules::{self, Rules};
 use crate::search::{self, Ranked, SearchOptions, Target};
 use crate::state::State;
@@ -21,14 +22,17 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Longest wait for changes before the worker looks at its housekeeping.
 const POLL: Duration = Duration::from_secs(30);
-/// Changes applied under one write lock, so that a search never waits long.
-const APPLY_BATCH: usize = 2_000;
-/// Compact when the delta exceeds a twentieth of the volume, within these limits. An entry takes
-/// about 150 bytes, so the upper one keeps a drive below 15 MB while a build changes many files.
-const COMPACT_MIN: usize = 20_000;
+/// Compact when what the delta holds exceeds a tenth of the volume, within these limits. An entry
+/// takes about 150 bytes, so the upper one keeps a drive below 15 MB while a build changes many
+/// files. Deleted records cost one bit each and weigh little.
+const COMPACT_MIN: usize = 50_000;
 const COMPACT_MAX: usize = 100_000;
 /// Save the delta when the journal has moved this many bytes (it holds 32 MB by default).
 const SAVE_DISTANCE: i64 = 4 << 20;
+/// Without a journal: save the delta when this much has been added to it.
+const SAVE_PILE: usize = 10_000;
+/// A comparing scan gives up when more entries differ than this, or a tenth of the volume.
+const DIFF_BOUND: usize = if cfg!(test) { 500 } else { 200_000 };
 /// A share that keeps losing changes is rescanned after this wait, doubled each time up to the
 /// maximum. The first loss after a quiet period is rescanned at once.
 const BACKOFF: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 30_000 });
@@ -64,6 +68,8 @@ pub struct VolumeStatus {
     pub last_scan: Option<Duration>,
     /// Snapshot size on disk.
     pub file_bytes: u64,
+    /// The running scan only checks an index that is searchable meanwhile.
+    pub checking: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,7 +118,8 @@ enum Command {
 struct Volume {
     slot: u16,
     info: VolumeInfo,
-    state: RwLock<Option<State>>,
+    /// Changed by the worker only, which also keeps the other pointer while it compares a scan.
+    state: RwLock<Option<Arc<State>>>,
     status: Mutex<VolumeStatus>,
     scanned: AtomicU64,
     commands: Sender<Command>,
@@ -209,6 +216,7 @@ impl Engine {
                 skipped: 0,
                 last_scan: None,
                 file_bytes: 0,
+                checking: false,
             }),
             scanned: AtomicU64::new(0),
             commands,
@@ -233,7 +241,10 @@ impl Engine {
             cursor: None,
             saved: None,
             dirty: false,
+            saved_size: 0,
             due: false,
+            full: false,
+            checking: false,
             replacement: None,
             stopped: false,
             rescan_at: None,
@@ -526,8 +537,14 @@ struct Worker {
     saved: Option<Cursor>,
     /// Changes applied since the files were written.
     dirty: bool,
+    /// Size of the delta when it was saved.
+    saved_size: usize,
     /// The volume's own scan is wanted and has not succeeded yet.
     due: bool,
+    /// A rebuild was asked for: the next scan does not compare with the index.
+    full: bool,
+    /// The running scan compares with the index.
+    checking: bool,
     /// A replacement scan that has not started yet. It runs before the volume's own.
     replacement: Option<ScanFn>,
     stopped: bool,
@@ -559,28 +576,35 @@ impl Worker {
     }
 
     fn set(&self, state: VolumeState) {
-        let records = self.volume.state.read().as_ref().map_or(0, State::live);
+        let records = self.volume.state.read().as_ref().map_or(0, |s| s.live());
         let bytes = self.volume.state.read().as_ref().map_or(0, |s| s.base.file_len() as u64);
         {
             let mut s = self.volume.status.lock();
-            if s.state == state && s.records == records && s.file_bytes == bytes {
+            let checking = self.checking;
+            if s.state == state && s.records == records && s.file_bytes == bytes && s.checking == checking {
                 return;
             }
-            (s.state, s.records, s.file_bytes) = (state, records, bytes);
+            (s.state, s.records, s.file_bytes, s.checking) = (state, records, bytes, checking);
         }
         (self.on_event)(EngineEvent::Status(self.volume.slot));
     }
 
-    /// Makes a snapshot, with changes saved for it already applied, the current state.
-    fn publish(&self, base: base::Base, changes: Vec<Change>) {
+    fn new_state(&self, base: Arc<base::Base>) -> State {
         let generation = self.generations.fetch_add(1, Relaxed);
-        let mut state = State::new(self.volume.info.clone(), Arc::new(base), self.rules.clone(), generation);
-        // Folders that are new here come with their content, so there is nothing to list.
-        changes.into_iter().for_each(|c| state.apply(c, &mut Vec::new()));
-        let old = self.volume.state.write().replace(state);
+        State::new(self.volume.info.clone(), base, self.rules.clone(), generation)
+    }
+
+    /// Makes `state` the current one and drops the snapshot it replaces.
+    fn publish(&self, state: State) {
+        let old = self.volume.state.write().replace(Arc::new(state));
         if let Some(old) = old {
             old.base.retire();
         }
+    }
+
+    /// Runs `f` on the state under the write lock.
+    fn change<R>(&self, f: impl FnOnce(&mut State) -> R) -> Option<R> {
+        self.volume.state.write().as_mut().and_then(Arc::get_mut).map(f)
     }
 
     /// Opens the saved index. It answers searches before it has been checked or brought up to date.
@@ -597,18 +621,16 @@ impl Worker {
         }
         self.seq = seq;
         self.cursor = base.meta.cursor;
-        let mut saved = Vec::new();
-        if let Some((cursor, changes)) = self.store.load_delta(seq) {
-            if self.cursor.is_some_and(|c| c.journal_id == cursor.journal_id && c.next <= cursor.next) {
-                (self.cursor, saved) = (Some(cursor), changes);
-            }
+        let mut state = self.new_state(Arc::new(base));
+        if let Some(cursor) = self.store.load_delta(seq, &mut state) {
+            self.cursor = cursor;
         }
-        self.publish(base, saved);
-        (self.saved, self.dirty) = (self.cursor, false);
+        (self.saved, self.saved_size, self.dirty) = (self.cursor, state.delta_size(), false);
+        let base = state.base.clone();
+        self.publish(state);
         self.set(VolumeState::Ready);
         (self.on_event)(EngineEvent::Changed(self.volume.slot));
-        let base = self.volume.state.read().as_ref().map(|s| s.base.clone());
-        if !base.is_some_and(|b| b.verify()) {
+        if !base.verify() {
             *self.volume.state.write() = None;
             self.store.remove(seq);
             return;
@@ -629,7 +651,7 @@ impl Worker {
         match c {
             Command::Stop => self.stopped = true,
             // The last scan that was asked for wins.
-            Command::Rebuild => (self.due, self.replacement) = (true, None),
+            Command::Rebuild => (self.due, self.full, self.replacement) = (true, true, None),
             Command::ScanWith(f) => self.replacement = Some(f),
             Command::Rules(r) => {
                 if r.hash != self.rules.hash {
@@ -683,28 +705,62 @@ impl Worker {
         let started = Instant::now();
         let volume = self.volume.clone();
         volume.scanned.store(0, Relaxed);
+        let source = self.replacement.take();
+        let own_scan = source.is_none();
+        // With a usable index, the volume's own scan only finds what is different.
+        let indexed = volume
+            .state
+            .read()
+            .clone()
+            .filter(|st| own_scan && !self.full && st.rules.hash == self.rules.hash);
+        self.checking = indexed.is_some();
         self.set(VolumeState::Scanning);
         let progress = |n: u64| {
             volume.scanned.store(n, Relaxed);
             (self.on_event)(EngineEvent::Status(volume.slot));
         };
-        let source = self.replacement.take();
-        let own_scan = source.is_none();
-        let mut entries = Collector::default();
-        let result = match source {
-            Some(f) => f(&mut entries, &progress, &token),
-            None => self.provider.scan(&mut entries, &progress, &token),
+        if own_scan {
+            self.provider.quiet(indexed.is_some());
+        }
+        let (result, scanned) = match &indexed {
+            Some(st) => {
+                let mut sink = Compare::new(st, DIFF_BOUND.max(st.live() / 10));
+                let result = self.provider.scan(&mut sink, &progress, &token);
+                (result, sink.finish())
+            }
+            None => {
+                let mut entries = Collector::default();
+                let result = match source {
+                    Some(f) => f(&mut entries, &progress, &token),
+                    None => self.provider.scan(&mut entries, &progress, &token),
+                };
+                (result, Scanned::Full(entries))
+            }
         };
+        drop(indexed);
+        self.checking = false;
         let outcome = match result {
             Ok(o) if o.complete => o,
             Ok(_) => return self.after_failed_scan(None, own_scan, &token),
             Err(e) => return self.after_failed_scan(Some(e), own_scan, &token),
         };
-        let columns = entries.finish(volume.info.root_id, &self.rules, volume.info.is_drive());
-        let written = self.write(&columns, outcome.cursor);
-        drop(columns);
-        if let Err(e) = written {
-            return self.after_failed_scan(Some(e), own_scan, &token);
+        match scanned {
+            Scanned::Full(entries) => {
+                if let Err(e) = self.write(entries, outcome.cursor) {
+                    return self.after_failed_scan(Some(e), own_scan, &token);
+                }
+                self.full = false;
+            }
+            Scanned::Diff(diff) => {
+                let changed = diff.apply(&volume.state);
+                if changed {
+                    let generation = self.generations.fetch_add(1, Relaxed);
+                    self.change(|st| st.generation = generation);
+                }
+                self.dirty |= changed || outcome.cursor != self.saved;
+                self.cursor = outcome.cursor;
+                self.save_delta();
+            }
         }
         (self.due, self.rescan_at, self.scanned_at) = (false, None, Some(Instant::now()));
         {
@@ -713,6 +769,8 @@ impl Worker {
         }
         self.set(VolumeState::Ready);
         (self.on_event)(EngineEvent::Changed(volume.slot));
+        self.housekeeping();
+        self.set(VolumeState::Ready);
     }
 
     fn after_failed_scan(&mut self, error: Option<io::Error>, own_scan: bool, token: &CancelToken) {
@@ -740,7 +798,7 @@ impl Worker {
     }
 
     /// Writes a snapshot and makes it the current state.
-    fn write(&mut self, columns: &base::Columns, cursor: Option<Cursor>) -> io::Result<()> {
+    fn write(&mut self, entries: Collector, cursor: Option<Cursor>) -> io::Result<()> {
         let seq = self.next_seq;
         let meta = Meta {
             key: self.volume.info.key,
@@ -750,13 +808,17 @@ impl Worker {
             rules: self.rules.hash,
         };
         let path = self.store.snapshot_path(seq);
-        let base = base::write(&path, &meta, columns).inspect_err(|_| {
-            let _ = std::fs::remove_file(&path);
-        })?;
-        self.publish(base, Vec::new());
+        // Left over from a snapshot that is gone.
+        self.store.remove_delta(seq);
+        let base =
+            entries.write(&path, &meta, &self.rules, self.volume.info.is_drive()).inspect_err(|_| {
+                let _ = std::fs::remove_file(&path);
+            })?;
+        let state = self.new_state(Arc::new(base));
+        self.publish(state);
         self.store.remove_delta(self.seq);
         (self.seq, self.next_seq) = (seq, seq.wrapping_add(1).max(1));
-        (self.cursor, self.saved, self.dirty) = (cursor, cursor, false);
+        (self.cursor, self.saved, self.saved_size, self.dirty) = (cursor, cursor, 0, false);
         Ok(())
     }
 
@@ -764,9 +826,12 @@ impl Worker {
         let mut new_dirs = Vec::new();
         let mut changes = changes.into_iter().peekable();
         while changes.peek().is_some() {
-            let mut guard = self.volume.state.write();
-            let Some(st) = guard.as_mut() else { return };
-            changes.by_ref().take(APPLY_BATCH).for_each(|c| st.apply(c, &mut new_dirs));
+            let batch = self.change(|st| {
+                changes.by_ref().take(APPLY_BATCH).for_each(|c| st.apply(c, &mut new_dirs));
+            });
+            if batch.is_none() {
+                return;
+            }
         }
         self.fill_new_folders(new_dirs);
     }
@@ -808,9 +873,7 @@ impl Worker {
             }
             // `scan_folder` is recursive, so new folders among these need no further look.
             for batch in found.0.chunks(APPLY_BATCH) {
-                if let Some(st) = self.volume.state.write().as_mut() {
-                    batch.iter().cloned().for_each(|c| st.apply(c, &mut Vec::new()));
-                }
+                self.change(|st| batch.iter().cloned().for_each(|c| st.apply(c, &mut Vec::new())));
             }
         }
     }
@@ -888,31 +951,33 @@ impl Worker {
     }
 
     fn housekeeping(&mut self) {
-        let (delta, records) =
-            self.volume.state.read().as_ref().map_or((0, 0), |s| (s.delta_size(), s.live()));
-        if delta > (records / 20).clamp(COMPACT_MIN, COMPACT_MAX) {
+        let Some(st) = self.volume.state.read().clone() else { return };
+        let heavy = st.slots.len() + st.patches.len() + st.dead_count / 8;
+        if heavy > (st.live() / 10).clamp(COMPACT_MIN, COMPACT_MAX) {
             let mut entries = Collector::default();
-            if let Some(st) = self.volume.state.read().as_ref() {
-                st.export(&mut entries);
-            }
-            let info = &self.volume.info;
-            let columns = entries.finish(info.root_id, &self.rules, info.is_drive());
+            st.export(&mut entries);
+            drop(st);
             // On failure the delta simply keeps growing until the next attempt.
-            let _ = self.write(&columns, self.cursor);
-        } else if let (Some(c), Some(s)) = (self.cursor, self.saved) {
-            if c.next.saturating_sub(s.next) > SAVE_DISTANCE {
-                self.save_delta();
-            }
+            let _ = self.write(entries, self.cursor);
+            return;
+        }
+        let far = match (self.cursor, self.saved) {
+            (Some(c), Some(s)) => c.next.saturating_sub(s.next) > SAVE_DISTANCE,
+            _ => st.delta_size() >= self.saved_size + SAVE_PILE,
+        };
+        drop(st);
+        if far {
+            self.save_delta();
         }
     }
 
     fn save_delta(&mut self) {
-        let (true, Some(cursor)) = (self.dirty, self.cursor) else { return };
-        let changes = self.volume.state.read().as_ref().map(State::delta_changes);
-        if let Some(changes) = changes {
-            if self.store.save_delta(self.seq, cursor, &changes).is_ok() {
-                (self.saved, self.dirty) = (Some(cursor), false);
-            }
+        if !self.dirty {
+            return;
+        }
+        let Some(st) = self.volume.state.read().clone() else { return };
+        if self.store.save_delta(self.seq, self.cursor, &st).is_ok() {
+            (self.saved, self.saved_size, self.dirty) = (self.cursor, st.delta_size(), false);
         }
     }
 }

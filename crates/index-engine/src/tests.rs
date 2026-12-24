@@ -2,10 +2,13 @@
 use crate::base::{self, Meta};
 use crate::builder::Collector;
 use crate::engine::{Engine, ScopeStatus, VolumeState};
+use crate::persist::Store;
 use crate::provider::*;
+use crate::rescan::{Compare, Scanned};
 use crate::rules::Rules;
 use crate::search::{run, SearchOptions, SortKey, Target};
 use crate::state::State;
+use parking_lot::RwLock;
 use search_core::parser::{parse, ParseContext};
 use search_core::{flags, CancelToken, Query, StableId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,9 +95,8 @@ fn push(sink: &mut dyn EntrySink, e: &OwnedEntry) {
 }
 
 fn build(dir: &TempDir, seq: u32, c: Collector, rules: &Rules) -> State {
-    let columns = c.finish(ROOT, rules, true);
     let meta = Meta { key: 1, root_id: ROOT, cursor: None, built: 0, rules: rules.hash };
-    let b = base::write(&dir.0.join(format!("{seq}.idx")), &meta, &columns).unwrap();
+    let b = c.write(&dir.0.join(format!("{seq}.idx")), &meta, rules, true).unwrap();
     assert!(b.verify());
     State::new(volume("E:", 1), Arc::new(b), rules.clone(), 1)
 }
@@ -315,11 +317,8 @@ fn random_changes_match_the_reference_model() {
             }
             check(&st, &m, &mut r);
             // The delta file must recreate the same state on a fresh copy of the base...
-            let mut again = State::new(st.info.clone(), st.base.clone(), rules.clone(), 2);
-            for c in st.delta_changes() {
-                again.apply(c, &mut Vec::new());
-            }
-            assert_eq!(state_paths(&again), m.paths(), "delta replay, seed {seed}");
+            let again = reloaded(&dir, &st);
+            assert_eq!(records(&again), records(&st), "delta reload, seed {seed}");
             // ... and so must a compaction.
             if round == 3 {
                 let mut c = Collector::default();
@@ -510,6 +509,12 @@ struct Script {
     scans: u32,
     offline: bool,
     lost: bool,
+    /// Added to the journal id: the journal was created anew.
+    recreated: u64,
+    /// A scan stops after this many entries and says that it is not complete.
+    partial: Option<usize>,
+    /// What each scan was told about being in the background.
+    quiet: Vec<bool>,
     /// A scan waits while this is set, and is cut short if its token is cancelled.
     hold: bool,
     /// The next poll returns at once: with an error, or with nothing.
@@ -541,10 +546,14 @@ impl Provider for Fake {
             std::thread::sleep(Duration::from_millis(2));
         }
         let s = self.script.lock();
-        s.entries.iter().for_each(|e| push(sink, e));
-        progress(s.entries.len() as u64);
-        let cursor = self.journal.then_some(Cursor { journal_id: 1, next: s.log.len() as i64 });
-        Ok(ScanOutcome { cursor, complete: true, skipped: 0 })
+        let count = s.partial.unwrap_or(s.entries.len());
+        s.entries.iter().take(count).for_each(|e| push(sink, e));
+        progress(count as u64);
+        let cursor = self.journal.then_some(Cursor { journal_id: 1 + s.recreated, next: s.log.len() as i64 });
+        Ok(ScanOutcome { cursor, complete: s.partial.is_none(), skipped: 0 })
+    }
+    fn quiet(&mut self, checking_only: bool) {
+        self.script.lock().quiet.push(checking_only);
     }
     fn poll(
         &mut self,
@@ -565,7 +574,7 @@ impl Provider for Fake {
             if std::mem::take(&mut s.nothing) {
                 return Ok(PollOutcome::Ok);
             }
-            if std::mem::take(&mut s.lost) {
+            if std::mem::take(&mut s.lost) || (self.journal && cursor.journal_id != 1 + s.recreated) {
                 return Ok(PollOutcome::Lost);
             }
             let from = (cursor.next as usize).min(s.log.len());
@@ -1070,4 +1079,478 @@ fn snapshots_of_the_first_format_are_refused() {
     bytes[8..16].copy_from_slice(&1u64.to_le_bytes());
     std::fs::write(&path, bytes).unwrap();
     assert!(base::Base::open(&path).is_err());
+}
+
+// ---- comparing scans ----------------------------------------------------------------------------
+
+/// Everything that can be seen of each record, sorted.
+type Record = (Vec<u8>, u64, u32, u32, u8, i8);
+
+fn records(st: &State) -> Vec<Record> {
+    let v = st.base.view();
+    let record = |node| {
+        let m = st.meta(&v, node);
+        let path = st.rel_path(&v, node).expect("live record without a path").0;
+        (path, st.id(&v, node), m.size, m.modified, m.flags, st.bias(&v, node))
+    };
+    let mut list: Vec<Record> = st.live_nodes().map(record).collect();
+    assert_eq!(list.len(), st.live(), "live count");
+    list.sort();
+    list
+}
+
+/// The snapshot of `st` with its saved delta, as the next start has it.
+fn reloaded(dir: &TempDir, st: &State) -> State {
+    let store = Store::new(&dir.0, 1).unwrap();
+    store.save_delta(1, None, st).unwrap();
+    let mut again = State::new(st.info.clone(), st.base.clone(), st.rules.clone(), 2);
+    assert_eq!(store.load_delta(1, &mut again), Some(None));
+    again
+}
+
+/// A file name that no mapped snapshot has.
+fn fresh_seq() -> u32 {
+    static SEQ: AtomicU32 = AtomicU32::new(5000);
+    SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Scans `entries` against the state and applies what differs. True when the state changed.
+fn rescan(dir: &TempDir, st: State, entries: &[OwnedEntry], bound: usize) -> (State, bool) {
+    let rules = st.rules.clone();
+    let shared = RwLock::new(Some(Arc::new(st)));
+    let scanned = {
+        let st = shared.read().clone().unwrap();
+        let mut sink = Compare::new(&st, bound);
+        entries.iter().for_each(|e| push(&mut sink, e));
+        sink.finish()
+    };
+    match scanned {
+        Scanned::Diff(diff) => {
+            let changed = diff.apply(&shared);
+            let st = shared.into_inner().unwrap();
+            (Arc::into_inner(st).unwrap(), changed)
+        }
+        Scanned::Full(all) => (build(dir, fresh_seq(), all, &rules), true),
+    }
+}
+
+/// A drive as a scan reports it: several names per file, orphans, closed and excluded folders.
+#[derive(Clone)]
+struct Drive {
+    entries: Vec<OwnedEntry>,
+    next_id: u64,
+}
+
+const NAMES: [&str; 12] =
+    ["a", "b", "Docs", "keep", "secret", "node_modules", "temp", "Übung", "x.txt", "y.exe", "report", "日本"];
+
+impl Drive {
+    fn dirs(&self) -> Vec<u64> {
+        let dirs = self.entries.iter().filter(|e| e.flags & flags::DIR != 0).map(|e| e.id);
+        dirs.chain([ROOT]).collect()
+    }
+
+    /// Is folder `id` equal to `of` or below it?
+    fn inside(&self, mut id: u64, of: u64) -> bool {
+        while id != ROOT {
+            if id == of {
+                return true;
+            }
+            let Some(e) = self.entries.iter().find(|e| e.id == id) else { return false };
+            id = e.parent;
+        }
+        false
+    }
+
+    /// Is there such a name in the folder, in whatever case?
+    fn taken(&self, parent: u64, name: &[u16]) -> bool {
+        let fold = |n: &[u16]| String::from_utf16_lossy(n).to_lowercase();
+        self.entries.iter().any(|e| e.parent == parent && fold(&e.name) == fold(name))
+    }
+
+    fn free_name(&self, r: &mut Rng, parent: u64) -> Vec<u16> {
+        loop {
+            let mut name = NAMES[r.below(NAMES.len())].to_string();
+            if r.chance(70) {
+                name = format!("{name}{}", r.below(30));
+            }
+            let name: Vec<u16> = name.encode_utf16().collect();
+            if !self.taken(parent, &name) {
+                return name;
+            }
+        }
+    }
+
+    fn add(&mut self, r: &mut Rng, parent: u64, dir: bool) {
+        let name = self.free_name(r, parent);
+        let size = (!dir).then(|| r.below(5000) as u64);
+        let flags = if dir { flags::DIR } else { 0 };
+        let modified = Some(1_000_000 + r.below(100) as i64);
+        self.entries.push(OwnedEntry { id: self.next_id, parent, name, size, modified, flags });
+        self.next_id += 1;
+    }
+
+    fn mutate(&mut self, r: &mut Rng) {
+        let dirs = self.dirs();
+        let into = dirs[r.below(dirs.len())];
+        if self.entries.is_empty() || r.chance(25) {
+            let dir = r.chance(35);
+            return self.add(r, into, dir);
+        }
+        let at = r.below(self.entries.len());
+        let old = self.entries[at].clone();
+        let is_dir = old.flags & flags::DIR != 0;
+        match r.below(10) {
+            // Delete a file or folder, with all names and all that is in it.
+            0 => {
+                let mut gone = vec![old.id];
+                while let Some(id) = gone.pop() {
+                    let children =
+                        self.entries.iter().filter(|e| e.parent == id && e.flags & flags::DIR != 0);
+                    gone.extend(children.map(|e| e.id));
+                    self.entries.retain(|e| e.id != id && e.parent != id);
+                }
+            }
+            // Delete one name; of a folder that leaves orphans.
+            1 => drop(self.entries.remove(at)),
+            2 => self.entries[at].name = self.free_name(r, old.parent),
+            // Only the case of the name.
+            3 => {
+                let name = String::from_utf16_lossy(&old.name);
+                let other =
+                    if name == name.to_uppercase() { name.to_lowercase() } else { name.to_uppercase() };
+                self.entries[at].name = other.encode_utf16().collect();
+            }
+            4 if !self.inside(into, old.id) => {
+                let name = if r.chance(50) { self.free_name(r, into) } else { old.name.clone() };
+                if !self.taken(into, &name) {
+                    (self.entries[at].parent, self.entries[at].name) = (into, name);
+                }
+            }
+            // Another name of the same file.
+            5 if !is_dir => {
+                let name = self.free_name(r, into);
+                self.entries.push(OwnedEntry { parent: into, name, ..old });
+            }
+            6 => {
+                let (size, modified) = (r.below(5000) as u64, 1_000_000 + r.below(100) as i64);
+                for e in self.entries.iter_mut().filter(|e| e.id == old.id) {
+                    (e.size, e.modified) = ((!is_dir).then_some(size), Some(modified));
+                }
+            }
+            7 if is_dir => self.entries[at].flags ^= flags::UNLISTED,
+            // A file or folder replaced by the other kind under the same name; a path hash keeps
+            // its id then, other file systems give a new one.
+            8 if self.entries.iter().filter(|e| e.id == old.id).count() == 1 => {
+                if r.chance(50) {
+                    self.entries[at].id = self.next_id;
+                    self.next_id += 1;
+                }
+                self.entries[at].flags = if is_dir { 0 } else { flags::DIR };
+                self.entries[at].size = is_dir.then_some(7);
+            }
+            _ => self.entries[at].flags ^= flags::HIDDEN,
+        }
+    }
+
+    /// In any order, or folder by folder as a walk delivers it.
+    fn scanned(&self, r: &mut Rng) -> Vec<OwnedEntry> {
+        let mut list = self.entries.clone();
+        for i in (1..list.len()).rev() {
+            list.swap(i, r.below(i + 1));
+        }
+        if r.chance(60) {
+            list.sort_by(|a, b| (a.parent, &a.name).cmp(&(b.parent, &b.name)));
+        }
+        list
+    }
+}
+
+/// Searches, folder listings and path lookups give the same on both.
+fn assert_same(got: &State, want: &State, what: &str) {
+    assert_eq!(records(got), records(want), "{what}");
+    for text in ["report", "a", "ext:txt", "keep\\a", "size:<=2000b", "folder: -temp"] {
+        let sorted = |st: &State| {
+            let mut found = find(st, text, vec![0], &all()).0;
+            found.sort();
+            found
+        };
+        assert_eq!(sorted(got), sorted(want), "{what}: search {text:?}");
+    }
+    let (g, w) = (got.base.view(), want.base.view());
+    let listing = |st: &State, v: &base::View, comps: &[Vec<u8>]| {
+        let dir = st.lookup(v, comps)?;
+        let mut names: Vec<Vec<u8>> = st.children(v, dir).iter().map(|&c| st.name(v, c).to_vec()).collect();
+        names.sort();
+        Some(names)
+    };
+    for record in records(want) {
+        let path = format!("E:{}", String::from_utf8(record.0).unwrap());
+        let comps = crate::rules::components_below("E:", &path).unwrap();
+        assert_eq!(listing(got, &g, &comps), listing(want, &w, &comps), "{what}: list {path}");
+    }
+}
+
+#[test]
+fn comparing_scans_match_a_full_build() {
+    let dir = TempDir::new();
+    let exclusions = Exclusions { paths: vec![r"E:\keep\secret".into()], names: vec!["node_modules".into()] };
+    let ruled = Rules::new("E:", &exclusions, &[r"E:\docs".into()], &[r"E:\keep".into()]);
+    for seed in 1..=150u64 {
+        let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let rules = if seed % 2 == 0 { ruled.clone() } else { Rules::default() };
+        let mut drive = Drive { entries: Vec::new(), next_id: 100 };
+        for _ in 0..r.below(120) {
+            drive.mutate(&mut r);
+        }
+        let mut st = build(&dir, fresh_seq(), collect(drive.scanned(&mut r)), &rules);
+        for round in 0..5 {
+            for _ in 0..r.below(if round % 2 == 0 { 8 } else { 60 }) {
+                drive.mutate(&mut r);
+            }
+            // Live changes in between, some of which the drive does not bear out: moves that leave
+            // stale ranks behind, records that are there no longer, new slots to compare with.
+            let live = r.chance(50);
+            if live {
+                let mut other = drive.clone();
+                for _ in 0..r.below(20) {
+                    other.mutate(&mut r);
+                }
+                for e in other.entries.iter().filter(|e| !drive.entries.contains(e)) {
+                    st.apply(Change::Upsert(e.clone()), &mut Vec::new());
+                }
+                for e in drive.entries.iter().filter(|e| !other.entries.iter().any(|o| o.id == e.id)) {
+                    st.apply(Change::Delete(e.id), &mut Vec::new());
+                }
+            }
+            // Now and then the comparison is given up half way.
+            let bound = if r.chance(10) { r.below(10) } else { usize::MAX };
+            let list = drive.scanned(&mut r);
+            let want = build(&dir, fresh_seq(), collect(list.clone()), &rules);
+            let before = (!live).then(|| records(&st));
+            let (next, changed) = rescan(&dir, st, &list, bound);
+            st = next;
+            let what = format!("seed {seed} round {round} bound {bound}");
+            assert_same(&st, &want, &what);
+            assert!(changed || before.is_none_or(|b| b == records(&st)), "{what}: an unreported change");
+            if bound == usize::MAX {
+                let again = reloaded(&dir, &st);
+                assert_same(&again, &want, &format!("{what} reloaded"));
+                // The same entries once more, on what a restart would have: nothing to do.
+                let (same, changed) = rescan(&dir, again, &drive.scanned(&mut r), usize::MAX);
+                assert!(!changed, "{what}: changed by the same entries");
+                assert_same(&same, &want, &format!("{what} twice"));
+            }
+            drop(want);
+            // And now and then a compaction.
+            if r.chance(15) {
+                let mut c = Collector::default();
+                st.export(&mut c);
+                st = build(&dir, fresh_seq(), c, &rules);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_saved_delta_is_refused_when_damaged_or_of_another_snapshot() {
+    let dir = TempDir::new();
+    let rules = Rules::default();
+    let list = [entry(10, ROOT, "docs", true), entry(11, 10, "a.txt", false), entry(12, 10, "b.txt", false)];
+    let st = build(&dir, 1, collect(list.clone()), &rules);
+    let new = [entry(10, ROOT, "papers", true), entry(11, 10, "a.txt", false), entry(13, 10, "c", true)];
+    let (st, changed) = rescan(&dir, st, &new, usize::MAX);
+    assert!(changed);
+    let store = Store::new(&dir.0, 1).unwrap();
+    let cursor = Some(Cursor { journal_id: 9, next: -2 });
+    store.save_delta(7, cursor, &st).unwrap();
+    let fresh = || State::new(st.info.clone(), st.base.clone(), rules.clone(), 2);
+    let mut again = fresh();
+    assert_eq!(store.load_delta(7, &mut again), Some(cursor));
+    assert_eq!(records(&again), records(&st));
+
+    let path = dir.0.join(format!("{:016x}-{:08}.delta", 1, 7));
+    let good = std::fs::read(&path).unwrap();
+    for i in 0..good.len() {
+        let mut bad = good.clone();
+        bad[i] ^= 0x40;
+        std::fs::write(&path, &bad).unwrap();
+        let mut untouched = fresh();
+        assert_eq!(store.load_delta(7, &mut untouched), None, "flip at {i}");
+        std::fs::write(&path, &good[..i]).unwrap();
+        assert_eq!(store.load_delta(7, &mut untouched), None, "cut at {i}");
+        assert_eq!(untouched.delta_size(), 0);
+    }
+    std::fs::write(&path, &good).unwrap();
+    let other = build(&dir, 2, collect([entry(10, ROOT, "other", true)]), &rules);
+    let mut other = State::new(other.info.clone(), other.base.clone(), rules.clone(), 3);
+    assert_eq!(store.load_delta(7, &mut other), None);
+}
+
+fn snapshots(dir: &TempDir) -> Vec<String> {
+    let names = std::fs::read_dir(&dir.0).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap());
+    let mut list: Vec<String> = names.filter(|n| n.ends_with(".idx")).collect();
+    list.sort();
+    list
+}
+
+fn checking(e: &Engine) -> bool {
+    e.status()[0].checking
+}
+
+#[test]
+fn a_drive_without_a_journal_is_compared_and_keeps_its_snapshot() {
+    let dir = TempDir::new();
+    let (e, slot, s) = one_volume(&dir, false);
+    let first = snapshots(&dir);
+    // Nothing differs: nothing is written.
+    e.shutdown();
+    drop(e);
+    s.lock().hold = true;
+    let e = engine(&dir);
+    add(&e, "E:", 1, &s, false);
+    wait("checking", || scans(&s) == 2 && checking(&e));
+    assert_eq!((status(&e), e.status()[0].records), (VolumeState::Scanning, 2));
+    assert_eq!(hits(&e, "alpha").len(), 1, "searchable while it is checked");
+    s.lock().hold = false;
+    wait("checked", || ready(&e, slot) && !checking(&e));
+    e.shutdown();
+    drop(e);
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1, "only the snapshot");
+    assert_eq!(snapshots(&dir), first);
+    assert_eq!(s.lock().quiet, [false, true]);
+
+    // Something differs: it is kept beside the snapshot and shown at once by the next start.
+    s.lock().entries.push(entry(12, ROOT, "beta.txt", false));
+    let e = engine(&dir);
+    add(&e, "E:", 1, &s, false);
+    wait("found", || hits(&e, "beta").len() == 1);
+    e.shutdown();
+    drop(e);
+    s.lock().hold = true;
+    let e = engine(&dir);
+    add(&e, "E:", 1, &s, false);
+    wait("checking", || scans(&s) == 4);
+    assert_eq!((hits(&e, "beta").len(), hits(&e, "alpha").len()), (1, 1), "from the delta file");
+    s.lock().hold = false;
+    wait("checked", || ready(&e, slot) && !checking(&e));
+    assert_eq!(snapshots(&dir), first);
+
+    // A rebuild that was asked for does not compare.
+    s.lock().hold = true;
+    e.rebuild(slot);
+    wait("rebuilding", || scans(&s) == 5 && status(&e) == VolumeState::Scanning);
+    assert!(!checking(&e));
+    s.lock().hold = false;
+    wait("rebuilt", || ready(&e, slot));
+    assert_ne!(snapshots(&dir), first);
+    assert_eq!(s.lock().quiet.last(), Some(&false));
+}
+
+#[test]
+fn changes_of_a_watched_drive_are_saved_without_a_journal() {
+    let dir = TempDir::new();
+    let (e, slot, s) = one_volume(&dir, false);
+    s.lock().log.push(Change::Upsert(entry(12, 10, "watched.txt", false)));
+    wait("live update", || hits(&e, "watched").len() == 1);
+    e.pause(slot);
+    wait("paused", || status(&e) == VolumeState::Paused);
+    e.shutdown();
+    drop(e);
+    s.lock().log.clear();
+    s.lock().hold = true;
+    let e = engine(&dir);
+    add(&e, "E:", 1, &s, false);
+    wait("checking", || scans(&s) == 2);
+    assert_eq!(hits(&e, "watched").len(), 1, "the last known state");
+    s.lock().hold = false;
+    wait("the drive does not have it", || hits(&e, "watched").is_empty());
+}
+
+#[test]
+fn an_incomplete_comparing_scan_changes_nothing() {
+    let dir = TempDir::new();
+    let (e, _, s) = one_volume(&dir, true);
+    let first = snapshots(&dir);
+    s.lock().entries = vec![entry(30, ROOT, "gamma.txt", false), entry(31, ROOT, "delta.txt", false)];
+    s.lock().partial = Some(1);
+    s.lock().lost = true;
+    wait("scanned", || scans(&s) == 2);
+    e.shutdown();
+    assert_eq!((hits(&e, "alpha").len(), hits(&e, "gamma").len()), (1, 0));
+    assert_eq!(snapshots(&dir), first);
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
+}
+
+#[test]
+fn too_many_differences_become_a_full_build_from_one_walk() {
+    let dir = TempDir::new();
+    let (e, slot, s) = one_volume(&dir, true);
+    let first = snapshots(&dir);
+    s.lock().entries.extend((0..700).map(|i| entry(100 + i, 10, &format!("new-{i}.txt"), false)));
+    s.lock().lost = true;
+    wait("rebuilt", || scans(&s) == 2 && ready(&e, slot) && hits(&e, "new-699").len() == 1);
+    assert_eq!(e.status()[0].records, 702);
+    assert_eq!(hits(&e, "alpha"), [r"E:\docs\alpha.txt"], "what was compared is kept");
+    assert_ne!(snapshots(&dir), first);
+}
+
+#[test]
+fn a_new_journal_is_compared_once_and_accepted_afterwards() {
+    let dir = TempDir::new();
+    let (e, slot, s) = one_volume(&dir, true);
+    let first = snapshots(&dir);
+    e.shutdown();
+    drop(e);
+    s.lock().recreated = 1;
+    s.lock().entries.push(entry(12, 10, "beta.txt", false));
+    let e = engine(&dir);
+    add(&e, "E:", 1, &s, true);
+    wait("compared", || hits(&e, "beta").len() == 1 && ready(&e, slot));
+    e.shutdown();
+    drop(e);
+    let e = engine(&dir);
+    add(&e, "E:", 1, &s, true);
+    wait("ready", || ready(&e, slot) && hits(&e, "beta").len() == 1);
+    s.lock().log.push(Change::Upsert(entry(13, 10, "live.txt", false)));
+    wait("journal goes on", || hits(&e, "live").len() == 1);
+    assert_eq!(scans(&s), 2, "no scan at the third start");
+    assert_eq!(snapshots(&dir), first);
+}
+
+#[test]
+fn a_drive_that_fills_several_chunks_is_built_right() {
+    let dir = TempDir::new();
+    // Enough for more than one chunk of every column and of the names, and for several pieces of
+    // the writer. Folders of 7, each file listed before its folder now and then.
+    let count = 300_000u64;
+    let folder = |i: u64| 100 + i / 8 * 8;
+    let made = |i: u64| {
+        let parent = if i.is_multiple_of(8) { ROOT } else { folder(i) };
+        let mut e = entry(100 + i, parent, &format!("entry number {i:07}.e{}", i % 50), i.is_multiple_of(8));
+        e.size = (!i.is_multiple_of(8)).then_some(i);
+        e
+    };
+    let order = (0..count).map(|i| if i % 16 < 8 { i ^ 7 } else { i });
+    let st = build(&dir, 1, collect(order.map(made)), &Rules::default());
+    assert_eq!(st.live() as u64, count);
+    let v = st.base.view();
+    assert_eq!(v.name_off.len(), st.base.len() + 1);
+    for node in st.live_nodes() {
+        let i = st.id(&v, node) - 100;
+        let want = made(i);
+        let name = String::from_utf16(&want.name).unwrap();
+        assert_eq!(st.name(&v, node), name.as_bytes());
+        assert_eq!(st.folded(&v, node), name.as_bytes());
+        assert_eq!(st.id(&v, st.parent(&v, node)), want.parent);
+        assert_eq!(st.meta(&v, node).size, base::pack_size(want.size));
+        assert_eq!(st.node_by_id(&v, want.id), Some(node));
+    }
+    assert_eq!(
+        find(&st, "ext:e7", vec![0], &all()).1 as u64,
+        (0..count).filter(|i| i % 50 == 7 && !i.is_multiple_of(8)).count() as u64
+    );
+    // The same entries again: nothing differs.
+    let (_, changed) = rescan(&dir, st, &(0..count).map(made).collect::<Vec<_>>(), usize::MAX);
+    assert!(!changed);
 }

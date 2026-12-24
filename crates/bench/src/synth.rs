@@ -321,6 +321,10 @@ pub struct Synth {
     pub seed: u64,
     pub records: u64,
     pub journal: Arc<Journal>,
+    /// False: a drive without a change journal, which is read again at every start.
+    pub journaled: bool,
+    /// Of every thousand files, this many differ from what `generate` says.
+    pub changed: u64,
 }
 
 pub fn volume(root: &str, key: u64) -> VolumeInfo {
@@ -348,19 +352,36 @@ impl Provider for Synth {
     ) -> io::Result<ScanOutcome> {
         let mut wide = Vec::new();
         let mut done = 0u64;
-        generate(self.seed, self.records, &mut |e| {
+        let changed = self.changed;
+        let mut push = |id: u64, e: &Entry<'_>, name: &str, modified: i64| {
             wide.clear();
-            wide.extend(e.name.encode_utf16());
+            wide.extend(name.encode_utf16());
             let flags = if e.dir { flags::DIR } else { 0 };
-            let (id, parent, size, modified) = (e.id, e.parent, e.size, Some(e.modified));
+            let (parent, size, modified) = (e.parent, e.size, Some(modified));
             sink.push(RawEntry { id, parent, name: &wide, size, modified, flags });
             done += 1;
             if done.is_multiple_of(50_000) {
                 progress(done);
             }
+        };
+        generate(self.seed, self.records, &mut |e| {
+            let roll = e.id.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+            if e.dir || roll % 1000 >= changed {
+                return push(e.id, &e, e.name, e.modified);
+            }
+            // A quarter each: written to, renamed, deleted, and with a new neighbour.
+            match roll / 1000 % 4 {
+                0 => push(e.id, &e, e.name, e.modified + 1),
+                1 => push(e.id, &e, &format!("~{}", e.name), e.modified),
+                2 => {}
+                _ => {
+                    push(e.id, &e, e.name, e.modified);
+                    push(e.id | 1 << 40, &e, &format!("new {}", e.name), e.modified);
+                }
+            }
         });
         progress(done);
-        let cursor = Some(index_engine::provider::Cursor { journal_id: 1, next: 0 });
+        let cursor = self.journaled.then_some(index_engine::provider::Cursor { journal_id: 1, next: 0 });
         Ok(ScanOutcome { cursor, complete: true, skipped: 0 })
     }
 
