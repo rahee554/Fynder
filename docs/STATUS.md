@@ -75,6 +75,9 @@ Idle CPU of the engine: 0 to 0.16 % of one core over 20 s, target 0.5 %. The tim
 | 0c17e60, 807ff09, 7c2d2bf, 0109fda | GitHub Actions, CI workflow: fmt, clippy, tests, release build | all passed | whole workspace |
 | f0d0f93 | GitHub Actions, Release workflow: package and installer test | passed | setup, zip, install, upgrade, uninstall |
 | 21533d9 | GitHub Actions, Live workflow: launcher, Explorer bar, dialogs, windows, Explorer functions | all passed | real keys and clicks |
+| f284231 | GitHub Actions, CI and Live workflows | all passed | after 0.1.0: the state with the review fixes of SF-28 |
+| 62fc6fe (temporary, never merged) | The test for the possible hang, on the code before the fix | failed after 120 s, as expected; it passes with the fix | SF-28 |
+| 829102a | GitHub Actions, CI workflow | one test failed: the icon cache got no icon within 20 s; not seen in the runs before or after | the cause is not known; lookups are now tried again |
 | 06f5e5f (run from a temporary branch, same program code) | GitHub Actions, Live workflow: the five groups and Places | all passed | after 0.1.0: Places, favorites, Pinyin, filters |
 | 4096064, tag `v0.1.0` | GitHub Actions, Release workflow ([run](https://github.com/rahee554/Fynder/actions/runs/51681326655)): fmt, clippy, tests, build, installer test, publishing | all passed | the published files: setup 7.62 MB, zip 7.70 MB; checksums match after a download, Windows Defender finds nothing |
 | a32620d | Installer build by `scripts/package.ps1` | setup 7.11 MB, zip 6.97 MB | not installed or published; the build after 4ee06d2 no longer needs the Visual C++ runtime |
