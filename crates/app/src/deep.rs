@@ -75,6 +75,15 @@ struct State {
     size: Option<(f32, f32)>,
 }
 
+/// What a new window takes over from the one before.
+#[derive(Clone, Copy)]
+pub struct View {
+    size: Option<(f32, f32)>,
+    preview: bool,
+    /// Widths of folder, size, modified and type.
+    columns: [f32; 4],
+}
+
 pub struct Deep {
     window: DeepSearchWindow,
     core: Arc<Core>,
@@ -131,9 +140,17 @@ fn total_size(core: &Core, records: &[RecordRef], cancel: &CancelToken) -> Optio
 }
 
 impl Deep {
-    /// `size`: logical size from the last time, if it is known.
-    pub fn new(core: Arc<Core>, size: Option<(f32, f32)>) -> Result<Rc<Deep>, slint::PlatformError> {
+    /// `view`: from the last window, if there was one.
+    pub fn new(core: Arc<Core>, view: Option<View>) -> Result<Rc<Deep>, slint::PlatformError> {
         let window = DeepSearchWindow::new()?;
+        if let Some(View { preview, columns: [folder, size, modified, kind], .. }) = view {
+            window.set_preview_open(preview);
+            window.set_folder_width(folder);
+            window.set_size_width(size);
+            window.set_modified_width(modified);
+            window.set_type_width(kind);
+        }
+        let size = view.and_then(|v| v.size);
         let rows = Rc::new(Rows::new(core.clone()));
         let worker = Worker::new(core.clone(), |answer| {
             on_ui(move |app| {
@@ -275,8 +292,13 @@ impl Deep {
         self.closed();
     }
 
-    pub fn size(&self) -> Option<(f32, f32)> {
-        self.state.borrow().size
+    pub fn view(&self) -> View {
+        let w = &self.window;
+        View {
+            size: self.state.borrow().size,
+            preview: w.get_preview_open(),
+            columns: [w.get_folder_width(), w.get_size_width(), w.get_modified_width(), w.get_type_width()],
+        }
     }
 
     fn remember_size(&self) {

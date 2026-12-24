@@ -1,25 +1,42 @@
 name: Release
 
+# A tag v<version> publishes a release with the installer. A push to main that touches the packaging builds
+# and tests the same files without publishing them; so does "Run workflow".
 on:
   push:
     tags: ["v*"]
+    branches: [main]
+    paths:
+      - "installer/**"
+      - "scripts/package.ps1"
+      - "scripts/test-installer.ps1"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  checks:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/ci.yml
+
+  package:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Check that the tag matches the workspace version
+      - name: Read the version and compare it with the tag
         shell: pwsh
         run: |
           $manifest = Get-Content Cargo.toml -Raw
           if ($manifest -notmatch '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"') { throw "No workspace version" }
-          if ("v$($Matches[1])" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME, Cargo.toml $($Matches[1])" }
+          $version = $Matches[1]
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and "v$version" -ne $env:GITHUB_REF_NAME) {
+            throw "Tag $env:GITHUB_REF_NAME, but Cargo.toml says $version"
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
       - name: Release build
         run: cargo build --release -p fynder
       - name: Install Inno Setup
@@ -29,20 +46,24 @@ jobs:
             choco install innosetup --no-progress -y
             if ($LASTEXITCODE -ne 0) { throw "Inno Setup could not be installed" }
           }
-      - name: Package zip, installer and checksums
+      - name: Package installer, zip and checksums
         shell: pwsh
         run: |
-          ./scripts/package.ps1 -Version $env:GITHUB_REF_NAME -SkipBuild
-          $setup = "dist/fynder-$($env:GITHUB_REF_NAME.Substring(1))-windows-x64-setup.exe"
-          if (-not (Test-Path "$setup.sha256")) { throw "The installer was not built" }
+          ./scripts/package.ps1 -SkipBuild
+          if (-not (Test-Path dist/Fynder-Setup.exe)) { throw "The installer was not built" }
+      - name: Install, start, upgrade and uninstall
+        shell: pwsh
+        timeout-minutes: 10
+        run: ./scripts/test-installer.ps1 -Version $env:VERSION
       - uses: actions/upload-artifact@v4
         with:
           name: dist
           path: dist/*
           if-no-files-found: error
 
-  release:
-    needs: build
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [checks, package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -52,13 +73,30 @@ jobs:
         with:
           name: dist
           path: dist
-      # 0.x versions are marked as previews. The notes are the section of this version in CHANGELOG.md.
-      - name: Create release
+      # The text is a download section and the section of this version in CHANGELOG.md. A tag with a suffix,
+      # such as v0.2.0-rc1, becomes a pre-release; every other one becomes the latest release.
+      - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          awk -v v="[${TAG#v}]" '/^## /{on = index($0, v) > 0; next} on' CHANGELOG.md > notes.md
-          test -s notes.md
-          case "$TAG" in v0.*|*-*) preview=--prerelease ;; *) preview= ;; esac
-          gh release create "$TAG" dist/* $preview --verify-tag --title "Fynder $TAG" --notes-file notes.md
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+          files="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG"
+          cat > notes.md <<NOTES
+          ## Download for Windows
+
+          | File | For |
+          | --- | --- |
+          | **[Fynder-Setup.exe]($files/Fynder-Setup.exe)** | Windows 10 and 11, 64-bit. Installs to \`C:\\Program Files\\Fynder\`, with an uninstaller. |
+          | [Fynder-Portable.zip]($files/Fynder-Portable.zip) | Unpack and start, nothing is installed. |
+
+          The files are not code signed yet. If Windows SmartScreen asks, choose **More info**, then **Run anyway**. \`SHA256SUMS.txt\` has the checksums.
+
+          ## What is new
+          NOTES
+          awk -v v="[${TAG#v}]" '/^## /{on = index($0, v) > 0; next} on' CHANGELOG.md > changes.md
+          grep -q '[^[:space:]]' changes.md
+          cat changes.md >> notes.md
+          case "$TAG" in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
+          gh release create "$TAG" dist/Fynder-Setup.exe dist/Fynder-Portable.zip dist/SHA256SUMS.txt \
+            $kind --verify-tag --title "Fynder ${TAG#v}" --notes-file notes.md

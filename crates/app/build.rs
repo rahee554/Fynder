@@ -42,6 +42,7 @@ fn main() {
             .set_icon(icon)
             .set("ProductName", "Fynder")
             .set("FileDescription", "Fynder")
+            .set("CompanyName", "Raheel Ahmad")
             .set("OriginalFilename", "fynder.exe")
             .set("LegalCopyright", "Copyright (c) 2026 Raheel Ahmad and Fynder contributors")
             .set_manifest(MANIFEST)

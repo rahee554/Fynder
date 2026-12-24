@@ -16,7 +16,7 @@ use windows_platform::input::{window, HotkeySpec, InputConfig, TrayStatus};
 use windows_platform::sys;
 
 use crate::core::{Core, Notice, Summary};
-use crate::deep::Deep;
+use crate::deep::{Deep, View};
 use crate::format;
 use crate::item::{Item, Kind};
 use crate::overlay::{Mode, Overlay, Panel};
@@ -76,8 +76,8 @@ pub struct App {
     trim: Timer,
     /// Closes the big windows for good once they were hidden for a while.
     release: Timer,
-    /// Size of the deep search window when it was last open.
-    deep_size: Cell<Option<(f32, f32)>>,
+    /// Size, columns and preview of the last deep search window.
+    deep_view: Cell<Option<View>>,
     drag: Timer,
     /// Where Fynder itself put the launcher.
     placed: Cell<(i32, i32)>,
@@ -233,7 +233,7 @@ impl App {
             summary: RefCell::default(),
             trim: Timer::default(),
             release: Timer::default(),
-            deep_size: Cell::default(),
+            deep_view: Cell::default(),
             drag: Timer::default(),
             placed: Cell::default(),
             dialog_timer: Timer::default(),
@@ -795,7 +795,7 @@ impl App {
     /// The launcher and the bar stay, because they must appear at once. These two are made again.
     fn release(&self) {
         if let Some(w) = self.deep_ui().filter(|w| !w.is_open()) {
-            self.deep_size.set(w.size());
+            self.deep_view.set(Some(w.view()));
             self.deep.borrow_mut().take();
         }
         if self.settings_ui().is_some_and(|w| !w.is_open()) {
@@ -816,7 +816,7 @@ impl App {
 
     pub fn open_deep(&self, text: &str, scope: Option<String>) {
         if self.deep.borrow().is_none() {
-            match Deep::new(self.core.clone(), self.deep_size.get()) {
+            match Deep::new(self.core.clone(), self.deep_view.get()) {
                 Ok(w) => *self.deep.borrow_mut() = Some(w),
                 Err(e) => return self.core.tell("The search window could not be opened", &e.to_string()),
             }

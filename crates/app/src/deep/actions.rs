@@ -270,7 +270,13 @@ impl Deep {
         self.core.run("rename", move || {
             let result = execute(&Action::Rename { new_name }, &[target], 0).map_err(|e| e.to_string());
             on_ui(move |app| {
-                let Some(d) = app.deep_ui() else { return };
+                // The window can be gone by now; a failure still has to be told.
+                let Some(d) = app.deep_ui() else {
+                    if let Err(e) = result {
+                        core.tell("Renaming did not work", &e);
+                    }
+                    return;
+                };
                 let current = d.state.borrow().ask_number == number && d.window.get_prompt_open();
                 match result {
                     Ok(_) => {

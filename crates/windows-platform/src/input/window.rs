@@ -18,7 +18,7 @@ use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegGetValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
-    KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId,
@@ -354,6 +354,9 @@ pub fn release_memory() {
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const RUN_VALUE: PCWSTR = w!("Fynder");
+/// What the user switched off in the Task Manager or the Windows settings. The first byte is odd then.
+const APPROVED_KEY: PCWSTR =
+    w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
 
 fn autostart_command() -> Result<String> {
     let exe = std::env::current_exe()
@@ -387,8 +390,28 @@ pub fn set_autostart(enabled: bool) -> Result<()> {
         .ok()?;
         let set = RegSetValueExW(key, RUN_VALUE, None, REG_SZ, Some(&value));
         let _ = RegCloseKey(key);
+        // Without a value here the entry counts as allowed.
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED_KEY, RUN_VALUE);
         set.ok()
     }
+}
+
+fn autostart_blocked() -> bool {
+    let mut state = [0u8; 16];
+    let mut size = state.len() as u32;
+    // SAFETY: the buffer is passed with its size in bytes.
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            APPROVED_KEY,
+            RUN_VALUE,
+            RRF_RT_REG_BINARY,
+            None,
+            Some(state.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    read.is_ok() && state[0] & 1 == 1
 }
 
 /// Whether this executable is set to start with Windows.
@@ -412,7 +435,7 @@ pub fn autostart_enabled() -> bool {
     }
     let len = buffer.iter().position(|&u| u == 0).unwrap_or(buffer.len());
     let stored = String::from_utf16_lossy(&buffer[..len]);
-    autostart_command().is_ok_and(|ours| ours.eq_ignore_ascii_case(&stored))
+    autostart_command().is_ok_and(|ours| ours.eq_ignore_ascii_case(&stored)) && !autostart_blocked()
 }
 
 fn light_theme(value: PCWSTR) -> bool {

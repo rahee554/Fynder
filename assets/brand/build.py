@@ -133,6 +133,19 @@ def main():
 <div style="position:absolute;left:80px;top:482px;font:28px/42px Segoe UI">File search and launcher for Windows.<br>Open source, native Rust.</div></div>'''
     shot(social, 1280, 740).crop((0, 0, 1280, 640)).convert("RGB").save(HERE / "social-preview.png", optimize=True)
 
+    # Pictures of the setup program at 100, 150 and 200 percent: 24-bit bitmaps, which every Inno Setup 6 reads.
+    for percent in (100, 150, 200):
+        z = percent / 100
+        w, h, small = round(164 * z), round(314 * z), round(55 * z)
+        side = f'''<style>@font-face{{font-family:O;src:url("{font}")}}</style>
+<div style="position:relative;width:{w}px;height:{h}px;overflow:hidden;background:{FIELD};color:#fff"><div style="zoom:{z}">
+<div style="position:absolute;left:18px;top:24px">{img(files["logo-on-blue.svg"], 30)}</div>
+<div style="position:absolute;left:18px;top:80px;font:19px/24px O;letter-spacing:-.01em">Type a few<br>letters.<br>Open the file.</div>
+<div style="position:absolute;left:44px;top:186px">{img(files["mark-on-blue.svg"], 156)}</div></div></div>'''
+        shot(side, max(w, 600), h + 100).crop((0, 0, w, h)).convert("RGB").save(ROOT / f"installer/wizard-{percent}.bmp")
+        badge = f'<div style="width:{small}px;height:{small}px;background:#fff;display:flex;align-items:center;justify-content:center">{img(files["mark.svg"], round(46 * z))}</div>'
+        shot(badge, 600, small + 100).crop((0, 0, small, small)).convert("RGB").save(ROOT / f"installer/wizard-small-{percent}.bmp")
+
     show = [16, 20, 24, 32, 40, 48, 64, 128]
     rows = ""
     for bg, colours, name in (("#ffffff", BLUE, "logo.svg"), (DARK, BLUE, "logo-dark.svg"), (FIELD, ON_BLUE, "logo-on-blue.svg")):

@@ -12,7 +12,7 @@
 <p align="center">A fast, light file search and launcher for Windows. It works right inside File Explorer.</p>
 
 <p align="center">
-  <a href="https://github.com/rahee554/Fynder/releases"><img src="https://img.shields.io/github/v/release/rahee554/Fynder?include_prereleases&label=release&color=2463ff" alt="Latest release"></a>
+  <a href="https://github.com/rahee554/Fynder/releases"><img src="https://img.shields.io/github/v/release/rahee554/Fynder?label=release&color=2463ff" alt="Latest release"></a>
   <a href="https://github.com/rahee554/Fynder/actions/workflows/ci.yml"><img src="https://github.com/rahee554/Fynder/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2463ff" alt="Windows 10 and 11">
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/made%20with-Rust-2463ff?logo=rust&logoColor=white" alt="Made with Rust"></a>
@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rahee554/Fynder/releases"><b>Download</b></a> ·
+  <a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe"><b>Download for Windows</b></a> ·
   <a href="https://rahee554.github.io/Fynder/">Website</a> ·
   <a href="https://rahee554.github.io/Fynder/docs.html">User guide</a> ·
   <a href="docs/README.md">Developer docs</a> ·
@@ -89,12 +89,14 @@
 
 ## Install
 
-1. Download the installer or the portable zip from [Releases](https://github.com/rahee554/Fynder/releases).
-2. Start Fynder. It indexes your drives and waits in the notification area.
+1. Download **[Fynder-Setup.exe](https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe)** and run it. It installs to `C:\Program Files\Fynder`.
+2. Fynder indexes your drives once. From then on it starts with Windows and waits in the notification area.
 3. Tap <kbd>Ctrl</kbd> twice, or type in any Explorer window.
 
+Prefer not to install? Unpack [Fynder-Portable.zip](https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Portable.zip) and start `fynder.exe`. All versions are under [Releases](https://github.com/rahee554/Fynder/releases). To remove Fynder: Settings > Apps > Installed apps.
+
 > [!NOTE]
-> Version 0.1 is a first public preview. The files are not code signed yet, so Windows SmartScreen may ask before the first start: choose **More info**, then **Run anyway**. Each download has a SHA-256 file to compare with.
+> Version 0.1 is a first public preview. The files are not code signed yet, so Windows SmartScreen may ask before the first start: choose **More info**, then **Run anyway**. `SHA256SUMS.txt` in each release has the checksums.
 
 ## Shortcuts
 

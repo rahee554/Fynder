@@ -11,45 +11,48 @@
    `CHANGELOG.md`; it becomes the text of the release.
 2. After a change of `Cargo.lock` run `python scripts/licenses.py` (licence texts of the libraries).
    Check locally: `.\scripts\package.ps1` (options `-Version`, `-SkipBuild`, `-OutDir`; default `dist`).
-   It writes `fynder-v<version>-windows-x64.zip` and, if Inno Setup 6.3 or later is installed,
-   `fynder-<version>-windows-x64-setup.exe`, each with a `.sha256` file.
-3. Test install, upgrade and uninstall in a virtual machine (checklist below).
-4. Tag `v<version>` and push the tag. `.github/workflows/release.yml` builds the same files and publishes
-   the release. Versions below 1.0 are marked as previews.
+   It writes `Fynder-Setup.exe` (if Inno Setup 6.3 or later is installed), `Fynder-Portable.zip` and
+   `SHA256SUMS.txt`. The names have no version, so that
+   `https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe` always works.
+3. Push to `main`. When the packaging changed, `.github/workflows/release.yml` builds the files and runs
+   `scripts/test-installer.ps1` on a clean Windows: install, start, upgrade, uninstall.
+4. Tag and push the tag: `git tag v<version>` and `git push origin v<version>`. The same workflow runs all
+   checks and the installer test and, if they pass, publishes the release with the three files. A tag with
+   a suffix, such as `v0.2.0-rc1`, becomes a pre-release; every other one becomes the latest release.
 
 ## Code signing
 The files are not code signed yet. Windows SmartScreen may warn when they are downloaded or started
-("More info", then "Run anyway"). Compare a download with its `.sha256` file: `Get-FileHash <file>`.
+("More info", then "Run anyway"), and the administrator prompt says "Unknown publisher". Compare a download
+with `SHA256SUMS.txt`: `Get-FileHash <file>`.
 
 ## What the installer changes
-The first dialog asks who Fynder is for. **Only for me** is the default and needs no administrator
-rights. **For all users** shows one administrator prompt and is needed for the turbo scan: Fynder asks
-for administrator rights only when no other program can have replaced it (see
-[DECISIONS.md](DECISIONS.md)). There is no service, driver or file association either way. Requires
+Setup installs for the whole computer, after one administrator prompt. Fynder itself always runs with the
+rights of the user. No other program of the user can replace it in `C:\Program Files`, which the turbo scan
+needs (see [DECISIONS.md](DECISIONS.md)). There is no service, driver or file association. Requires
 x64-compatible Windows 10 1809 or later.
-
-"Only for me" puts these in place. "For all users" uses `%ProgramFiles%\Fynder`, shortcuts for everyone
-and `HKLM`, and leaves "start with Windows" to each user's Fynder settings.
 
 | What | Where |
 | --- | --- |
-| Program (`fynder.exe`, `LICENSE`, `THIRD-PARTY-LICENSES.txt`, `README.md`, uninstaller) | `%LOCALAPPDATA%\Programs\Fynder` |
-| Start menu shortcut | current user |
-| Desktop shortcut (optional, off) | current user |
-| Start with Windows (optional, off) | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Fynder` = `"<exe>" --background` |
-| Entry under Installed apps | `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall` |
+| Program (`fynder.exe`, `LICENSE`, `THIRD-PARTY-LICENSES.txt`, uninstaller `unins000.exe`) | `C:\Program Files\Fynder` |
+| Start menu shortcut | all users |
+| Desktop shortcut (optional, on) | all users |
+| Start with Windows, waiting in the notification area (optional, on) | user who ran Setup: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `Fynder` = `"<exe>" --background` |
+| Entry under Installed apps | `HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall` |
 
 Settings, history and the index are written by the app to `%LOCALAPPDATA%\Fynder`, not by the installer.
 
 A running Fynder is told to quit (`fynder.exe --quit`) before an upgrade or uninstall; Restart
-Manager is the fallback. No process is forced to end. The optional boxes start unchecked on upgrades too; leaving them unchecked keeps the
-existing shortcut and start-with-Windows setting.
+Manager is the fallback. No process is forced to end. For an upgrade the optional boxes start unchecked,
+which keeps the existing shortcut and start-with-Windows setting.
+
+`/CURRENTUSER` installs without administrator rights into `%LOCALAPPDATA%\Programs\Fynder`, with everything
+under the current user. The turbo scan is not available then.
 
 ## Silent switches
-    fynder-<version>-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+    Fynder-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 - `/SILENT` shows progress only; `/VERYSILENT` shows nothing.
-- `/ALLUSERS` installs for all users (run it as administrator), `/CURRENTUSER` only for this one.
-- `/TASKS="desktopicon,autostart"` selects the optional tasks (none by default).
+- `/TASKS="autostart,desktopicon"` selects the optional tasks, `/TASKS=""` none. Default: both for a first
+  installation, none for an upgrade.
 - `/LOG="<file>"` writes a log.
 
 A silent install does not start Fynder, and a silent upgrade does not restart it.
@@ -57,20 +60,22 @@ A silent install does not start Fynder, and a silent upgrade does not restart it
 ## Uninstalling
 Settings > Apps > Installed apps > Fynder > Uninstall, or silently:
 
-    "%LOCALAPPDATA%\Programs\Fynder\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+    "C:\Program Files\Fynder\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 
-This removes the program, shortcuts and the start-with-Windows entry. An interactive uninstall for
-this user asks whether to delete `%LOCALAPPDATA%\Fynder` too; the default is to keep it. A silent uninstall always
-keeps it. If Fynder can not be closed, a silent uninstall stops without removing anything.
+This removes the program, the shortcuts and the start-with-Windows entry of every signed-in user. Settings,
+history and index stay in `%LOCALAPPDATA%\Fynder`, and the uninstaller names that folder: it runs as
+administrator and must not delete in a place that other programs can change. After `/CURRENTUSER` it offers to
+delete the folder. If Fynder can not be closed, a silent uninstall stops without removing anything.
 
-For the portable zip: create an empty folder `fynder-data` next to `fynder.exe` to keep settings, history
-and index there instead of in `%LOCALAPPDATA%\Fynder`. To remove it, turn off "start with Windows" in Fynder, quit it, delete the folder, and delete
-`%LOCALAPPDATA%\Fynder` if the data is not wanted.
+The portable zip keeps settings, history and index in its folder `fynder-data`, next to `fynder.exe`. Without
+that folder they go to `%LOCALAPPDATA%\Fynder`. To remove it, turn off "start with Windows" in Fynder, quit it and
+delete the folder.
 
-## Virtual machine checklist (not yet run)
-- Install as a standard user: no elevation prompt; files, shortcut and Installed apps entry present.
-- Install for all users: one prompt; the turbo scan button is enabled; a second user can start Fynder.
-- Each optional task; the app's own start-with-Windows setting shows the matching state.
-- Upgrade while Fynder runs: it closes and is replaced; a setting turned off stays off.
-- Uninstall while Fynder runs: it closes; program, shortcuts and Run value are gone.
-- Data question: No keeps the folder, Yes deletes it, silent uninstall keeps it.
+## What is tested
+`scripts/test-installer.ps1` installs, starts, upgrades and uninstalls on GitHub's clean Windows and checks the
+files, version, shortcuts, the entry under Installed apps, start with Windows, that a start with
+`--background` shows no window, and that nothing but the data folder is left. By hand, in a virtual machine:
+- The wizard itself, at 100 and 150 percent, and the administrator prompt.
+- A standard user with the password of an administrator: start with Windows belongs to the standard user.
+- The turbo scan button is enabled; a second user can start Fynder.
+- `/CURRENTUSER`: no prompt; the question about the data (No keeps the folder, Yes deletes it).

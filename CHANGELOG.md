@@ -41,7 +41,7 @@ The first public version. It is a preview: the main features work, and reports f
 
 - Light and dark theme, Windows contrast themes, accent colour, text size, any monitor scale.
 - Tray icon with menu, settings window, optional desktop search box, start with Windows.
-- Installer for one user, without administrator rights, and a portable zip.
+- Installer for `C:\Program Files\Fynder` with start with Windows, shortcuts and an uninstaller, and a portable zip.
 - No account, no telemetry, no network access of its own.
 
 ### Known limits

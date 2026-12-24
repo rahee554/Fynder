@@ -59,7 +59,8 @@
 </ul></nav>
 <div class="prose">
 <section id="start" aria-labelledby="start-h"><h2 id="start-h">Getting started</h2>
-<p>Download the installer or the portable zip from <a href="https://github.com/rahee554/Fynder/releases">Releases</a>, or <a href="#build">build it yourself</a>. The files are not code signed yet: if Windows SmartScreen asks, choose “More info”, then “Run anyway”.</p>
+<p><a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe">Download Fynder-Setup.exe</a> and run it. It installs to <code>C:\Program Files\Fynder</code>. Unless you switch it off in Setup, Fynder then starts with Windows and waits in the notification area. The files are not code signed yet: if Windows SmartScreen asks, choose “More info”, then “Run anyway”.</p>
+<p>To use Fynder without installing it, unpack the <a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Portable.zip">portable zip</a> and start <code>fynder.exe</code>. It keeps its data next to the program. You can also <a href="#build">build it yourself</a>. To remove an installed Fynder, open Settings, Apps, Installed apps.</p>
 <p>Fynder runs on 64-bit Windows 10 (1809 or later) and Windows 11. When it is running:</p>
 <ol>
 <li>Tap <span class="keys"><kbd>Ctrl</kbd></span> twice. The launcher opens.</li>
@@ -82,6 +83,7 @@ cargo run --release -p fynder</code></pre></li>
 <table><caption>Command line</caption><thead><tr><th scope="col">Option</th><th scope="col">Effect</th></tr></thead><tbody>
 <tr><th scope="row"><code>--background</code></th><td>Start without opening the launcher</td></tr>
 <tr><th scope="row"><code>--quit</code></th><td>Close the running copy</td></tr>
+<tr><th scope="row"><code>--start-with-windows</code></th><td>Only switch on “Start with Windows” for you, and end</td></tr>
 </tbody></table>
 </section>
 <section id="first-index" aria-labelledby="first-index-h"><h2 id="first-index-h">The first index</h2>

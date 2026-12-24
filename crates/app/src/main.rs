@@ -18,7 +18,7 @@ mod widget;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
-use windows_platform::input::{self, instance};
+use windows_platform::input::{self, instance, window};
 use windows_platform::ntfs::elevated;
 
 use crate::app::App;
@@ -73,6 +73,13 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|a| a == elevated::HELPER_ARG) {
         let code = elevated::helper_main(&args[1..]);
         return ExitCode::from(u8::try_from(code).unwrap_or(1));
+    }
+    // The installer runs this as the user who installs, so that the entry is written in one place.
+    if args.first().is_some_and(|a| a == "--start-with-windows") {
+        return match window::set_autostart(true) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE,
+        };
     }
     match run() {
         Ok(()) => ExitCode::SUCCESS,

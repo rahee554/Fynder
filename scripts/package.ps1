@@ -1,4 +1,4 @@
-# Builds the release files: portable zip, the installer when Inno Setup 6 is present, and their SHA-256 files.
+# Builds the release files: Fynder-Setup.exe (needs Inno Setup 6), Fynder-Portable.zip and SHA256SUMS.txt.
 #   .\scripts\package.ps1 [-Version 0.1.0] [-SkipBuild] [-OutDir dist]
 # Works in Windows PowerShell 5.1 and PowerShell 7. Installs nothing and never elevates.
 param(
@@ -54,28 +54,29 @@ $exe = Join-Path $target 'release\fynder.exe'
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
     throw "Executable not found: $exe. Run without -SkipBuild."
 }
+# RUSTFLAGS in the environment would switch off the linked-in C runtime of .cargo/config.toml.
+if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)) -match 'VCRUNTIME140') {
+    throw "$exe needs the Visual C++ runtime. Build it with target-feature=+crt-static."
+}
 
 $out = Resolve-RepoPath $OutDir
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-# Same file names as .github/workflows/release.yml, where the version is the tag (v1.2.3).
-$name = "fynder-v$Version-windows-x64"
-$zip = Join-Path $out "$name.zip"
-$stage = Join-Path ([IO.Path]::GetTempPath()) "$name-$([Guid]::NewGuid().ToString('N'))"
-New-Item -ItemType Directory -Path $stage | Out-Null
+# The names stay the same for every version: the site and the README link to the latest release by them.
+$zip = Join-Path $out 'Fynder-Portable.zip'
+$stage = Join-Path ([IO.Path]::GetTempPath()) "fynder-$([Guid]::NewGuid().ToString('N'))"
+# A folder of this name next to the program makes Fynder keep everything in it.
+$data = New-Item -ItemType Directory -Path (Join-Path $stage 'fynder-data')
 try {
+    'Fynder keeps its settings, history and index here. Without this folder it uses %LOCALAPPDATA%\Fynder.' |
+        Set-Content -Encoding ascii -LiteralPath (Join-Path $data.FullName 'README.txt')
     $texts = 'LICENSE', 'THIRD-PARTY-LICENSES.txt', 'README.md' | ForEach-Object { Join-Path $repo $_ }
     Copy-Item -LiteralPath (@($exe) + $texts) -Destination $stage
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
 } finally {
     Remove-Item -LiteralPath $stage -Recurse -Force
 }
-function Write-Checksum([string]$File) {
-    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $File).Hash.ToLower()
-    "$hash  $(Split-Path $File -Leaf)" | Set-Content -Encoding ascii -LiteralPath "$File.sha256"
-    "$File.sha256"
-}
-$made = @($zip, (Write-Checksum $zip))
+$made = @($zip)
 
 $candidates = @(${env:ProgramFiles(x86)}, $env:ProgramFiles, "$env:LOCALAPPDATA\Programs") |
     Where-Object { $_ } | ForEach-Object { Join-Path $_ 'Inno Setup 6\ISCC.exe' }
@@ -86,10 +87,16 @@ if (-not $iscc) {
 if ($iscc) {
     & $iscc /Qp "/O$out" "/DAppVersion=$Version" "/DSourceExe=$exe" (Join-Path $repo 'installer\fynder.iss')
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE." }
-    $setup = Join-Path $out "fynder-$Version-windows-x64-setup.exe"
-    $made += $setup, (Write-Checksum $setup)
+    $made = @(Join-Path $out 'Fynder-Setup.exe') + $made
 } else {
-    Write-Warning 'ISCC.exe (Inno Setup 6) was not found; only the zip and its checksum were built.'
+    Write-Warning 'ISCC.exe (Inno Setup 6) was not found; only the zip was built.'
 }
+
+$sums = Join-Path $out 'SHA256SUMS.txt'
+$lines = $made | ForEach-Object {
+    '{0}  {1}' -f (Get-FileHash -Algorithm SHA256 -LiteralPath $_).Hash.ToLower(), (Split-Path $_ -Leaf)
+}
+[IO.File]::WriteAllText($sums, ($lines -join "`n") + "`n")
+$made += $sums
 
 Get-Item -LiteralPath $made | ForEach-Object { '{0,12:N0} bytes  {1}' -f $_.Length, $_.FullName }

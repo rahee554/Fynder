@@ -1,4 +1,4 @@
-; Fynder per-user installer (Inno Setup 6.3 or later). See docs/PACKAGING.md.
+; Fynder installer (Inno Setup 6.3 or later). See docs/PACKAGING.md.
 ;   ISCC [/DAppVersion=v0.1.0] [/DSourceExe=<path to fynder.exe>] [/O<folder>] installer\fynder.iss
 
 #ifndef AppVersion
@@ -18,24 +18,30 @@ AppId={{7E1B3C52-9A4D-4F0E-B6C8-2D5A91F4E37B}
 AppName=Fynder
 AppVersion={#AppVersion}
 AppVerName=Fynder {#AppVersion}
-AppPublisher=Fynder contributors
+AppPublisher=Raheel Ahmad
 AppPublisherURL={#AppUrl}
-AppSupportURL={#AppUrl}
-AppUpdatesURL={#AppUrl}
+AppSupportURL={#AppUrl}/issues
+AppUpdatesURL={#AppUrl}/releases/latest
+AppComments=File search and launcher for Windows
+AppCopyright=Copyright (c) 2026 Raheel Ahmad and Fynder contributors
+VersionInfoProductName=Fynder
+VersionInfoDescription=Fynder Setup
 VersionInfoTextVersion={#AppVersion}
 ; The numeric version resource can not hold a pre-release suffix such as -rc1.
 #if Pos("-", AppVersion) == 0
 VersionInfoVersion={#AppVersion}
 #endif
 
-; For this user (no prompt) or, if chosen in the first dialog, for all users. Only the second kind can
-; use the turbo scan: Fynder does not ask for administrator rights from a folder that any program of
-; the user can write to.
-PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+; C:\Program Files\Fynder, with one administrator prompt. The turbo scan needs a folder that other
+; programs of the user can not write to. /CURRENTUSER installs without administrator rights into
+; %LOCALAPPDATA%\Programs\Fynder.
+PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=commandline
 DefaultDirName={autopf}\Fynder
 DisableDirPage=yes
+AlwaysShowDirOnReadyPage=yes
 DisableProgramGroupPage=yes
+DisableWelcomePage=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
@@ -45,43 +51,46 @@ SetupIconFile=..\assets\brand\fynder.ico
 UninstallDisplayIcon={app}\fynder.exe
 UninstallDisplayName=Fynder
 WizardStyle=modern
+; Drawn by assets/brand/build.py for 100, 150 and 200 percent.
+WizardImageFile=wizard-100.bmp,wizard-150.bmp,wizard-200.bmp
+WizardSmallImageFile=wizard-small-100.bmp,wizard-small-150.bmp,wizard-small-200.bmp
 
 ; A running Fynder is told to quit ([Code]). Restart Manager is the fallback. Never "force".
 CloseApplications=yes
 RestartApplications=no
-; Optional tasks start unchecked on every run, so an upgrade never turns "start with Windows" back
-; on after it was turned off in the app. Existing shortcuts and settings are left alone.
+; Together with "checkedonce" the tasks are on for a first installation and off for an upgrade, which
+; leaves existing shortcuts and settings alone and never turns "start with Windows" back on.
 UsePreviousTasks=no
 
 OutputDir=..\dist
-OutputBaseFilename=fynder-{#AppVersion}-windows-x64-setup
+; The same name for every version, so that links to the latest release stay valid.
+OutputBaseFilename=Fynder-Setup
 Compression=lzma2/max
 SolidCompression=yes
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
-Name: "autostart"; Description: "Start Fynder when I sign in to &Windows"; Flags: unchecked; Check: not IsAdminInstallMode
+Name: "autostart"; Description: "Start with &Windows and wait in the notification area"; Flags: checkedonce
+Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: checkedonce
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "fynder.exe"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Fynder"; Filename: "{app}\fynder.exe"
-Name: "{autodesktop}\Fynder"; Filename: "{app}\fynder.exe"; Tasks: desktopicon
-
-[Registry]
-; Must match set_autostart in crates/windows-platform/src/input/window.rs. Removed in [Code].
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Fynder"; ValueData: """{app}\fynder.exe"" --background"; Tasks: autostart
+Name: "{autoprograms}\Fynder"; Filename: "{app}\fynder.exe"; Comment: "Find files, folders and apps"
+Name: "{autodesktop}\Fynder"; Filename: "{app}\fynder.exe"; Comment: "Find files, folders and apps"; Tasks: desktopicon
 
 [Run]
+; Writes the Run entry of the user who started Setup, not of the administrator who allowed it.
+; Removed in [Code].
+Filename: "{app}\fynder.exe"; Parameters: "--start-with-windows"; Flags: runasoriginaluser; Tasks: autostart
 Filename: "{app}\fynder.exe"; Description: "Start Fynder"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  ApprovedKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run';
 
 { The uninstaller has no CloseApplications, so it uses the Restart Manager itself. }
 function RmStartSession(var Session: DWORD; Flags: DWORD; SessionKey: String): DWORD;
@@ -140,8 +149,13 @@ end;
 procedure QuitRunning(const FileName: String);
 var
   Code, Tries: Integer;
+  Asked: Boolean;
 begin
-  if not Exec(FileName, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+  if IsUninstaller then
+    Asked := Exec(FileName, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code)
+  else
+    Asked := ExecAsOriginalUser(FileName, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if not Asked then
     exit;
   Tries := 0;
   while InUse(FileName) and (Tries < 50) do
@@ -188,14 +202,30 @@ begin
 end;
 
 { Also covers an entry the app wrote itself. One that points at another copy stays. }
-procedure RemoveAutostart();
+procedure RemoveAutostart(RootKey: Integer; const Prefix: String);
 var
   Command, Ours: String;
 begin
   Ours := Lowercase('"' + ExpandConstant('{app}\fynder.exe') + '"');
-  if RegQueryStringValue(HKCU, RunKey, 'Fynder', Command) then
+  if RegQueryStringValue(RootKey, Prefix + RunKey, 'Fynder', Command) then
     if Pos(Ours, Lowercase(Command)) = 1 then
-      RegDeleteValue(HKCU, RunKey, 'Fynder');
+    begin
+      RegDeleteValue(RootKey, Prefix + RunKey, 'Fynder');
+      RegDeleteValue(RootKey, Prefix + ApprovedKey, 'Fynder');
+    end;
+end;
+
+{ An administrator removes the entry of everybody who is signed in. }
+procedure RemoveAutostarts();
+var
+  Users: TArrayOfString;
+  I: Integer;
+begin
+  RemoveAutostart(HKCU, '');
+  if IsAdminInstallMode and RegGetSubkeyNames(HKU, '', Users) then
+    for I := 0 to GetArrayLength(Users) - 1 do
+      if Pos('S-1-', Users[I]) = 1 then
+        RemoveAutostart(HKU, Users[I] + '\');
 end;
 
 { Keeping is the default, and the only choice in a silent uninstall. }
@@ -203,10 +233,16 @@ procedure OfferDataRemoval();
 var
   Data: String;
 begin
-  { Not as administrator: that may be another account, and nobody but the user may write there. }
   Data := ExpandConstant('{localappdata}\Fynder');
-  if IsAdminInstallMode or UninstallSilent or not DirExists(Data) then
+  if UninstallSilent or not DirExists(Data) then
     exit;
+  { Not as administrator: programs of the user can write there and could lead the deletion astray. }
+  if IsAdminInstallMode then
+  begin
+    MsgBox('Fynder was removed. Your settings, history and search index are still here:' + #13#10 + #13#10 +
+      Data + #13#10 + #13#10 + 'Delete this folder if you no longer need them.', mbInformation, MB_OK);
+    exit;
+  end;
   if SuppressibleMsgBox('Also delete your Fynder settings, history and search index?' + #13#10 + #13#10 +
     Data + #13#10 + #13#10 + 'Choose No to keep them for a later installation.',
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
@@ -219,7 +255,7 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then
   begin
-    RemoveAutostart();
+    RemoveAutostarts();
     OfferDataRemoval();
   end;
 end;
