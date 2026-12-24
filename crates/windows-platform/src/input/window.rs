@@ -31,7 +31,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, GetCursorPos, GetForegroundWindow, GetShellWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindow, MessageBoxW,
+    GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible, MessageBoxW,
     SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST,
     MB_ICONERROR, MB_OK, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE, WS_CAPTION,
     WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
@@ -259,14 +259,15 @@ pub fn explorer_in_front() -> Option<(RawHwnd, String)> {
     Some((front.0 as RawHwnd, String::from_utf16_lossy(&title[..len])))
 }
 
-/// Call before showing the launcher. A foreground window of our own process is not recorded.
+/// Call before showing the launcher. Our own overlays are not recorded, our normal windows are.
 pub fn remember_foreground() {
     // SAFETY: plain queries.
     unsafe {
         let window = GetForegroundWindow();
         let mut pid = 0;
         GetWindowThreadProcessId(window, Some(&mut pid));
-        if !window.is_invalid() && pid != GetCurrentProcessId() {
+        let overlay = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
+        if !window.is_invalid() && !(pid == GetCurrentProcessId() && overlay) {
             PREVIOUS.store(window.0 as isize, Ordering::Relaxed);
         }
     }
@@ -275,9 +276,9 @@ pub fn remember_foreground() {
 /// Gives the focus back to the remembered window, once.
 pub fn restore_foreground() -> bool {
     let window = raw(PREVIOUS.swap(0, Ordering::Relaxed));
-    // SAFETY: a stale handle is checked first.
+    // SAFETY: a stale handle or a window that was closed meanwhile is not visible.
     !window.is_invalid()
-        && unsafe { IsWindow(Some(window)).as_bool() && SetForegroundWindow(window).as_bool() }
+        && unsafe { IsWindowVisible(window).as_bool() && SetForegroundWindow(window).as_bool() }
 }
 
 /// Gives the keyboard to the desktop, for when no other window is known.

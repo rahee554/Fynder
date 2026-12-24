@@ -690,12 +690,32 @@ function Test-Deep {
 
     Double-Ctrl
     $l = Wait-Panel 'launcher'
-    Pause-For 300
+    Check 'double Ctrl shows the launcher' (Has-Keyboard $l) "$l"
+    Write-Keys 'kum quat'
+    Press 'Ctrl+C'; Press 'Ctrl+C'
+    Pause-For 500
+    Press 'Ctrl+Backspace'; Press 'Ctrl+Backspace'
+    Pause-For 900
+    Check 'Ctrl+C and Ctrl+Backspace twice in the launcher stay there' ((Get-Panel 'launcher') -and -not (Get-Panel 'deep')) (Show-Read (Read-Panel $l))
     Double-Ctrl
     $w = Wait-Panel 'deep' 8
-    Check 'double Ctrl twice opens deep search' ($l -and $w -and (Has-Keyboard $w)) "$w"
+    Check 'double Ctrl again opens deep search' ($w -and (Has-Keyboard $w)) "$w"
     if ($w) { [Desk]::Close($w.Handle) }
     Check 'closing it by its button' (Wait-NoPanel 'deep')
+
+    Open-Launcher
+    Press 'Ctrl+F'
+    $w = Wait-Panel 'deep' 8
+    if (-not (Has-Keyboard $w)) { throw 'deep search did not open again' }
+    Write-Keys 'zebra'
+    Pause-For 700
+    $r = Read-Panel $w
+    Check 'typing in deep search stays there' ($r.Query -eq 'zebra' -and -not (Get-Panel 'bar')) (Show-Read $r)
+    Double-Ctrl
+    $l = Wait-Panel 'launcher'
+    Check 'double Ctrl shows the launcher over it' (Has-Keyboard $l) "$l"
+    Press 'Esc'
+    Check 'Esc gives the keyboard back to deep search' ((Wait-NoPanel 'launcher') -and (Has-Keyboard $w)) "$([Desk]::Front())"
 
 }
 
@@ -729,9 +749,7 @@ function Test-Tray {
     Click-Element $icon $true
     $menu = Wait-Panel 'menu'
     Check 'right click shows the menu' $menu "$menu"
-    $entry = Find-Elements ($ui::FromHandle($menu.Handle)) 'MenuItem' | Where-Object { $_.Current.Name -like 'Settings*' } | Select-Object -First 1
-    if (-not $entry) { throw 'no entry Settings in the menu' }
-    Click-Element $entry $false
+    Press 'S'
     $w = Wait-Panel 'settings' 8
     Check 'Settings opens from it, in front' ($w -and (Has-Keyboard $w)) "$w"
     if ($w) { [Desk]::Close($w.Handle) }
