@@ -80,13 +80,15 @@ impl Deep {
             _ => Open::Default,
         };
         let confirm = items.iter().find_map(exec::needs_confirmation);
-        if items.len() <= ASK_ABOVE && confirm.is_none() {
+        let many_admins = how == Open::Admin && items.len() > 1;
+        if items.len() <= ASK_ABOVE && confirm.is_none() && !many_admins {
             return self.open_items(items, how);
         }
         let n = format::count(items.len());
         let (title, label) = match confirm {
             Some((title, label)) => (title.to_string(), label),
             None if how == Open::Reveal => (format!("Show {n} items in their folders?"), "Show"),
+            None if how == Open::Admin => (format!("Open {n} items as administrator?"), "Open"),
             None => (format!("Open {n} items?"), "Open"),
         };
         let prompt = Prompt { title: title.into(), confirm: label.into(), ..Default::default() };

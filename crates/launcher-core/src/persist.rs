@@ -75,12 +75,24 @@ pub(crate) fn quarantine(path: &Path) -> Option<PathBuf> {
 
 /// The files that [`quarantine`] made for `path`.
 pub(crate) fn quarantined(path: &Path) -> io::Result<Vec<PathBuf>> {
-    let (Some(stem), Some(dir)) = (path.file_stem(), path.parent()) else { return Ok(Vec::new()) };
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    siblings(path, &format!("{stem}.corrupt-"), ".json")
+}
+
+/// Temporary files for `path` that [`write_atomic`] left behind because the program was killed.
+/// Nobody may be writing `path` at the same time.
+pub(crate) fn abandoned(path: &Path) -> io::Result<Vec<PathBuf>> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    siblings(path, &format!(".{name}."), ".tmp")
+}
+
+/// Files next to `path` that are called `prefix`, digits and dots, `suffix`.
+fn siblings(path: &Path, prefix: &str, suffix: &str) -> io::Result<Vec<PathBuf>> {
+    let Some(dir) = path.parent() else { return Ok(Vec::new()) };
     let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
-    let prefix = format!("{}.corrupt-", stem.to_string_lossy());
     let ours = |name: &str| {
-        let number = name.strip_prefix(&prefix).and_then(|n| n.strip_suffix(".json"));
-        number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        let number = name.strip_prefix(prefix).and_then(|n| n.strip_suffix(suffix));
+        number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'.'))
     };
     let mut found = Vec::new();
     for entry in fs::read_dir(dir)? {

@@ -28,8 +28,12 @@ VersionInfoTextVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}
 #endif
 
+; For this user (no prompt) or, if chosen in the first dialog, for all users. Only the second kind can
+; use the turbo scan: Fynder does not ask for administrator rights from a folder that any program of
+; the user can write to.
 PrivilegesRequired=lowest
-DefaultDirName={localappdata}\Programs\Fynder
+PrivilegesRequiredOverridesAllowed=dialog
+DefaultDirName={autopf}\Fynder
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
@@ -56,7 +60,7 @@ SolidCompression=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
-Name: "autostart"; Description: "Start Fynder when I sign in to &Windows"; Flags: unchecked
+Name: "autostart"; Description: "Start Fynder when I sign in to &Windows"; Flags: unchecked; Check: not IsAdminInstallMode
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "fynder.exe"; Flags: ignoreversion

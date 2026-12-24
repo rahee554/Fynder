@@ -81,6 +81,8 @@ pub struct History {
     pub version: u32,
     pub usage: UsageStore,
     pub queries: QueryHistory,
+    /// Unix seconds up to which the files that Windows lists as recently used were looked at.
+    pub seen_until: i64,
     /// History was dropped that files may still hold: save soon. [`save_history`] then also deletes
     /// the files set aside as `history.corrupt-<n>.json`. Not stored.
     #[serde(skip)]
@@ -147,7 +149,7 @@ pub fn save_history(path: &Path, history: &History) -> io::Result<()> {
     copy.queries.sanitize();
     persist::save_json(path, &copy)?;
     if history.purge {
-        for old in persist::quarantined(path)? {
+        for old in persist::quarantined(path)?.into_iter().chain(persist::abandoned(path)?) {
             std::fs::remove_file(old)?;
         }
     }
@@ -272,6 +274,21 @@ mod tests {
         assert!(!old.iter().any(|f| f.exists()));
         assert!(others.iter().all(|f| f.exists()));
         assert!(!fs::read_to_string(&path).unwrap().contains("purge"));
+    }
+
+    #[test]
+    fn a_purge_removes_abandoned_temporary_files() {
+        let dir = TempDir::new("history-tmp");
+        let path = dir.file("history.json");
+        fs::write(dir.file(".history.json.4711.3.tmp"), "rust").unwrap();
+        fs::write(dir.file(".settings.json.4711.3.tmp"), "other").unwrap();
+        let mut h = History::default();
+        save_history(&path, &h).unwrap();
+        assert!(dir.file(".history.json.4711.3.tmp").exists(), "only when asked");
+        clear_history(&mut h);
+        save_history(&path, &h).unwrap();
+        assert!(!dir.file(".history.json.4711.3.tmp").exists());
+        assert!(dir.file(".settings.json.4711.3.tmp").exists());
     }
 
     #[test]

@@ -327,7 +327,11 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
             exact.push(source_item(Source::Command, 0, item));
         }
         if let Some(hit) = web::resolve(typed, &s.web) {
-            let item = Item::new(Kind::Web { url: hit.url }, hit.title, "Opens in your browser");
+            let item = Item::new(
+                Kind::Web { url: hit.url.clone() },
+                hit.title,
+                format!("Opens {} in your browser", web::host(&hit.url)),
+            );
             exact.push(source_item(Source::Web, 0, item));
         }
     }
@@ -422,9 +426,9 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
                 let url = web::fill_template(&engine.url_template, typed);
                 let name = format!("Search {} for “{typed}”", engine.name);
                 items.push(Item::new(
-                    Kind::Web { url },
+                    Kind::Web { url: url.clone() },
                     name,
-                    "No matches on this PC. Opens in your browser",
+                    format!("No matches on this PC. Opens {} in your browser", web::host(&url)),
                 ));
             }
         }

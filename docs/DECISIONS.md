@@ -30,3 +30,6 @@
 - **Calculator:** units are 1024 based, trigonometry is in radians, `log` is base 10, `a+b%` adds b percent of a.
 - **Ranking:** apps get 500 points over files, less than the gap between two match tiers. Usage adds at most what one tier is worth, and a pick for the same query counts more than frequency.
 - **Licence:** MIT for our code by default; the owner can change it before the first release.
+- **Turbo scan only from a protected folder:** Fynder asks for administrator rights only when neither its program file nor its folder can be changed without them. From a per-user installation another program of the user could swap the file and wait for the prompt. The installer therefore offers "for all users"; the per-user installation stays the default and indexes without administrator rights.
+- **Imported settings** never switch on something that runs or sends: imported commands, actions and changed web keywords arrive switched off, and the result list always names the web site that a keyword leads to.
+- **Unreadable settings:** if another program holds the settings file at the start, Fynder indexes and saves nothing in that session, because it can not know what the user excluded. A damaged file is set aside; the defaults apply with history off.
