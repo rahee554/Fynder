@@ -1,1 +1,44 @@
 //! Low-level input, hotkeys, tray, single instance and window helpers. Owner: SF-09.
+//!
+//! Call order for the app: [`instance::acquire`] first, then [`start`]. There is no mouse gesture
+//! (double-click/middle-click menu); it is deliberately left out.
+
+mod hook;
+pub mod hotkey;
+pub mod instance;
+mod service;
+pub mod state;
+mod tray;
+pub mod window;
+
+pub use hotkey::{Hotkey, HotkeySpec};
+pub use service::{start, Controller};
+pub use tray::TrayStatus;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InputConfig {
+    pub double_ctrl: bool,
+    /// Longest pause between the two taps.
+    pub double_ctrl_gap_ms: u32,
+    pub type_to_search: bool,
+    /// Executable names (`game.exe`, any case) for which double Ctrl and type-to-search are off.
+    pub excluded_apps: Vec<String>,
+    pub tray_visible: bool,
+}
+
+impl Default for InputConfig {
+    fn default() -> Self {
+        Self {
+            double_ctrl: true,
+            double_ctrl_gap_ms: 350,
+            type_to_search: true,
+            excluded_apps: Vec::new(),
+            tray_visible: true,
+        }
+    }
+}
+
+/// NUL-terminated UTF-16.
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
