@@ -1,0 +1,626 @@
+//! The "turbo scan": a short lived elevated copy of our own exe reads the MFT and streams the
+//! entries back over a private named pipe. Nothing elevated stays resident.
+//!
+//! Stream: magic and version; per entry a `u16` body length and the body (id, parent, flags,
+//! presence bits, size, modified, UTF-16 name); a zero length; then the trailer (cursor, complete,
+//! skipped, entry count).
+use super::{event, handle, mft, overlapped, own, process_token, win};
+use index_engine::provider::{Cursor, EntrySink, RawEntry, ScanOutcome};
+use search_core::cancel::CancelSource;
+use search_core::CancelToken;
+use std::ffi::c_void;
+use std::fs::OpenOptions;
+use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::OwnedHandle;
+use windows::core::{w, PCWSTR, PWSTR};
+use windows::Win32::Foundation::{
+    LocalFree, ERROR_CANCELLED, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, WAIT_OBJECT_0,
+};
+use windows::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+};
+use windows::Win32::Security::{
+    GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+};
+use windows::Win32::Storage::FileSystem::{ReadFile, FILE_FLAGS_AND_ATTRIBUTES};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+use windows::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeServerProcessId,
+    NAMED_PIPE_MODE,
+};
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, GetProcessId, OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject,
+    PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Shell::{
+    ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+};
+
+const PIPE_PREFIX: &str = r"\\.\pipe\fynder-mft-";
+const HEADER: &[u8; 8] = b"SFMFT\0\x01\0";
+/// id, parent, flags, presence, size, modified
+const FIXED: usize = 8 + 8 + 1 + 1 + 8 + 8;
+const MAX_NAME: usize = 255;
+const MAX_ENTRIES: u64 = 100_000_000;
+
+/// Command line switch the app must dispatch to [`helper_main`]: `--mft-helper <letter> <pipe>`.
+pub const HELPER_ARG: &str = "--mft-helper";
+
+fn invalid(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("helper stream: {what}"))
+}
+
+struct Encoder<'a, W: Write> {
+    out: W,
+    count: u64,
+    error: Option<io::Error>,
+    /// Stops the scan once the reader is gone.
+    stop: &'a CancelSource,
+}
+
+impl<'a, W: Write> Encoder<'a, W> {
+    fn new(mut out: W, stop: &'a CancelSource) -> io::Result<Self> {
+        out.write_all(HEADER)?;
+        Ok(Encoder { out, count: 0, error: None, stop })
+    }
+
+    fn entry(&mut self, e: RawEntry<'_>) -> io::Result<()> {
+        let mut b = [0u8; 2 + FIXED + MAX_NAME * 2];
+        let len = FIXED + e.name.len() * 2;
+        b[0..2].copy_from_slice(&(len as u16).to_le_bytes());
+        b[2..10].copy_from_slice(&e.id.to_le_bytes());
+        b[10..18].copy_from_slice(&e.parent.to_le_bytes());
+        b[18] = e.flags;
+        b[19] = u8::from(e.size.is_some()) | u8::from(e.modified.is_some()) << 1;
+        b[20..28].copy_from_slice(&e.size.unwrap_or(0).to_le_bytes());
+        b[28..36].copy_from_slice(&e.modified.unwrap_or(0).to_le_bytes());
+        for (d, u) in b[36..].as_chunks_mut::<2>().0.iter_mut().zip(e.name) {
+            *d = u.to_le_bytes();
+        }
+        self.out.write_all(&b[..2 + len])
+    }
+
+    fn finish(mut self, outcome: ScanOutcome) -> io::Result<()> {
+        if let Some(e) = self.error.take() {
+            return Err(e);
+        }
+        let cursor = outcome.cursor.unwrap_or_default();
+        self.out.write_all(&0u16.to_le_bytes())?;
+        self.out.write_all(&[u8::from(outcome.cursor.is_some())])?;
+        self.out.write_all(&cursor.journal_id.to_le_bytes())?;
+        self.out.write_all(&cursor.next.to_le_bytes())?;
+        self.out.write_all(&[u8::from(outcome.complete)])?;
+        self.out.write_all(&outcome.skipped.to_le_bytes())?;
+        self.out.write_all(&self.count.to_le_bytes())?;
+        self.out.flush()
+    }
+}
+
+impl<W: Write> EntrySink for Encoder<'_, W> {
+    fn push(&mut self, e: RawEntry<'_>) {
+        if self.error.is_some() || e.name.is_empty() || e.name.len() > MAX_NAME {
+            return;
+        }
+        match self.entry(e) {
+            Ok(()) => self.count += 1,
+            Err(e) => {
+                self.error = Some(e);
+                self.stop.next();
+            }
+        }
+    }
+}
+
+fn take<const N: usize>(input: &mut impl Read) -> io::Result<[u8; N]> {
+    let mut b = [0; N];
+    input.read_exact(&mut b)?;
+    Ok(b)
+}
+
+fn boolean(input: &mut impl Read) -> io::Result<bool> {
+    match take::<1>(input)? {
+        [0] => Ok(false),
+        [1] => Ok(true),
+        _ => Err(invalid("flag")),
+    }
+}
+
+/// Decodes a helper stream, which is untrusted input. Any malformed, truncated or trailing byte is
+/// an error, so the caller keeps its previous index.
+fn decode(
+    mut input: impl Read,
+    sink: &mut dyn EntrySink,
+    progress: &dyn Fn(u64),
+    cancel: &CancelToken,
+) -> io::Result<ScanOutcome> {
+    if &take::<8>(&mut input)? != HEADER {
+        return Err(invalid("header"));
+    }
+    let mut body = [0u8; FIXED + MAX_NAME * 2];
+    let mut name = [0u16; MAX_NAME];
+    let mut count = 0u64;
+    loop {
+        let len = u16::from_le_bytes(take(&mut input)?) as usize;
+        if len == 0 {
+            break;
+        }
+        if len <= FIXED || len > body.len() || !(len - FIXED).is_multiple_of(2) || count >= MAX_ENTRIES {
+            return Err(invalid("entry length"));
+        }
+        input.read_exact(&mut body[..len])?;
+        let mut b = &body[..len];
+        let id = u64::from_le_bytes(take(&mut b)?);
+        let parent = u64::from_le_bytes(take(&mut b)?);
+        let [flags, has] = take(&mut b)?;
+        let size = u64::from_le_bytes(take(&mut b)?);
+        let modified = i64::from_le_bytes(take(&mut b)?);
+        if flags & !0x1F != 0 || has > 3 {
+            return Err(invalid("entry flags"));
+        }
+        let units = &mut name[..(len - FIXED) / 2];
+        for (u, c) in units.iter_mut().zip(b.as_chunks::<2>().0) {
+            *u = u16::from_le_bytes(*c);
+            if *u == 0 || *u == u16::from(b'\\') || *u == u16::from(b'/') {
+                return Err(invalid("name"));
+            }
+        }
+        sink.push(RawEntry {
+            id,
+            parent,
+            name: units,
+            size: (has & 1 != 0).then_some(size),
+            modified: (has & 2 != 0).then_some(modified),
+            flags,
+        });
+        count += 1;
+        if count.is_multiple_of(50_000) {
+            progress(count);
+            if cancel.is_cancelled() {
+                return Err(io::Error::other("cancelled"));
+            }
+        }
+    }
+    let has_cursor = boolean(&mut input)?;
+    let journal_id = u64::from_le_bytes(take(&mut input)?);
+    let next = i64::from_le_bytes(take(&mut input)?);
+    let complete = boolean(&mut input)?;
+    let skipped = u64::from_le_bytes(take(&mut input)?);
+    if u64::from_le_bytes(take(&mut input)?) != count {
+        return Err(invalid("entry count"));
+    }
+    if input.read(&mut [0])? != 0 {
+        return Err(invalid("trailing bytes"));
+    }
+    progress(count);
+    Ok(ScanOutcome { cursor: has_cursor.then_some(Cursor { journal_id, next }), complete, skipped })
+}
+
+fn valid_pipe_name(name: &str) -> bool {
+    name.strip_prefix(PIPE_PREFIX)
+        .is_some_and(|id| id.len() == 32 && id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')))
+}
+
+#[link(name = "bcryptprimitives", kind = "raw-dylib")]
+extern "system" {
+    fn ProcessPrng(data: *mut u8, len: usize) -> i32;
+}
+
+fn random_pipe_name() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    // SAFETY: writes exactly `bytes.len()` bytes into `bytes`.
+    if unsafe { ProcessPrng(bytes.as_mut_ptr(), bytes.len()) } == 0 {
+        return Err(io::Error::other("no random numbers"));
+    }
+    Ok(format!("{PIPE_PREFIX}{:032x}", u128::from_le_bytes(bytes)))
+}
+
+fn image_of(pid: u32) -> io::Result<String> {
+    // SAFETY: asks only for limited information; failure is returned as an error.
+    let process = own(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.map_err(win)?);
+    let mut buf = vec![0u16; 32768];
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` has `len` units.
+    unsafe {
+        QueryFullProcessImageNameW(
+            handle(&process),
+            PROCESS_NAME_FORMAT(0),
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+    }
+    .map_err(win)?;
+    Ok(String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]).to_lowercase())
+}
+
+/// Entry point of the elevated copy of the app (see [`HELPER_ARG`]). Returns the exit code:
+/// 0 done, 2 bad arguments, 3 no pipe, 4 the pipe is not served by this program, 5 scan failed.
+pub fn helper_main(volume: char, pipe_name: &str) -> i32 {
+    if !volume.is_ascii_alphabetic() || !valid_pipe_name(pipe_name) {
+        return 2;
+    }
+    // SECURITY_IDENTIFICATION: whoever serves the pipe can not impersonate this elevated process.
+    let Ok(pipe) = OpenOptions::new().write(true).security_qos_flags(0x0001_0000).open(pipe_name) else {
+        return 3;
+    };
+    let mut server = 0;
+    // SAFETY: `pipe` is an open pipe handle and `server` a writable u32.
+    if unsafe { GetNamedPipeServerProcessId(handle(&pipe), &mut server) }.is_err() {
+        return 4;
+    }
+    // SAFETY: no preconditions.
+    let me = unsafe { GetCurrentProcessId() };
+    match (image_of(server), image_of(me)) {
+        (Ok(a), Ok(b)) if a == b => {}
+        _ => return 4,
+    }
+    let stop = CancelSource::default();
+    let token = stop.next();
+    let result = Encoder::new(BufWriter::with_capacity(1 << 20, pipe), &stop).and_then(|mut enc| {
+        let root = format!("{}:", volume.to_ascii_uppercase());
+        let outcome = mft::scan_mft(&root, &mut enc, &|_| {}, &token)?;
+        enc.finish(outcome)
+    });
+    i32::from(result.is_err()) * 5
+}
+
+/// The pipe server: one instance, local only, for this user and Administrators.
+fn create_pipe(name: &[u16]) -> io::Result<OwnedHandle> {
+    let token = process_token(TOKEN_QUERY)?;
+    let mut buf = [0u64; 32]; // TOKEN_USER and its SID, aligned
+    let mut len = 0;
+    // SAFETY: `buf` is writable and as large as stated.
+    unsafe {
+        GetTokenInformation(
+            handle(&token),
+            TokenUser,
+            Some(buf.as_mut_ptr() as *mut c_void),
+            std::mem::size_of_val(&buf) as u32,
+            &mut len,
+        )
+    }
+    .map_err(win)?;
+    let mut sid = PWSTR::null();
+    // SAFETY: on success `buf` holds a TOKEN_USER whose SID points into `buf`.
+    let user = unsafe {
+        ConvertSidToStringSidW((*(buf.as_ptr() as *const TOKEN_USER)).User.Sid, &mut sid).map_err(win)?;
+        let user = sid.to_string();
+        LocalFree(Some(HLOCAL(sid.0 as *mut c_void)));
+        user.map_err(|_| io::Error::other("bad SID"))?
+    };
+    let sddl: Vec<u16> = format!("D:P(A;;GA;;;{user})(A;;GA;;;BA)").encode_utf16().chain([0]).collect();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: `sddl` is nul terminated; the descriptor is freed below.
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(PCWSTR(sddl.as_ptr()), 1, &mut descriptor, None)
+    }
+    .map_err(win)?;
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: descriptor.0,
+        bInheritHandle: false.into(),
+    };
+    // PIPE_ACCESS_INBOUND | FIRST_PIPE_INSTANCE | OVERLAPPED; byte mode | REJECT_REMOTE_CLIENTS
+    // SAFETY: `name` is nul terminated and `attributes` lives across the call.
+    let pipe = unsafe {
+        CreateNamedPipeW(
+            PCWSTR(name.as_ptr()),
+            FILE_FLAGS_AND_ATTRIBUTES(0x1 | 0x0008_0000 | 0x4000_0000),
+            NAMED_PIPE_MODE(0x8),
+            1,
+            0,
+            1 << 20,
+            0,
+            Some(&attributes),
+        )
+    };
+    let error = io::Error::last_os_error();
+    // SAFETY: allocated by the conversion above, not used after this.
+    unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
+    if pipe.is_invalid() {
+        return Err(error);
+    }
+    Ok(own(pipe))
+}
+
+fn exited(process: &OwnedHandle) -> bool {
+    // SAFETY: `process` is an open process handle.
+    unsafe { WaitForSingleObject(handle(process), 0) == WAIT_OBJECT_0 }
+}
+
+/// Starts this exe elevated; shows the UAC prompt and blocks until it is answered.
+fn launch(parameters: &str) -> io::Result<OwnedHandle> {
+    use std::os::windows::ffi::OsStrExt;
+    let exe: Vec<u16> = std::env::current_exe()?.as_os_str().encode_wide().chain([0]).collect();
+    let parameters: Vec<u16> = parameters.encode_utf16().chain([0]).collect();
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: w!("runas"),
+        lpFile: PCWSTR(exe.as_ptr()),
+        lpParameters: PCWSTR(parameters.as_ptr()),
+        nShow: 0,
+        ..Default::default()
+    };
+    // SAFETY: the strings outlive the call; COM is uninitialised only if this call initialised it.
+    let result = unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let result = ShellExecuteExW(&mut info);
+        if com.is_ok() {
+            CoUninitialize();
+        }
+        result
+    };
+    match result {
+        Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "elevation was refused"))
+        }
+        Err(e) => Err(win(e)),
+        Ok(()) if info.hProcess == HANDLE::default() => Err(io::Error::other("helper not started")),
+        Ok(()) => Ok(own(info.hProcess)),
+    }
+}
+
+struct PipeReader<'a> {
+    pipe: &'a OwnedHandle,
+    event: OwnedHandle,
+    cancel: &'a CancelToken,
+}
+
+impl Read for PipeReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let pipe = handle(self.pipe);
+        let cancel = self.cancel;
+        let read = overlapped(pipe, &self.event, &mut || cancel.is_cancelled(), |ov| {
+            // SAFETY: `buf` outlives the request, which `overlapped` finishes before returning.
+            unsafe { ReadFile(pipe, Some(buf), None, Some(ov)) }
+        });
+        match read {
+            Ok(Some(n)) => Ok(n as usize),
+            Ok(None) => Err(io::Error::other("cancelled")),
+            Err(e) if e.raw_os_error() == Some(109) => Ok(0), // the writer closed the pipe
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// Scans `volume` through an elevated helper. **Call only from an explicit user action** (a button
+/// press): it shows a UAC prompt. Refusal is `ErrorKind::PermissionDenied`; cancelling gives
+/// `complete: false`. Names are not access checked; check them before showing.
+pub fn request_scan(
+    volume: char,
+    sink: &mut dyn EntrySink,
+    progress: &dyn Fn(u64),
+    cancel: &CancelToken,
+) -> io::Result<ScanOutcome> {
+    if !volume.is_ascii_alphabetic() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let name = random_pipe_name()?;
+    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+    let pipe = create_pipe(&wide)?;
+    let helper = launch(&format!("{HELPER_ARG} {volume} {name}"))?;
+    let result = receive(&pipe, &helper, sink, progress, cancel);
+    match result {
+        Err(_) if cancel.is_cancelled() => Ok(ScanOutcome { cursor: None, complete: false, skipped: 0 }),
+        other => other,
+    }
+}
+
+fn receive(
+    pipe: &OwnedHandle,
+    helper: &OwnedHandle,
+    sink: &mut dyn EntrySink,
+    progress: &dyn Fn(u64),
+    cancel: &CancelToken,
+) -> io::Result<ScanOutcome> {
+    let file = handle(pipe);
+    let event = event()?;
+    let mut give_up = || cancel.is_cancelled() || exited(helper);
+    let connected = overlapped(file, &event, &mut give_up, |ov| {
+        // SAFETY: `ov` is finished by `overlapped` before it returns.
+        match unsafe { ConnectNamedPipe(file, Some(ov)) } {
+            // already connected: nothing is pending and the event will not be set
+            Err(e) if e.code() == ERROR_PIPE_CONNECTED.to_hresult() => {
+                // SAFETY: signals our own event so that the wait below completes.
+                unsafe { windows::Win32::System::Threading::SetEvent((*ov).hEvent) }
+            }
+            other => other,
+        }
+    })?;
+    if connected.is_none() {
+        return Err(io::Error::other("the helper ended without connecting"));
+    }
+    let mut client = 0;
+    // SAFETY: `file` is the connected pipe; `helper` is an open process handle.
+    let expected = unsafe {
+        GetNamedPipeClientProcessId(file, &mut client).map_err(win)?;
+        GetProcessId(handle(helper))
+    };
+    if expected == 0 || client != expected {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "another process connected to the helper pipe",
+        ));
+    }
+    let reader = PipeReader { pipe, event, cancel };
+    decode(BufReader::with_capacity(1 << 20, reader), sink, progress, cancel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testutil::XorShift;
+    use super::*;
+    use index_engine::provider::OwnedEntry;
+
+    #[derive(Default)]
+    struct Collect(Vec<OwnedEntry>);
+    impl EntrySink for Collect {
+        fn push(&mut self, e: RawEntry<'_>) {
+            self.0.push(OwnedEntry {
+                id: e.id,
+                parent: e.parent,
+                name: e.name.to_vec(),
+                size: e.size,
+                modified: e.modified,
+                flags: e.flags,
+            });
+        }
+    }
+
+    fn entries() -> Vec<OwnedEntry> {
+        let entry =
+            |id, n: Vec<u16>, size, modified| OwnedEntry { id, parent: 5, name: n, size, modified, flags: 3 };
+        vec![
+            entry(1, vec![0xD800], None, Some(-1)),
+            entry(2, vec![b'x'.into(); MAX_NAME], Some(u64::MAX), None),
+        ]
+    }
+
+    const OUTCOME: ScanOutcome =
+        ScanOutcome { cursor: Some(Cursor { journal_id: 9, next: 10 }), complete: true, skipped: 2 };
+
+    fn stream(outcome: ScanOutcome) -> Vec<u8> {
+        let stop = CancelSource::default();
+        let mut out = Vec::new();
+        let mut enc = Encoder::new(&mut out, &stop).unwrap();
+        for e in entries() {
+            enc.push(RawEntry {
+                id: e.id,
+                parent: e.parent,
+                name: &e.name,
+                size: e.size,
+                modified: e.modified,
+                flags: e.flags,
+            });
+        }
+        enc.finish(outcome).unwrap();
+        out
+    }
+
+    fn read(b: &[u8]) -> io::Result<(ScanOutcome, Vec<OwnedEntry>)> {
+        let mut got = Collect::default();
+        let outcome = decode(b, &mut got, &|_| {}, &CancelToken::never())?;
+        Ok((outcome, got.0))
+    }
+
+    #[test]
+    fn round_trip() {
+        assert_eq!(read(&stream(OUTCOME)).unwrap(), (OUTCOME, entries()));
+        let no_journal = ScanOutcome { cursor: None, complete: false, skipped: 0 };
+        assert_eq!(read(&stream(no_journal)).unwrap().0, no_journal);
+    }
+
+    #[test]
+    fn truncated_and_corrupted_streams_are_errors() {
+        let good = stream(OUTCOME);
+        for n in 0..good.len() {
+            assert!(read(&good[..n]).is_err(), "accepted {n} bytes");
+        }
+        let mut extra = good.clone();
+        extra.push(0);
+        assert!(read(&extra).is_err());
+        let corrupt = |at: usize, value: u8| {
+            let mut b = good.clone();
+            b[at] = value;
+            read(&b).is_err()
+        };
+        assert!(corrupt(0, b'X'), "magic");
+        assert!(corrupt(6, 2), "version");
+        assert!(corrupt(8, 1), "entry length");
+        assert!(corrupt(9, 0xFF), "huge entry");
+        assert!(corrupt(8 + 2 + 16, 0x80), "flags");
+        assert!(corrupt(good.len() - 8, 3), "count");
+        let mut slash = good.clone();
+        slash[8 + 2 + FIXED..][..2].copy_from_slice(&[b'\\', 0]);
+        assert!(read(&slash).is_err());
+    }
+
+    #[test]
+    fn mutated_streams_never_panic() {
+        let good = stream(OUTCOME);
+        let mut rng = XorShift(0xD1B5_4A32_D192_ED03);
+        for _ in 0..200_000 {
+            let _ = read(&rng.mutate(&good));
+        }
+    }
+
+    #[test]
+    fn a_broken_pipe_stops_the_scan() {
+        struct Closed(usize);
+        impl Write for Closed {
+            fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+                if self.0 == 0 {
+                    return Err(io::ErrorKind::BrokenPipe.into());
+                }
+                self.0 -= 1;
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let stop = CancelSource::default();
+        let token = stop.next();
+        let mut enc = Encoder::new(Closed(1), &stop).unwrap();
+        enc.push(RawEntry { id: 1, parent: 5, name: &[1], size: None, modified: None, flags: 0 });
+        assert!(token.is_cancelled());
+        assert!(enc.finish(OUTCOME).is_err());
+    }
+
+    #[test]
+    fn helper_arguments_are_strict() {
+        let name = random_pipe_name().unwrap();
+        assert!(valid_pipe_name(&name), "{name}");
+        assert_ne!(name, random_pipe_name().unwrap());
+        for bad in [
+            r"\\server\pipe\fynder-mft-00000000000000000000000000000000",
+            r"\\.\pipe\fynder-mft-0000000000000000000000000000000",
+            r"\\.\pipe\fynder-mft-0000000000000000000000000000000G",
+            r"\\.\pipe\fynder-mft-0000000000000000000000000000/..",
+        ] {
+            assert!(!valid_pipe_name(bad));
+        }
+        assert_eq!(helper_main('1', &name), 2);
+        assert_eq!(helper_main('C', r"C:\file"), 2);
+        assert_eq!(helper_main('C', &name), 3, "no such pipe");
+    }
+
+    /// The server side as `request_scan` runs it, with this process standing in for the helper.
+    #[test]
+    fn receives_a_stream_over_the_pipe() {
+        let me = own(unsafe {
+            // SAFETY: opens our own process.
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | windows::Win32::System::Threading::PROCESS_SYNCHRONIZE,
+                false,
+                GetCurrentProcessId(),
+            )
+        }
+        .unwrap());
+        for delay in [0, 100] {
+            let name = random_pipe_name().unwrap();
+            let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            let pipe = create_pipe(&wide).unwrap();
+            let connect =
+                move || OpenOptions::new().write(true).security_qos_flags(0x0001_0000).open(&name).unwrap();
+            // connected before the server waits, and while it waits
+            let early = (delay == 0).then(&connect);
+            let writer = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+                early.unwrap_or_else(connect).write_all(&stream(OUTCOME)).unwrap();
+            });
+            let mut got = Collect::default();
+            let outcome = receive(&pipe, &me, &mut got, &|_| {}, &CancelToken::never()).unwrap();
+            assert_eq!((outcome, got.0), (OUTCOME, entries()));
+            writer.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn pipe_has_a_single_instance() {
+        let name: Vec<u16> = random_pipe_name().unwrap().encode_utf16().chain([0]).collect();
+        let _first = create_pipe(&name).unwrap();
+        assert!(create_pipe(&name).is_err());
+    }
+}

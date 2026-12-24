@@ -1,2 +1,2 @@
-# Original icons and design assets
-Reserved for implementation; not yet active.
+# Assets
+`brand/` holds the logo, icons and usage rules; start with `brand/BRAND.md`.
