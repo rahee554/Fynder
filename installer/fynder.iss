@@ -28,8 +28,12 @@ VersionInfoTextVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}
 #endif
 
+; For this user (no prompt) or, if chosen in the first dialog, for all users. Only the second kind can
+; use the turbo scan: Fynder does not ask for administrator rights from a folder that any program of
+; the user can write to.
 PrivilegesRequired=lowest
-DefaultDirName={localappdata}\Programs\Fynder
+PrivilegesRequiredOverridesAllowed=dialog
+DefaultDirName={autopf}\Fynder
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
@@ -42,7 +46,7 @@ UninstallDisplayIcon={app}\fynder.exe
 UninstallDisplayName=Fynder
 WizardStyle=modern
 
-; Restart Manager asks a running Fynder to close before its files are replaced. Never "force".
+; A running Fynder is told to quit ([Code]). Restart Manager is the fallback. Never "force".
 CloseApplications=yes
 RestartApplications=no
 ; Optional tasks start unchecked on every run, so an upgrade never turns "start with Windows" back
@@ -56,7 +60,7 @@ SolidCompression=yes
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
-Name: "autostart"; Description: "Start Fynder when I sign in to &Windows"; Flags: unchecked
+Name: "autostart"; Description: "Start Fynder when I sign in to &Windows"; Flags: unchecked; Check: not IsAdminInstallMode
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "fynder.exe"; Flags: ignoreversion
@@ -130,6 +134,32 @@ begin
   end;
 end;
 
+{ Lets Fynder shut down by itself and waits up to five seconds for it. Only call while the file is
+  in use: with nothing running, --quit would start the program first. }
+procedure QuitRunning(const FileName: String);
+var
+  Code, Tries: Integer;
+begin
+  if not Exec(FileName, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code) then
+    exit;
+  Tries := 0;
+  while InUse(FileName) and (Tries < 50) do
+  begin
+    Sleep(100);
+    Tries := Tries + 1;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Exe: String;
+begin
+  Result := '';
+  Exe := ExpandConstant('{app}\fynder.exe');
+  if InUse(Exe) then
+    QuitRunning(Exe);
+end;
+
 function InitializeUninstall(): Boolean;
 var
   Exe: String;
@@ -144,7 +174,9 @@ begin
     Result := False;
     exit;
   end;
-  CloseUsers(Exe);
+  QuitRunning(Exe);
+  if InUse(Exe) then
+    CloseUsers(Exe);
   while InUse(Exe) do
     if SuppressibleMsgBox('Fynder is still running. Quit it from its tray icon, then choose Retry.',
       mbError, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then

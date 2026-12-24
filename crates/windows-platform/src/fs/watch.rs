@@ -420,8 +420,12 @@ impl Watcher {
                     let Some(meta) = e.meta.or_else(|| self.stat(&e.path)) else {
                         continue;
                     };
-                    let entry = entry(&e.path, &meta);
+                    let mut entry = entry(&e.path, &meta);
                     if moves.contains(&i) {
+                        if components(&e.path).count() == 1 {
+                            // A network drive has a made-up root id, unlike the one in the event.
+                            entry.parent = self.info.root_id;
+                        }
                         out.push(Change::Upsert(entry));
                         continue;
                     }

@@ -17,7 +17,7 @@
 - **Index storage:** own format, not SQLite/redb. Per volume one immutable memory-mapped snapshot (struct of arrays, folder pre-order) plus a small in-memory delta with tombstones; compaction rewrites the snapshot in the background. Start-up maps the file and can search at once; idle pages can be dropped by the OS. Pre-order makes a folder subtree one contiguous record range, so `E:\Projects x` scans only that range.
 - **Matching:** SIMD substring scan over a length-preserving case-folded name blob; no n-gram index until a benchmark shows the need. Fuzzy only runs when substring results do not fill the page, prefiltered by a 32-bit character mask.
 - **First index without admin:** parallel directory walk that reads NTFS file ids, then unprivileged USN journal reads for live updates. **Optional turbo scan:** the user explicitly presses a button, one UAC prompt starts a short-lived elevated copy of our exe that reads the MFT and streams entries over a named pipe restricted to the user. No service, nothing elevated stays resident, no silent elevation.
-- **Access checks:** results are checked against the user's own access when shown; entries that can not be verified are omitted.
+- **Access checks:** the index only holds names that this user may list. A normal scan runs with the user's rights; the turbo scan drops names of folders the user may not list before they are stored.
 - **UI renderer:** Slint software renderer. A GPU context costs far more memory than a 620 px launcher is worth.
 - **Type-to-search:** a low-level keyboard hook swallows a key only when a file list in Explorer, the desktop or a standard file dialog has keyboard focus. Nothing typed elsewhere is read into a buffer, stored or logged.
 - **Settings:** JSON in the per-user data folder. No TOML dependency.
@@ -31,8 +31,11 @@
 - **Tab:** goes into a folder (the scope becomes that folder) or completes the text; Right or Ctrl+O opens the actions.
 - **Dangerous actions** (recycle, run as administrator from a custom action, shut down, restart, sign out) ask first. "Cancel" is preselected, so a second Enter by accident does nothing.
 - **Quick Switch (Ctrl+G)** is only registered while a file dialog is in front, so other programs keep the shortcut.
-- **Turbo scan** starts one elevated helper with one UAC prompt for all drives. Volumes read that way are marked until a normal rebuild has finished, and names from them are shown only after Fynder has checked that this user may list the folder and all its parents.
+- **Turbo scan** starts one elevated helper with one UAC prompt for all drives. Before a name reaches the index, the helper's data is checked against the folder's security descriptor: names in folders that this user may not list are dropped, so results need no check when they are shown.
 - **Change journal without admin** gives no names (Windows blanks them), so changed records are resolved by file id with the user's own rights.
 - **Calculator:** units are 1024 based, trigonometry is in radians, `log` is base 10, `a+b%` adds b percent of a.
 - **Ranking:** apps get 500 points over files, less than the gap between two match tiers. Usage adds at most what one tier is worth, and a pick for the same query counts more than frequency.
 - **Licence:** MIT for our code by default; the owner can change it before the first release.
+- **Turbo scan only from a protected folder:** Fynder asks for administrator rights only when neither its program file nor its folder can be changed without them. From a per-user installation another program of the user could swap the file and wait for the prompt. The installer therefore offers "for all users"; the per-user installation stays the default and indexes without administrator rights.
+- **Imported settings** never switch on something that runs or sends: imported commands, actions and changed web keywords arrive switched off, and the result list always names the web site that a keyword leads to.
+- **Unreadable settings:** if another program holds the settings file at the start, Fynder indexes and saves nothing in that session, because it can not know what the user excluded. A damaged file is set aside; the defaults apply with history off.

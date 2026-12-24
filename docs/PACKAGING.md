@@ -9,19 +9,25 @@
 ## Making a release
 1. Set `version` under `[workspace.package]` in `Cargo.toml`.
 2. Check locally: `.\scripts\package.ps1` (options `-Version`, `-SkipBuild`, `-OutDir`; default `dist`).
-   It writes `fynder-v<version>-windows-x64.zip`, its `.sha256` and, if Inno Setup 6.3 or later is
-   installed, `fynder-<version>-windows-x64-setup.exe`.
+   It writes `fynder-v<version>-windows-x64.zip` and, if Inno Setup 6.3 or later is installed,
+   `fynder-<version>-windows-x64-setup.exe`, each with a `.sha256` file.
 3. Test install, upgrade and uninstall in a virtual machine (checklist below).
 4. Tag `v<version>` and push the tag. `.github/workflows/release.yml` builds the same files and creates
    a draft release. Edit the notes and publish it.
 
 ## Code signing
 The files are not code signed yet. Windows SmartScreen may warn when they are downloaded or started
-("More info", then "Run anyway"). Compare the zip with its checksum: `Get-FileHash <file>.zip`.
+("More info", then "Run anyway"). Compare a download with its `.sha256` file: `Get-FileHash <file>`.
 
 ## What the installer changes
-Everything is per user. It needs no administrator rights and installs no service, driver or file
-association. Requires x64-compatible Windows 10 1809 or later.
+The first dialog asks who Fynder is for. **Only for me** is the default and needs no administrator
+rights. **For all users** shows one administrator prompt and is needed for the turbo scan: Fynder asks
+for administrator rights only when no other program can have replaced it (see
+[DECISIONS.md](DECISIONS.md)). There is no service, driver or file association either way. Requires
+x64-compatible Windows 10 1809 or later.
+
+"Only for me" puts these in place. "For all users" uses `%ProgramFiles%\Fynder`, shortcuts for everyone
+and `HKLM`, and leaves "start with Windows" to each user's Fynder settings.
 
 | What | Where |
 | --- | --- |
@@ -33,15 +39,15 @@ association. Requires x64-compatible Windows 10 1809 or later.
 
 Settings, history and the index are written by the app to `%LOCALAPPDATA%\Fynder`, not by the installer.
 
-A running Fynder is asked to close (Restart Manager) before an upgrade or uninstall. No process is
-forced to end. The optional boxes start unchecked on upgrades too; leaving them unchecked keeps the
+A running Fynder is told to quit (`fynder.exe --quit`) before an upgrade or uninstall; Restart
+Manager is the fallback. No process is forced to end. The optional boxes start unchecked on upgrades too; leaving them unchecked keeps the
 existing shortcut and start-with-Windows setting.
 
 ## Silent switches
     fynder-<version>-windows-x64-setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 - `/SILENT` shows progress only; `/VERYSILENT` shows nothing.
+- `/ALLUSERS` installs for all users (run it as administrator), `/CURRENTUSER` only for this one.
 - `/TASKS="desktopicon,autostart"` selects the optional tasks (none by default).
-- `/NOCLOSEAPPLICATIONS` does not ask a running Fynder to close.
 - `/LOG="<file>"` writes a log.
 
 A silent install does not start Fynder, and a silent upgrade does not restart it.
@@ -60,6 +66,7 @@ For the portable zip: turn off "start with Windows" in Fynder, quit it, delete t
 
 ## Virtual machine checklist (not yet run)
 - Install as a standard user: no elevation prompt; files, shortcut and Installed apps entry present.
+- Install for all users: one prompt; the turbo scan button is enabled; a second user can start Fynder.
 - Each optional task; the app's own start-with-Windows setting shows the matching state.
 - Upgrade while Fynder runs: it closes and is replaced; a setting turned off stays off.
 - Uninstall while Fynder runs: it closes; program, shortcuts and Run value are gone.

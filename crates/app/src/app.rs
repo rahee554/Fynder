@@ -154,6 +154,14 @@ fn wire<W: Panel>(app: &Rc<App>, o: &Overlay<W>) {
         }
         EventResult::Propagate
     });
+    // Alt+F4 only hides the window, in our own way: the native window stays for the next time.
+    let weak = Rc::downgrade(app);
+    o.window.window().on_close_requested(move || {
+        if let Some(app) = weak.upgrade() {
+            app.dismiss(W::overlay(&app), true);
+        }
+        slint::CloseRequestResponse::KeepWindowShown
+    });
 }
 
 macro_rules! callbacks {
@@ -169,6 +177,8 @@ macro_rules! callbacks {
         w.on_query_changed(move |t| call(&|a| a.edited(&a.$field, &t)));
         let call = with.clone();
         w.on_activate(move |i, m| call(&|a| a.activate(&a.$field, i.max(0) as usize, m.clone())));
+        let call = with.clone();
+        w.on_selection_changed(move |_| call(&|a| a.$field.state.borrow_mut().moved = true));
         let call = with.clone();
         w.on_actions_requested(move |i| call(&|a| a.fill_actions(&a.$field, i.max(0) as usize)));
         let call = with.clone();
@@ -378,16 +388,18 @@ impl App {
         self.core.run("pause", move || core.pause_all(on));
     }
 
-    /// Commands that concern this program. False: not one of them.
-    pub fn own_command(&self, id: CommandId) -> bool {
+    /// Commands that concern this program, see `exec::is_own`.
+    pub fn own_command(&self, id: CommandId) {
         match id {
             CommandId::Options => self.open_settings(0),
-            CommandId::RebuildIndex => self.core.rebuild_all(),
+            CommandId::RebuildIndex => {
+                let core = self.core.clone();
+                self.core.run("rebuild", move || core.rebuild_all());
+            }
             CommandId::PauseResumeIndexing => self.pause(!self.summary.borrow().paused),
             CommandId::Exit => self.quit(),
-            _ => return false,
+            _ => {}
         }
-        true
     }
 
     fn refresh_summary(&self) {
@@ -523,8 +535,9 @@ impl App {
             s.host = Some(TypeTarget { host: TypeHost::Explorer, top: front, list: 0 });
         }
         self.scope_changed(Surface::Launcher);
-        o.window.set_text(text, false);
+        // In this order: `ready` selects the text, and the next key must not replace it.
         o.window.ready();
+        o.window.set_text(text, false);
         window::set_cloaked(o.hwnd(), false);
         window::activate(o.hwnd());
         self.trim.stop();
@@ -583,6 +596,19 @@ impl App {
         }
     }
 
+    /// The rows changed: an open preview shows the first of them.
+    pub fn renew_preview(&self) {
+        let w = &self.launcher.window;
+        if !w.get_preview_open() {
+            return;
+        }
+        if self.launcher.state.borrow().items.is_empty() {
+            w.set_preview_open(false);
+        } else {
+            self.preview_row(0);
+        }
+    }
+
     fn preview_row(&self, index: usize) {
         let item = self.launcher.state.borrow().items.get(index).cloned();
         let Some(item) = item else { return };
@@ -615,8 +641,8 @@ impl App {
         }
         o.redraw(self);
         o.window.set_folder(Default::default());
-        o.window.set_text(text, false);
         o.window.ready();
+        o.window.set_text(text, false);
         let Some(monitor) = window::monitor_rect_for_window(target.top) else { return };
         let (w, h) = self.bar_size(monitor.dpi);
         if let Some((x, y)) = window::place_bottom_right_of(target.top, w, h, monitor.scale(BAR_MARGIN)) {
@@ -624,7 +650,10 @@ impl App {
         }
         self.place_bar();
         window::set_cloaked(o.hwnd(), false);
-        window::activate(o.hwnd());
+        if !window::activate(o.hwnd()) {
+            // Without the keyboard it would never close by itself.
+            self.blurred(o);
+        }
         self.trim.stop();
         self.ask(o);
         // Keys that were typed meanwhile are in the queue. They come before the keys that the

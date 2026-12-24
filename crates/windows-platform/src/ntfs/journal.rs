@@ -497,7 +497,7 @@ fn starts_with_extend(path: &[u16]) -> bool {
 }
 
 /// Id of a folder the user can list.
-fn dir_id(path: &[u16]) -> io::Result<u64> {
+pub(super) fn dir_id(path: &[u16]) -> io::Result<u64> {
     use std::os::windows::ffi::OsStringExt;
     let mut path = path.to_vec();
     if path.last() != Some(&u16::from(b'\\')) {

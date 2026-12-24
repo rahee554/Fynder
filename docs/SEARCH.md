@@ -5,11 +5,61 @@
 [Documentation](README.md) · [Project](../README.md)
 
 # Search specification
-## Grammar
-`repo` global; `E: repo` and `E:\ repo` drive E only; `E:\Projects repo` directory subtree; `"E:\My Projects" repo` quoted path; `\\server\share repo` configured UNC; `folder: repo`, `file:`, `ext:rs;toml`, `doc:`, `pic:`, `video:`, `audio:`, `recent:`, `fav:`, `app:`, `size:>100MB`, `modified:7d`, `*.pdf`, quoted phrase, negative token `-temp`. Case insensitive Windows matching with original display text; preserve Unicode and non-UTF8 Windows paths internally using OsString/WTF-16 as appropriate. Define precedence: scope AND filters AND positive tokens, then exclude negatives. No regex by default; optional bounded regex in deep mode. Scope recognized only as a drive token or path, never confused with filter prefixes. Drive alone lists suggestions in that scope. `E:repo` is explicitly defined as drive-scoped shorthand, not Windows drive-relative resolution. Unknown filter falls back to literal or clear error, never silently broadens scope. Missing/offline drive gives status, no global fallback. Explicit path scope uses directory boundary, not string prefix. Never access UNC automatically unless enabled.
-## Query pipeline
-Parse first -> resolve volume GUID + optional directory ID -> select only relevant partitions -> candidate lookup -> rank -> top K -> incremental display. Global search queries enabled partitions in bounded parallelism. Cancellation generation ID prevents stale results. Use immutable snapshots and incremental mutations; no disk scan per keystroke. Short prefixes use prefix postings; longer substrings use candidate ngrams only if measured; fuzzy matching only bounded candidates; avoid quadratic scans. Search result IDs stable across renames when possible. UI gets top 8–12 immediately, deep mode paginates/virtualizes. Requery if index generation changed.
-## Ranking and hot cache
-Exact name > prefix > word boundary > substring > fuzzy; usage bonus bounded so weak matches never outrank clearly relevant exact matches. Recency decay and frequency (log bounded), pinned locations, current Explorer context, directory proximity. Persist usage per user by stable volume/file ID, not path alone; network fallback path key. Keep bounded LRU for recent query prefixes, hot folder children and icons (initial budgets 8/8/8 MiB, tune). Cache key includes normalized query, scope, filters, index generation, ranking revision and user. Always merge hot results with complete partition candidate retrieval; never cache-only final results. Invalidate affected entries on rename/delete/exclusion/volume removal; lazy decay. History off clears usage and disables personalization. No recording arbitrary keystrokes or clipboard.
-## Acceptance
-Instrument partitions touched: E query touches E only, including cold cache. Test quoted paths, root, disconnected drive, Unicode, duplicate names, filter precedence, cancellation, stale hot cache, rename, delete, exclusion, long paths, junction loops, ACL changes. Use deterministic ranking fixtures and property tests; verify global results include cold folders.
+
+Grammar checked against `crates/search-core/src/parser.rs` at 96756b7. Items marked **Target** are design goals that the code does not yet meet or that were not checked.
+
+## Grammar (as parsed)
+- Words are separated by spaces. A word with a `-` in front is excluded (`-temp`). Exclusion works for plain words, quoted phrases, `ext:` and extension wildcards such as `*.pdf`. Other filters and scopes cannot be excluded; the parser adds a warning and ignores them.
+- Quoted text is one phrase: `"my report"`. A quote with no closing mark takes the rest of the input.
+- `*` and `?` in a name make a glob. `*.ext` becomes an extension filter.
+- **Scope** is the first word only:
+  - `E:` or `E:\`: drive E.
+  - `E:repo`: drive E and the word `repo`. This is drive-scoped shorthand, not Windows drive-relative resolution.
+  - `E:\Projects repo`: the folder and its subtree, then `repo`.
+  - `"E:\My Projects" repo`: quoted path.
+  - `\\server\share repo`: UNC share. A UNC path needs a server and a share.
+  - `.` and `..` are resolved; `..` never goes above the root.
+  - A scope that is not the first word gives a warning.
+  - While a path is being typed, its last part is a normal word (`E:\Proj` scopes to `E:\` and searches for `Proj`).
+- **Filters** (`key:value`):
+  - Kinds: `folder:` (or `dir:`), `file:`, `doc:`, `pic:`, `video:`, `audio:`, and `ext:` with a list such as `ext:rs;toml`.
+  - Flags: `app:`, `recent:`, `fav:`. They take no value.
+  - Custom filters: the user can define a keyword (SF-02 added the parser support, for example `src:` mapping to `rs;toml`). No editor was found in the settings window.
+  - Unknown key: the whole word is searched as a literal name. Nothing widens the scope silently.
+  - `size:` takes a bare size (`size:10mb`, about 10 % either way), a comparison (`>`, `<`), an exact value (`=10mb`), a range (`1mb..10mb`) and `empty`. Units: `b`, `kb`, `mb`, `gb`, `tb`. A bare number means megabytes. Reversed range ends are swapped.
+  - `date:`, `modified:` and `dm:` take `today`, `yesterday`, `week`, `month`, `year`, a year (`2026`), a month (`2026-07`), a day (`2026-07-16`), a relative span (`7d`, `12h`, `2w`, `3m`, `1y`), comparisons, and ranges with `..`. Calendar periods use local time.
+  - A value can be a quoted string glued to the key (`ext:"rs"`).
+- Filter names are case insensitive.
+- Input longer than 1024 characters is cut.
+
+## Explorer bar order (owner decision, docs/DECISIONS.md)
+- In a folder or on a drive: "This folder", then "This drive", then "Other drives". Each section that has results gets at least two rows.
+- On the desktop, in This PC and in Home: all drives are searched alike.
+- A place typed into the query (`D: report`) wins over the place on screen.
+
+## Visited folders and recent files (owner decision, docs/DECISIONS.md)
+- The folder in the front Explorer window is remembered after it has been there about two seconds. Recent files from Windows are taken over. Only items in the index, on this PC, and only while history is on.
+- A visit counts 0.3 of an open. Items directly inside a visited folder get up to 300 points.
+- Usage adds at most what one match tier is worth, so a weak match never outranks a clearly better one. A pick for the same query counts more than frequency.
+- Apps get 500 points over files, less than the gap between two match tiers.
+
+## Matching
+- Match tiers: exact name, prefix, word boundary, substring, fuzzy. The matcher is case folded and keeps the original text for display.
+- Fuzzy matching runs only when fewer than 24 exact results are found (`FUZZY_BELOW` in `crates/index-engine/src/search.rs`) and only for terms of two or more characters.
+- A quoted phrase is never fuzzy.
+- Negative terms exclude after the search.
+- No regex.
+
+## Query pipeline (current shape)
+Parse, then scan the partitions that the scope selects, then score, then return the best hits. What an offline drive or share shows is not verified on Windows; SF-19 M5 describes an offline extra folder losing its index (fix claimed in 59fd4b6). A rescan can be lost (SF-19 H3, open).
+
+**Target, not met or not checked:**
+- Top 8 to 12 results shown immediately and incremental display.
+- Snapshots and cancellation by generation ID (cancellation exists in the app's `Searcher`; not checked in depth).
+- Hot cache for query prefixes, folder children and icons, with budgets of 8 MiB each. The SF-19 review found no query or folder-children cache at a5ae8e7; not re-checked since.
+- Stable result IDs across renames.
+- Requery when the index generation changes.
+
+## Acceptance (targets)
+- The engine tests (`crates/index-engine/src/tests.rs`) compare against a reference model. The parser tests cover sizes, dates, scopes and malformed input.
+- Not yet tested: a query that touches only one partition (partitions touched are not instrumented), disconnected drives on Windows, ACL changes, junction loops on a real drive, and the hot cache.

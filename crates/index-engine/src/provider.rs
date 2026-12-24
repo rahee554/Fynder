@@ -42,7 +42,9 @@ pub struct RawEntry<'a> {
     pub size: Option<u64>,
     /// Unix seconds of the last write.
     pub modified: Option<i64>,
-    /// `search_core::flags`.
+    /// `search_core::flags`. A source that reads past access rights (the MFT) must set `UNLISTED` on
+    /// every folder the user can not list: the builder keeps that folder's name, as its parent shows
+    /// it, and drops everything below it, in whatever order the entries arrive.
     pub flags: u8,
 }
 
@@ -95,7 +97,7 @@ pub struct ScanOutcome {
     pub cursor: Option<Cursor>,
     /// False when cancelled or cut short: the engine keeps the previous index.
     pub complete: bool,
-    /// Folders that could not be read (access denied and the like).
+    /// Folders that could not be read (access denied and the like), `UNLISTED` ones included.
     pub skipped: u64,
 }
 

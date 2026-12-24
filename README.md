@@ -73,7 +73,7 @@
         <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/deep-search-dark.png">
         <img src="assets/screenshots/deep-search-light.png" alt="The deep search window with filters, a table and a preview pane">
       </picture>
-      <br><sub>Deep search (in progress: drawn, not yet connected)</sub>
+      <br><sub>Deep search</sub>
     </td>
   </tr>
 </table>
@@ -84,8 +84,8 @@
 
 | | |
 |---|---|
-| In the code | Launcher, Explorer bar, Quick Switch, index with live updates, search syntax, history and favorites, apps, commands, web keywords, calculator, actions, previews, settings window, optional turbo scan, tray icon, desktop search box |
-| In progress | The deep search window is drawn but not connected |
+| In the code | Launcher, Explorer bar, Quick Switch, index with live updates, search syntax, history and favorites, apps, commands, web keywords, calculator, actions, previews, deep search window, settings window, optional turbo scan, tray icon, desktop search box |
+| In progress | Fixes from the first security and correctness reviews |
 | Before the first release | Tests on more machines and with screen readers, security review, installer tests. The files are not code signed yet |
 | Later | ARM64 |
 

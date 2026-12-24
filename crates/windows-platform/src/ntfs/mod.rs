@@ -1,7 +1,8 @@
 //! NTFS volumes: elevated MFT scan, USN journal. Owner: SF-05.
 pub mod elevated;
+mod gate;
 pub mod journal;
-pub mod mft;
+mod mft;
 
 use search_core::flags;
 use std::ffi::c_void;
@@ -18,7 +19,7 @@ const RECORD_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
 const ROOT_RECORD: u64 = 5;
 const EXTEND_RECORD: u64 = 11;
 
-/// Whether this process runs with an elevated token, which [`mft::scan_mft`] needs.
+/// Whether this process runs with an elevated token, which reading the MFT needs.
 pub fn is_elevated() -> bool {
     let Ok(token) = process_token(TOKEN_QUERY) else {
         return false;

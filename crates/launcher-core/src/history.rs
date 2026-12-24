@@ -81,6 +81,12 @@ pub struct History {
     pub version: u32,
     pub usage: UsageStore,
     pub queries: QueryHistory,
+    /// Unix seconds up to which the files that Windows lists as recently used were looked at.
+    pub seen_until: i64,
+    /// History was dropped that files may still hold: save soon. [`save_history`] then also deletes
+    /// the files set aside as `history.corrupt-<n>.json`. Not stored.
+    #[serde(skip)]
+    pub purge: bool,
 }
 
 /// Applies the privacy switch. When off, usage stops recording and all history is cleared;
@@ -92,15 +98,19 @@ pub fn apply_privacy(history: &mut History, enabled: bool) {
     }
 }
 
-/// The "clear history" action: drops usage history and queries, keeps favorites.
+/// The "clear history" action: drops usage history and queries, keeps favorites. Sets
+/// [`History::purge`], so the next save removes them from the disk too.
 pub fn clear_history(history: &mut History) {
     history.usage.clear_history();
     history.queries.clear();
+    history.purge = true;
 }
 
 /// Reads the history file. Unusable files are moved aside as `history.corrupt-<n>.json`. The
 /// privacy switch is applied to the result, so a file written while history was on never records
-/// again while the switch is off.
+/// again while the switch is off. In that case [`History::purge`] is set when there is something on
+/// the disk to rewrite or delete; nothing is deleted here, as the caller may have fallen back to
+/// "off" because the settings could not be read.
 pub fn load_history(path: &Path, history_enabled: bool) -> (History, LoadNote) {
     let (mut history, note) = match persist::read_object(path, MAX_FILE_BYTES) {
         Raw::Missing => (History::default(), LoadNote::Missing),
@@ -125,15 +135,25 @@ pub fn load_history(path: &Path, history_enabled: bool) -> (History, LoadNote) {
     history.version = CURRENT_VERSION;
     history.queries.sanitize();
     apply_privacy(&mut history, history_enabled);
+    history.purge = !history_enabled
+        && (matches!(note, LoadNote::Loaded { .. })
+            || persist::quarantined(path).is_ok_and(|files| !files.is_empty()));
     (history, note)
 }
 
-/// Writes the history atomically. The caller decides when (debounce) and applies privacy first.
+/// Writes the history atomically. The caller decides when (debounce) and applies privacy first. With
+/// [`History::purge`] set it is an error if an old file could not be deleted; the new one is written.
 pub fn save_history(path: &Path, history: &History) -> io::Result<()> {
     let mut copy = history.clone();
     copy.version = CURRENT_VERSION;
     copy.queries.sanitize();
-    persist::save_json(path, &copy)
+    persist::save_json(path, &copy)?;
+    if history.purge {
+        for old in persist::quarantined(path)?.into_iter().chain(persist::abandoned(path)?) {
+            std::fs::remove_file(old)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -235,6 +255,58 @@ mod tests {
         let LoadNote::Corrupt { moved_to: Some(moved), .. } = note else { panic!("expected a moved file") };
         assert_eq!(moved.file_name().unwrap(), "history.corrupt-1.json");
         assert_eq!(fs::read(&moved).unwrap(), b"not json");
+    }
+
+    #[test]
+    fn clearing_deletes_the_files_set_aside() {
+        let dir = TempDir::new("history-purge");
+        let path = dir.file("history.json");
+        let old = [dir.file("history.corrupt-1.json"), dir.file("history.corrupt-23.json")];
+        let others = [dir.file("settings.corrupt-1.json"), dir.file("history.corrupt-x.json")];
+        old.iter().chain(&others).for_each(|f| fs::write(f, b"secret query").unwrap());
+
+        let (mut h, _) = load_history(&path, true);
+        assert!(!h.purge);
+        save_history(&path, &h).unwrap();
+        assert!(old.iter().all(|f| f.exists()), "an ordinary save keeps them");
+        clear_history(&mut h);
+        save_history(&path, &h).unwrap();
+        assert!(!old.iter().any(|f| f.exists()));
+        assert!(others.iter().all(|f| f.exists()));
+        assert!(!fs::read_to_string(&path).unwrap().contains("purge"));
+    }
+
+    #[test]
+    fn a_purge_removes_abandoned_temporary_files() {
+        let dir = TempDir::new("history-tmp");
+        let path = dir.file("history.json");
+        fs::write(dir.file(".history.json.4711.3.tmp"), "rust").unwrap();
+        fs::write(dir.file(".settings.json.4711.3.tmp"), "other").unwrap();
+        let mut h = History::default();
+        save_history(&path, &h).unwrap();
+        assert!(dir.file(".history.json.4711.3.tmp").exists(), "only when asked");
+        clear_history(&mut h);
+        save_history(&path, &h).unwrap();
+        assert!(!dir.file(".history.json.4711.3.tmp").exists());
+        assert!(dir.file(".settings.json.4711.3.tmp").exists());
+    }
+
+    #[test]
+    fn loading_with_history_off_asks_for_a_purge() {
+        let dir = TempDir::new("history-off");
+        let path = dir.file("history.json");
+        assert!(!load_history(&path, false).0.purge, "nothing on the disk");
+        fs::write(&path, br#"{"version":1,"queries":{"queries":["rust"]}}"#).unwrap();
+        let (h, _) = load_history(&path, false);
+        assert!(h.purge && fs::read_to_string(&path).unwrap().contains("rust"));
+        save_history(&path, &h).unwrap();
+        assert!(!fs::read_to_string(&path).unwrap().contains("rust"));
+
+        fs::write(&path, b"broken, with a query").unwrap();
+        let (h, note) = load_history(&path, false);
+        assert!(h.purge && matches!(note, LoadNote::Corrupt { .. }));
+        save_history(&path, &h).unwrap();
+        assert!(!dir.file("history.corrupt-1.json").exists());
     }
 
     #[test]

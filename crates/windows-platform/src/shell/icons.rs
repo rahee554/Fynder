@@ -1,9 +1,13 @@
 //! Icons as plain pixels, and a small cache with one background loader.
 //!
-//! Nothing here reads cloud placeholders or network files: those get the icon of their extension.
+//! Showing a row must never contact another computer (a UNC open sends the user's credentials) or
+//! download a cloud file. The shell's per-item icon handlers follow paths written inside files
+//! (shortcuts, `.url`, `desktop.ini`, library and theme files), so they are never asked about a file.
+//! Only types that carry their icon inside themselves get their own icon; a shortcut's icon source is
+//! read and checked here; everything else gets the icon of its extension.
 use std::collections::{BTreeMap, HashMap};
 use std::os::windows::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use parking_lot::{Condvar, Mutex};
@@ -17,16 +21,19 @@ use windows::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_FLAGS_AND_ATTRIBUTES,
 };
 use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
+use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
 use windows::Win32::UI::Controls::IImageList;
 use windows::Win32::UI::Shell::{
-    IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName, SHGetFileInfoW, SHGetImageList,
-    ShellLink, SHFILEINFOW, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES, SIIGBF_BIGGERSIZEOK,
-    SIIGBF_ICONONLY, SLGP_RAWPATH,
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
+    FOLDERID_Videos, IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName, SHDefExtractIconW,
+    SHGetFileInfoW, SHGetImageList, SHGetKnownFolderPath, ShellLink, KF_FLAG_DONT_VERIFY, SHFILEINFOW,
+    SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY, SLGP_RAWPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
 
 use super::apps::{shell_name, AppEntry};
-use super::{is_offline_attributes, is_remote, wide, ComGuard};
+use super::commands::system_dir;
+use super::{drive_type, from_wide, is_offline_attributes, take_pwstr, wide, ComGuard, DRIVE_REMOTE};
 
 /// Top-down RGBA rows with **premultiplied** alpha (Slint: `from_rgba8_premultiplied`). The size is
 /// the nearest one Windows offers and may differ from the requested one; scale when drawing.
@@ -144,6 +151,9 @@ fn system_icon(path: &[u16], attributes: FILE_FLAGS_AND_ATTRIBUTES, size_px: u32
         33..=48 => 2,
         _ => 4,
     };
+    // The shell fails concurrent first lookups while it builds the system image list.
+    static LOOKUP: Mutex<()> = Mutex::new(());
+    let _one = LOOKUP.lock();
     let mut info = SHFILEINFOW::default();
     // SAFETY: path is NUL terminated, info has the size passed; with USEFILEATTRIBUTES the file is
     // not opened. The image list is a shared system object, GetIcon gives us an owned HICON.
@@ -176,46 +186,193 @@ fn factory_icon(parsing_name: &str, size_px: u32) -> Option<IconPixels> {
     }
 }
 
-/// Reads the stored target of a shortcut without resolving it.
-fn shortcut_is_remote(path: &Path) -> bool {
-    let file = wide(path);
-    let mut buf = [0u16; 1024];
-    // SAFETY: COM calls on a local object; buffers outlive them.
-    let loaded = unsafe {
-        CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER).and_then(|link| {
-            link.cast::<IPersistFile>()?.Load(PCWSTR(file.as_ptr()), STGM_READ)?;
-            link.GetPath(&mut buf, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)
-        })
-    };
-    let target = PathBuf::from(super::from_wide(&buf));
-    // Shortcuts to shell items have no path; those are local.
-    loaded.is_err()
-        || target.to_string_lossy().starts_with(r"\\")
-        || (target.is_absolute() && is_remote(&target))
-}
-
 fn extension_of(path: &Path) -> String {
     path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
-/// The item's own icon. Falls back to the type icon for remote and offline items.
-pub fn icon_for_path(path: &Path, size_px: u32) -> Option<IconPixels> {
-    let _com = ComGuard::new();
-    let generic = |is_dir| icon_for_ext(&extension_of(path), is_dir, size_px);
-    if is_remote(path) {
-        return generic(false);
-    }
-    let Ok(meta) = std::fs::symlink_metadata(path) else { return generic(false) };
-    let is_dir = meta.file_attributes() & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
-    if is_offline_attributes(meta.file_attributes())
-        || meta.file_type().is_symlink()
-        || (extension_of(path) == "lnk" && shortcut_is_remote(path))
-    {
-        return generic(is_dir);
-    }
-    factory_icon(&path.to_string_lossy(), size_px).or_else(|| generic(is_dir))
+/// File types whose icon is part of the file, so reading it opens nothing else.
+fn carries_icon(ext: &str) -> bool {
+    matches!(ext, "exe" | "scr" | "ico" | "cur")
 }
 
+/// Metadata of `path` if opening it stays on this computer and downloads nothing: absolute, on a
+/// drive that is present and not remote, and no link on the way leads elsewhere. UNC and device
+/// paths are rejected before anything is touched.
+fn local_metadata(path: &Path) -> Option<std::fs::Metadata> {
+    local_walk(path, 0)
+}
+
+fn local_walk(path: &Path, depth: u32) -> Option<std::fs::Metadata> {
+    // 0 is an unknown drive, 1 a letter with nothing behind it.
+    let local = drive_type(path).is_some_and(|t| t > 1 && t != DRIVE_REMOTE);
+    if depth > 8 || !path.is_absolute() || !local {
+        return None;
+    }
+    let parts: Vec<Component> = path.components().collect();
+    let mut current = PathBuf::new();
+    let mut last = None;
+    for (i, part) in parts.iter().enumerate() {
+        match part {
+            Component::Prefix(_) => {
+                current.push(part);
+                continue;
+            }
+            // Windows removes these from the text before following any link.
+            Component::CurDir => continue,
+            Component::ParentDir => {
+                current.pop();
+                continue;
+            }
+            _ => current.push(part),
+        }
+        let meta = std::fs::symlink_metadata(&current).ok()?;
+        if is_offline_attributes(meta.file_attributes()) {
+            return None;
+        }
+        if meta.file_type().is_symlink() {
+            let mut target = current.parent()?.join(std::fs::read_link(&current).ok()?);
+            target.extend(&parts[i + 1..]);
+            return local_walk(&target, depth + 1);
+        }
+        last = Some(meta);
+    }
+    last
+}
+
+/// What to draw for a shortcut.
+#[derive(Debug, PartialEq, Eq)]
+enum Source {
+    /// The icon of the shortcut's own type.
+    Generic,
+    /// An icon read from a checked local file.
+    File(PathBuf, i32),
+    /// The type icon of the target.
+    Type { ext: String, is_dir: bool },
+}
+
+fn expand_environment(text: &str) -> Option<String> {
+    let source = wide(text);
+    let mut buf = [0u16; 2048];
+    // SAFETY: source is NUL terminated; the output length is passed with the buffer.
+    let n = unsafe { ExpandEnvironmentStringsW(PCWSTR(source.as_ptr()), Some(&mut buf)) } as usize;
+    (n > 0 && n <= buf.len()).then(|| from_wide(&buf).to_string_lossy().into_owned())
+}
+
+/// Decides from the target and icon location stored in a shortcut. Either one leading away from
+/// this computer, relative or unreadable means the generic icon.
+fn shortcut_source(target: &str, icon: &str, index: i32) -> Source {
+    let (Some(target), Some(icon)) = (expand_environment(target), expand_environment(icon)) else {
+        return Source::Generic;
+    };
+    let target = match target.is_empty() {
+        // A shell item without a path.
+        true => None,
+        false => match local_metadata(Path::new(&target)) {
+            Some(meta) => Some((PathBuf::from(target), meta.is_dir())),
+            None => return Source::Generic,
+        },
+    };
+    if !icon.is_empty() {
+        return match local_metadata(Path::new(&icon)) {
+            Some(meta) if !meta.is_dir() => Source::File(icon.into(), index),
+            _ => Source::Generic,
+        };
+    }
+    match target {
+        None => Source::Generic,
+        Some((_, true)) => Source::Type { ext: String::new(), is_dir: true },
+        Some((path, false)) => {
+            let ext = extension_of(&path);
+            if carries_icon(&ext) {
+                Source::File(path, 0)
+            } else {
+                Source::Type { ext, is_dir: false }
+            }
+        }
+    }
+}
+
+/// Reads what a local shortcut stores, without resolving it.
+fn read_shortcut(path: &Path) -> Source {
+    let file = wide(path);
+    let (mut target, mut icon) = ([0u16; 1024], [0u16; 1024]);
+    let mut index = 0;
+    // SAFETY: COM calls on a local object; buffers outlive them.
+    let loaded = unsafe {
+        CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER).and_then(|link| {
+            link.cast::<IPersistFile>()?.Load(PCWSTR(file.as_ptr()), STGM_READ)?;
+            link.GetPath(&mut target, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32)?;
+            link.GetIconLocation(&mut icon, &mut index)
+        })
+    };
+    if loaded.is_err() {
+        return Source::Generic;
+    }
+    shortcut_source(&from_wide(&target).to_string_lossy(), &from_wide(&icon).to_string_lossy(), index)
+}
+
+/// Reads an icon resource or icon file. `file` must have passed `local_metadata`.
+fn extract_icon(file: &Path, index: i32, size_px: u32) -> Option<IconPixels> {
+    let name = wide(file);
+    let mut icon = HICON::default();
+    // SAFETY: NUL terminated name; a returned icon is owned and destroyed by take_hicon.
+    let found = unsafe {
+        SHDefExtractIconW(PCWSTR(name.as_ptr()), index, 0, Some(&mut icon), None, size_px.clamp(16, 256))
+    };
+    if found.is_err() || icon.is_invalid() {
+        return None;
+    }
+    take_hicon(icon)
+}
+
+/// The fixed icon of a user's known folder, chosen by folder id. The folder's own `desktop.ini`
+/// plays no part, and the folder is not opened.
+fn known_folder_icon(dir: &Path, size_px: u32) -> Option<IconPixels> {
+    // Resource ids in imageres.dll.
+    let known = [
+        (FOLDERID_Desktop, -183),
+        (FOLDERID_Documents, -112),
+        (FOLDERID_Downloads, -184),
+        (FOLDERID_Music, -108),
+        (FOLDERID_Pictures, -113),
+        (FOLDERID_Videos, -189),
+    ];
+    let dir = dir.to_string_lossy().to_lowercase();
+    let (_, id) = known.iter().find(|(folder, _)| {
+        // SAFETY: the returned string is owned and freed by take_pwstr.
+        unsafe { SHGetKnownFolderPath(folder, KF_FLAG_DONT_VERIFY, None) }
+            .is_ok_and(|p| take_pwstr(p).to_lowercase() == dir)
+    })?;
+    // A file of Windows itself, so no check of the path is needed.
+    extract_icon(&system_dir().join("imageres.dll"), *id, size_px)
+}
+
+/// The item's own icon where that is safe, otherwise the type icon.
+pub fn icon_for_path(path: &Path, size_px: u32) -> Option<IconPixels> {
+    let _com = ComGuard::new();
+    if let Some(icon) = known_folder_icon(path, size_px) {
+        return Some(icon);
+    }
+    let ext = extension_of(path);
+    let generic = |is_dir| icon_for_ext(&ext, is_dir, size_px);
+    let Some(meta) = local_metadata(path) else { return generic(false) };
+    if meta.is_dir() {
+        return generic(true);
+    }
+    let own = match ext.as_str() {
+        "lnk" => match read_shortcut(path) {
+            Source::Generic => None,
+            Source::File(file, index) => extract_icon(&file, index, size_px),
+            Source::Type { ext, is_dir } => icon_for_ext(&ext, is_dir, size_px),
+        },
+        e if carries_icon(e) => extract_icon(path, 0, size_px),
+        _ => None,
+    };
+    own.or_else(|| generic(false))
+}
+
+/// Applications are named by the Start menu (`shell:AppsFolder`) or by a program path; a path
+/// follows the same rule as any file.
 pub fn icon_for_app(app: &AppEntry, size_px: u32) -> Option<IconPixels> {
     let _com = ComGuard::new();
     let name = shell_name(app);
@@ -233,7 +390,7 @@ pub enum IconKey {
         is_dir: bool,
         size: u32,
     },
-    /// Programs, shortcuts, icon files and folders (which may be customised).
+    /// Programs, shortcuts, icon files and folders (which may be a known folder).
     Path {
         path: PathBuf,
         is_dir: bool,
@@ -250,7 +407,7 @@ impl IconKey {
     /// Pure: safe to call on the UI thread.
     pub fn for_file(path: &Path, is_dir: bool, size: u32) -> IconKey {
         let ext = extension_of(path);
-        if is_dir || matches!(ext.as_str(), "exe" | "lnk" | "ico" | "scr" | "cur" | "url" | "appref-ms") {
+        if is_dir || ext == "lnk" || carries_icon(&ext) {
             IconKey::Path { path: path.to_path_buf(), is_dir, size }
         } else {
             IconKey::Ext { ext, is_dir, size }
@@ -397,16 +554,14 @@ impl Drop for IconCache {
     }
 }
 
-fn has_custom_icon(dir: &Path) -> bool {
-    // Explorer only reads desktop.ini for folders marked read-only or system.
-    !is_remote(dir) && std::fs::symlink_metadata(dir).is_ok_and(|m| m.file_attributes() & 0x5 != 0)
-}
-
 /// Returns the pixels and whether another entry already holds them.
 fn load(shared: &Shared, key: &IconKey) -> (Option<Arc<IconPixels>>, bool) {
     let icon = match key {
         IconKey::Ext { ext, is_dir, size } => icon_for_ext(ext, *is_dir, *size),
-        IconKey::Path { path, is_dir: true, size } if !has_custom_icon(path) => {
+        IconKey::Path { path, is_dir: true, size } => {
+            if let Some(icon) = known_folder_icon(path, *size) {
+                return (Some(Arc::new(icon)), false);
+            }
             let generic = IconKey::Ext { ext: String::new(), is_dir: true, size: *size };
             if let Some(icon) = shared.lru.lock().get(&generic) {
                 return (Some(icon), true);
@@ -498,6 +653,144 @@ mod tests {
         }
         // Remote paths are never opened.
         assert!(icon_for_path(Path::new(r"\\no-such-host\share\x.exe"), 32).is_some());
+    }
+
+    /// A solid magenta 32x32 icon file.
+    fn magenta(at: &Path) {
+        let mut v: Vec<u8> = vec![0, 0, 1, 0, 1, 0, 32, 32, 0, 0, 1, 0, 32, 0];
+        let len = 40 + 32 * 32 * 4 + 32 * 4;
+        v.extend((len as u32).to_le_bytes());
+        v.extend(22u32.to_le_bytes());
+        for n in [40u32, 32, 64] {
+            v.extend(n.to_le_bytes());
+        }
+        v.extend([1, 0, 32, 0]);
+        v.extend([0u8; 24]);
+        for _ in 0..32 * 32 {
+            v.extend([255, 0, 255, 255]);
+        }
+        v.extend([0u8; 128]);
+        std::fs::write(at, v).expect("icon file");
+    }
+
+    fn is_magenta(i: &IconPixels) -> bool {
+        let n = i.rgba.as_chunks::<4>().0.iter().filter(|p| **p == [255, 0, 255, 255]).count();
+        n * 2 > (i.width * i.height) as usize
+    }
+
+    fn shortcut(at: &Path, target: &Path, icon: &str) {
+        let (target, icon, at) = (wide(target), wide(icon), wide(at));
+        // SAFETY: COM calls on a local object with NUL terminated strings.
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).expect("link");
+            link.SetPath(PCWSTR(target.as_ptr())).expect("target");
+            link.SetIconLocation(PCWSTR(icon.as_ptr()), 0).expect("icon");
+            link.cast::<IPersistFile>().expect("file").Save(PCWSTR(at.as_ptr()), true).expect("save");
+        }
+    }
+
+    // Only the decision is taken for these names; nothing is loaded from them.
+    const AWAY: [&str; 6] = [
+        r"\\host.invalid\s\x.ico",
+        r"//host.invalid/s/x.ico",
+        r"\\?\UNC\host.invalid\s\x.ico",
+        r"\\.\pipe\x.ico",
+        r"x.ico",
+        r"C:x.ico",
+    ];
+
+    #[test]
+    fn shortcuts_that_lead_away_are_generic() {
+        let dir = TempDir::new("lnk-rule");
+        let ico = dir.path().join("m.ico");
+        magenta(&ico);
+        let here = ico.to_string_lossy();
+        for away in AWAY {
+            assert!(local_metadata(Path::new(away)).is_none(), "{away}");
+            assert_eq!(shortcut_source(&here, away, 0), Source::Generic, "icon {away}");
+            assert_eq!(shortcut_source(away, &here, 0), Source::Generic, "target {away}");
+        }
+        assert_eq!(shortcut_source(&here, "%sf16_not_set%", 0), Source::Generic);
+        assert_eq!(shortcut_source("", "", 0), Source::Generic);
+        assert_eq!(shortcut_source("", &here, 2), Source::File(ico.clone(), 2));
+        assert_eq!(shortcut_source(&here, "", 0), Source::File(ico.clone(), 0));
+        let notepad = system_dir().join("notepad.exe");
+        assert_eq!(shortcut_source(r"%SystemRoot%\System32\notepad.exe", "", 0).file(), lower(&notepad));
+        let _com = ComGuard::new();
+        let lnk = dir.path().join("a.lnk");
+        shortcut(&lnk, &notepad, r"\\host.invalid\s\x.ico");
+        assert_eq!(read_shortcut(&lnk), Source::Generic);
+    }
+
+    fn lower(path: &Path) -> Option<PathBuf> {
+        Some(path.to_string_lossy().to_lowercase().into())
+    }
+
+    impl Source {
+        fn file(self) -> Option<PathBuf> {
+            match self {
+                // The variable's own spelling of the folder may differ in case.
+                Source::File(p, _) => lower(&p),
+                _ => None,
+            }
+        }
+    }
+
+    #[test]
+    fn only_self_contained_types_show_their_own_icon() {
+        let dir = TempDir::new("own-icon");
+        let ico = dir.path().join("m.ico");
+        magenta(&ico);
+        let own = |p: &Path| is_magenta(&icon_for_path(p, 32).expect("icon"));
+        assert!(own(&ico));
+        let _com = ComGuard::new();
+        let lnk = dir.path().join("b.lnk");
+        shortcut(&lnk, &system_dir().join("notepad.exe"), &ico.to_string_lossy());
+        assert!(own(&lnk));
+        // Each names a local icon, standing in for a remote one; none may be followed.
+        let named = ico.display();
+        for (name, body) in [
+            ("c.url", format!("[InternetShortcut]\r\nURL=https://example.invalid/\r\nIconFile={named}\r\n")),
+            (
+                "d.website",
+                format!("[InternetShortcut]\r\nURL=https://example.invalid/\r\nIconFile={named}\r\n"),
+            ),
+            ("e.scf", format!("[Shell]\r\nCommand=2\r\nIconFile={named},0\r\n")),
+            (
+                "f.library-ms",
+                format!("<libraryDescription><iconReference>{named},0</iconReference></libraryDescription>"),
+            ),
+        ] {
+            let file = dir.path().join(name);
+            std::fs::write(&file, body).expect("write");
+            assert!(!own(&file), "{name}");
+            assert!(matches!(IconKey::for_file(&file, false, 32), IconKey::Ext { .. }), "{name}");
+        }
+        let sub = dir.path().join("folder");
+        std::fs::create_dir(&sub).expect("folder");
+        std::fs::write(sub.join("desktop.ini"), format!("[.ShellClassInfo]\r\nIconResource={named},0\r\n"))
+            .expect("ini");
+        // Read-only, as Explorer marks customised folders.
+        let mut permissions = std::fs::metadata(&sub).expect("meta").permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&sub, permissions.clone()).expect("read only");
+        let shown = own(&sub);
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&sub, permissions).expect("writable");
+        assert!(!shown);
+        let exe = icon_for_path(&system_dir().join("notepad.exe"), 32).expect("exe");
+        assert_ne!(Some(exe), icon_for_ext("exe", false, 32));
+    }
+
+    #[test]
+    fn known_folders_keep_their_icon() {
+        let _com = ComGuard::new();
+        // SAFETY: the returned string is owned and freed by take_pwstr.
+        let path = unsafe { SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DONT_VERIFY, None) };
+        let downloads = PathBuf::from(take_pwstr(path.expect("downloads")));
+        assert!(known_folder_icon(&downloads, 32).is_some_and(|i| visible(&i)));
+        assert!(known_folder_icon(&downloads.join("sub"), 32).is_none());
     }
 
     #[test]

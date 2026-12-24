@@ -8,6 +8,14 @@ use serde::{Deserialize, Serialize};
 pub const QUERY_PLACEHOLDER: &str = "{query}";
 const MAX_QUERY_CHARS: usize = 1024;
 
+/// The host that an http(s) address leads to, to show where a keyword goes. Empty if there is none.
+pub fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or("", |(_, rest)| rest);
+    let authority = &rest[..rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len())];
+    // `https://google.com@evil.example` leads to evil.example.
+    authority.rsplit('@').next().unwrap_or_default()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WebKeyword {
@@ -155,6 +163,19 @@ mod tests {
 
     fn defaults() -> Vec<WebKeyword> {
         default_keywords()
+    }
+
+    #[test]
+    fn host_is_where_the_address_leads() {
+        for (url, expected) in [
+            ("https://www.google.com/search?q={query}", "www.google.com"),
+            ("https://google.com@evil.example/?q=a@b", "evil.example"),
+            ("https://evil.example?x=https://google.com/", "evil.example"),
+            ("http://localhost:8080", "localhost:8080"),
+            ("nothing", ""),
+        ] {
+            assert_eq!(host(url), expected);
+        }
     }
 
     #[test]

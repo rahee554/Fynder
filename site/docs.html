@@ -89,8 +89,8 @@ cargo run --release -p fynder</code></pre></li>
 <p>After that it follows the change journal that NTFS keeps anyway. New, renamed and deleted files show up without another scan. Drives without a journal, such as exFAT, are watched for changes instead.</p>
 <p>USB and network drives are left out until you <a href="#settings">allow them</a>.</p>
 <h3>Turbo scan</h3>
-<p>As an option, Fynder can read the NTFS file table instead of walking through the folders. Windows asks for permission, a helper reads the table and then ends. Nothing keeps running with extra rights. Because that table also lists names you may not see, Fynder checks your access before it shows a result from such a drive.</p>
-<p>Start it with “Scan now” on the Indexing page of <a href="#settings">the settings</a>.</p>
+<p>As an option, Fynder can read the NTFS file table instead of walking through the folders. Windows asks for permission, a helper reads the table and then ends. Nothing keeps running with extra rights. That table also lists names you may not see. Fynder leaves those out before it stores the index.</p>
+<p>Start it with “Scan now” on the Indexing page of <a href="#settings">the settings</a>. The button works only when the program is in a folder that needs administrator rights to change, such as Program Files. Elsewhere another program could have replaced it. A copy you built yourself does not offer it.</p>
 <h3>Rebuild or pause</h3>
 <p>Type <code>rebuild</code> in the launcher to scan again, or <code>pause</code> and <code>resume</code>. The tray menu can pause too.</p>
 </section>
@@ -127,8 +127,13 @@ cargo run --release -p fynder</code></pre></li>
 <p>For files and folders: open, show in folder, open with, run as administrator (programs), open terminal here, copy path, copy name, copy, cut, add to favorites, properties, the Windows menu, rename, and move to the Recycle Bin after a question.</p>
 </section>
 <section id="deep-search" aria-labelledby="deep-search-h"><h2 id="deep-search-h">Deep search</h2>
-<p><span class="tag">In progress</span></p>
-<p>The large result window is designed but not connected yet. Current builds do not open it. <span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span> in the launcher, a second double tap of <span class="keys"><kbd>Ctrl</kbd></span>, and the tray menu are reserved for it.</p>
+<p>A full window with a table. <span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span> in the launcher takes your search there. So does tapping <span class="keys"><kbd>Ctrl</kbd></span> twice again. The tray menu opens it empty.</p>
+<ul class="dots">
+<li>Click a column to sort by it.</li>
+<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>1</kbd></span> to <span class="keys"><kbd>9</kbd></span> picks a filter, such as Folders or Pictures.</li>
+<li>Select several rows with <span class="keys"><kbd>Shift</kbd></span> and <span class="keys"><kbd>Ctrl</kbd></span>, then press <span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span> for the actions.</li>
+<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>S</kbd></span> saves the search as a filter.</li>
+</ul>
 </section>
 <section id="syntax" aria-labelledby="syntax-h"><h2 id="syntax-h">Search syntax</h2>
 <p>Everything combines: <code>E: doc: report modified:month -draft</code> is one search. Capital letters do not matter.</p>

@@ -11,7 +11,7 @@ use search_core::matcher::{score_terms, Needle};
 use search_core::parser::{parse, ParseContext};
 use search_core::query::{Query, Scope, TermKind};
 use search_core::usage::UsageEntry;
-use search_core::{text, CancelToken, Hit};
+use search_core::{text, CancelToken, Hit, StableId};
 use std::sync::Arc;
 use windows_platform::events::{TypeHost, TypeTarget};
 use windows_platform::explorer::dialogs;
@@ -158,10 +158,9 @@ fn message(title: impl Into<String>, detail: impl Into<String>) -> Message {
     Message { title: title.into(), detail: detail.into(), warning: false }
 }
 
-/// Options for a relevance search with the user's switches and history.
-pub fn options(core: &Core, settings: &Settings, query: &Query, typed: &str, limit: usize) -> SearchOptions {
-    let folded = text::fold(typed.trim());
-    let (boosts, only) = core.with_history(|h| {
+/// The entries that `recent:` and `fav:` leave over. `None`: all.
+fn only(core: &Core, query: &Query) -> Option<Vec<StableId>> {
+    core.with_history(|h| {
         let mut only = None;
         if query.filters.recent {
             only = Some(h.usage.recent(usize::MAX, 0).iter().map(|e| e.id).collect::<Vec<_>>());
@@ -173,8 +172,14 @@ pub fn options(core: &Core, settings: &Settings, query: &Query, typed: &str, lim
                 None => favorites.iter().map(|e| e.id).collect(),
             });
         }
-        (h.usage.boosts(&folded, format::now()), only)
-    });
+        only
+    })
+}
+
+/// Options for a relevance search with the user's switches and history.
+pub fn options(core: &Core, settings: &Settings, query: &Query, typed: &str, limit: usize) -> SearchOptions {
+    let only = only(core, query);
+    let boosts = core.with_history(|h| h.usage.boosts(&text::fold(typed.trim()), format::now()));
     SearchOptions {
         limit,
         boosts,
@@ -211,8 +216,11 @@ fn files(
             Scope::Global => None,
         };
         if let Some(folder) = folder {
-            let hits = core.engine.list_folder(&folder, 200);
+            let mut hits = core.engine.list_folder(&folder, 200);
             let known = !hits.is_empty() || core.engine.lookup(&folder).is_some();
+            if !settings.search.show_hidden {
+                hits.retain(|h| h.flags & search_core::flags::HIDDEN == 0);
+            }
             let status = if known { ScopeStatus::Ok } else { ScopeStatus::NotIndexed };
             return Files { hits, status };
         }
@@ -233,7 +241,7 @@ fn files(
     Files { hits, status: found.scope }
 }
 
-fn nothing(query: &Query, status: ScopeStatus, scanning: bool) -> Message {
+pub(crate) fn nothing(query: &Query, status: ScopeStatus, scanning: bool) -> Message {
     let place = match &query.scope {
         Scope::Drive(letter) => format!("{letter}:"),
         Scope::Dir(dir) => dir.clone(),
@@ -319,7 +327,11 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
             exact.push(source_item(Source::Command, 0, item));
         }
         if let Some(hit) = web::resolve(typed, &s.web) {
-            let item = Item::new(Kind::Web { url: hit.url }, hit.title, "Opens in your browser");
+            let item = Item::new(
+                Kind::Web { url: hit.url.clone() },
+                hit.title,
+                format!("Opens {} in your browser", web::host(&hit.url)),
+            );
             exact.push(source_item(Source::Web, 0, item));
         }
     }
@@ -343,7 +355,9 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
     // Apps and commands have no folder, size or date.
     let plain = query.scope == Scope::Global
         && query.within.is_empty()
-        && search_core::Filters { app: false, ..query.filters.clone() }.is_empty();
+        && search_core::Filters { app: false, recent: false, favorite: false, ..query.filters.clone() }
+            .is_empty();
+    let marked = query.filters.recent || query.filters.favorite;
     let needles: Vec<Needle> = query
         .terms
         .iter()
@@ -351,9 +365,13 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
         .map(|t| Needle::new(&t.text))
         .collect();
     let named = !needles.is_empty() && needles.len() == query.terms.len();
-    if plain && s.search.apps && (named || query.filters.app) {
+    if plain && s.search.apps && (named || (query.terms.is_empty() && (query.filters.app || marked))) {
+        let only = only(core, &query);
         let boosts = core.with_history(|h| h.usage.boosts(&text::fold(typed), format::now()));
         for app in core.apps().iter() {
+            if only.as_ref().is_some_and(|ids| !ids.contains(&app.id)) {
+                continue;
+            }
             if let Some(score) = Core::score_app(app, &needles) {
                 let boost = boosts.iter().find(|(id, _)| *id == app.id).map_or(0, |b| b.1);
                 others.push(source_item(
@@ -364,7 +382,7 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
             }
         }
     }
-    if plain && named && !query.filters.app && typed.chars().count() >= 2 {
+    if plain && named && !query.filters.app && !marked && typed.chars().count() >= 2 {
         for b in BUILTINS {
             let usable =
                 !b.takes_name && (in_folder || b.scope == CommandScope::Any) && !disabled.contains(&b.id);
@@ -408,9 +426,9 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
                 let url = web::fill_template(&engine.url_template, typed);
                 let name = format!("Search {} for “{typed}”", engine.name);
                 items.push(Item::new(
-                    Kind::Web { url },
+                    Kind::Web { url: url.clone() },
                     name,
-                    "No matches on this PC. Opens in your browser",
+                    format!("No matches on this PC. Opens {} in your browser", web::host(&url)),
                 ));
             }
         }
@@ -419,7 +437,7 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken) -> (Ve
 }
 
 /// Parser messages start with a keyword such as `size:`; those stay as typed.
-fn sentence(text: &str) -> String {
+pub(crate) fn sentence(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(c) if !text.split_whitespace().next().is_some_and(|w| w.contains(':')) => {

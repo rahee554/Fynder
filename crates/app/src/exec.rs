@@ -277,6 +277,12 @@ pub fn shell_action(id: &str) -> Option<Action> {
 }
 
 /// Commands without a window of our own; the app handles the others before it gets here.
+/// Commands that `App::own_command` carries out.
+pub fn is_own(id: CommandId) -> bool {
+    use CommandId::*;
+    matches!(id, Options | RebuildIndex | PauseResumeIndexing | Exit)
+}
+
 fn builtin(core: &Core, id: CommandId, argument: Option<&str>, context: &Context) -> Result {
     let folder = context.folder.as_deref();
     let dir = folder.map(Path::new);

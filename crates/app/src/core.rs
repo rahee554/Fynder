@@ -2,19 +2,20 @@
 use index_engine::{index_dir, Engine, EngineEvent, VolumeState};
 use index_engine::{EngineConfig, Exclusions, VolumeInfo};
 use launcher_core::history::{self, History};
-use launcher_core::settings::{LoadNote, Settings, VolumeSetting};
+use launcher_core::settings::{Settings, VolumeSetting};
+use launcher_core::LoadNote;
 use parking_lot::{Mutex, RwLock};
 use search_core::matcher::{self, Needle};
 use search_core::{text, StableId};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 use windows_platform::events::RawHwnd;
 use windows_platform::explorer::ExplorerService;
 use windows_platform::input::{window, Controller};
-use windows_platform::ntfs::elevated::Session;
+use windows_platform::ntfs::elevated::{self, Session};
 use windows_platform::shell::apps::{self, AppEntry};
 use windows_platform::shell::icons::{IconCache, IconKey};
 use windows_platform::shell::recent;
@@ -83,7 +84,10 @@ pub struct Core {
     apps: RwLock<Arc<Vec<App>>>,
     mounted: Mutex<Vec<Mounted>>,
     /// False when the stored settings could not be read: they must not be overwritten.
-    may_save: AtomicBool,
+    may_save: bool,
+    /// What went wrong with the settings at the start.
+    start_problem: Option<&'static str>,
+    history_told: AtomicBool,
     notify: Arc<dyn Fn(Notice) + Send + Sync>,
     stopping: AtomicBool,
 }
@@ -107,7 +111,7 @@ fn priority_folders(s: &Settings) -> Vec<String> {
 /// The stored settings, and whether the file may be written again. A file that is only locked, by a
 /// backup for example, is tried again; if it stays unreadable or is damaged, nothing is remembered in
 /// this session, because the user may have turned that off.
-fn load_settings(path: &Path) -> (Settings, bool) {
+fn load_settings(path: &Path) -> (Settings, LoadNote) {
     let mut tries = 0;
     loop {
         let (mut settings, note) = Settings::load(path);
@@ -116,15 +120,11 @@ fn load_settings(path: &Path) -> (Settings, bool) {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(100));
             }
-            LoadNote::Unreadable { .. } => {
+            LoadNote::Unreadable { .. } | LoadNote::Corrupt { .. } => {
                 settings.privacy.history_enabled = false;
-                return (settings, false);
+                return (settings, note);
             }
-            LoadNote::Corrupt { .. } => {
-                settings.privacy.history_enabled = false;
-                return (settings, true);
-            }
-            _ => return (settings, true),
+            _ => return (settings, note),
         }
     }
 }
@@ -132,9 +132,22 @@ fn load_settings(path: &Path) -> (Settings, bool) {
 impl Core {
     pub fn start(data: PathBuf, notify: Arc<dyn Fn(Notice) + Send + Sync>) -> io::Result<Arc<Core>> {
         std::fs::create_dir_all(&data)?;
-        let (settings, readable) = load_settings(&data.join("settings.json"));
-        let (history, _) =
+        let (mut settings, note) = load_settings(&data.join("settings.json"));
+        // Windows decides this one: the installer or the Task Manager may have changed it.
+        settings.general.start_with_windows = window::autostart_enabled();
+        let (mut history, _) =
             history::load_history(&data.join("history.json"), settings.privacy.history_enabled);
+        let start_problem = match note {
+            LoadNote::Unreadable { .. } => {
+                Some("Another program holds the settings file. Nothing is indexed or saved until Fynder is started again.")
+            }
+            LoadNote::Corrupt { .. } => {
+                Some("The settings file was damaged and set aside. Fynder uses the defaults, with history off.")
+            }
+            _ => None,
+        };
+        // "Off" is only a guess then, and no reason to delete anything.
+        history.purge &= start_problem.is_none();
         let config = EngineConfig {
             data_dir: index_dir(&data),
             exclusions: engine_exclusions(&settings),
@@ -158,11 +171,13 @@ impl Core {
             input: OnceLock::new(),
             settings: RwLock::new(Arc::new(settings)),
             save_lock: Mutex::new(()),
+            history_dirty: AtomicBool::new(history.purge),
             history: Mutex::new(history),
-            history_dirty: AtomicBool::new(false),
             apps: RwLock::default(),
             mounted: Mutex::default(),
-            may_save: AtomicBool::new(readable),
+            may_save: !matches!(note, LoadNote::Unreadable { .. }),
+            start_problem,
+            history_told: AtomicBool::new(false),
             notify,
             stopping: AtomicBool::new(false),
         }))
@@ -193,7 +208,10 @@ impl Core {
             return (old, new);
         }
         if old.privacy != new.privacy {
-            history::apply_privacy(&mut self.history.lock(), new.privacy.history_enabled);
+            let mut h = self.history.lock();
+            history::apply_privacy(&mut h, new.privacy.history_enabled);
+            h.seen_until = format::now();
+            drop(h);
             self.history_dirty.store(true, Relaxed);
         }
         let core = self.clone();
@@ -215,7 +233,7 @@ impl Core {
     }
 
     fn save_settings(&self) {
-        if !self.may_save.load(Relaxed) {
+        if !self.may_save {
             return self.tell("Settings are not saved", "The settings file could not be read at the start.");
         }
         let _one_at_a_time = self.save_lock.lock();
@@ -248,13 +266,16 @@ impl Core {
     }
 
     fn maintain(&self) {
+        if let Some(why) = self.start_problem {
+            self.tell("The settings could not be read", why);
+        }
         let mut drives = sys::drive_mask();
         self.sync_volumes();
         let mut token = apps::watch_token();
         self.reload_apps();
         let (mut saved, mut looked) = (Instant::now(), Instant::now());
         let mut visit = Visit::default();
-        let mut opened = self.note_opened_files(0);
+        self.note_opened_files();
         while !self.stopping.load(Relaxed) {
             std::thread::park_timeout(Duration::from_secs(2));
             self.note_folder(&mut visit);
@@ -265,7 +286,7 @@ impl Core {
             }
             if looked.elapsed() > Duration::from_secs(60) {
                 looked = Instant::now();
-                opened = self.note_opened_files(opened);
+                self.note_opened_files();
                 let now = apps::watch_token();
                 if now != token {
                     token = now;
@@ -297,17 +318,24 @@ impl Core {
         }
     }
 
-    /// Takes over files and folders that Windows lists as recently used since `after`. Returns the
-    /// time of the newest one.
-    fn note_opened_files(&self, after: i64) -> i64 {
+    /// Takes over files and folders that Windows lists as recently used since the last time. What was
+    /// opened before the history was cleared, or while it was off, is never taken.
+    fn note_opened_files(&self) {
         if !self.settings().privacy.history_enabled {
-            return after;
+            self.history.lock().seen_until = format::now();
+            return;
         }
+        let after = self.history.lock().seen_until;
         let list = recent::list(after, 200);
         for r in &list {
             self.record_visit(&r.path, r.opened);
         }
-        list.iter().map(|r| r.opened).max().unwrap_or(after)
+        if let Some(newest) = list.iter().map(|r| r.opened).max() {
+            let mut h = self.history.lock();
+            // Unless it was cleared meanwhile.
+            h.seen_until = h.seen_until.max(newest);
+            self.history_dirty.store(true, Relaxed);
+        }
     }
 
     pub fn shutdown(&self) {
@@ -343,6 +371,10 @@ impl Core {
 
     /// Brings the engine's volumes in line with the drives and the settings. Blocks on the disk.
     pub fn sync_volumes(&self) {
+        // Without the settings it is not known what the user left out.
+        if !self.may_save {
+            return;
+        }
         let settings = self.settings();
         let mut found: Vec<(VolumeInfo, bool)> = fs::list_volumes().into_iter().map(|v| (v, false)).collect();
         for folder in &settings.index.extra_folders {
@@ -354,7 +386,11 @@ impl Core {
         let before: Vec<_> = mounted.iter().map(|m| (m.info.key, m.slot)).collect();
         // Gone drives stay, so that their last known content can still be found. Removed folders go.
         mounted.retain(|m| {
-            let known = !m.extra || found.iter().any(|(v, _)| v.key == m.info.key);
+            // A listed folder that can not be opened now is offline, for example a network share.
+            let listed = |f: &String| f.trim_end_matches('\\').eq_ignore_ascii_case(&m.info.root);
+            let known = !m.extra
+                || found.iter().any(|(v, _)| v.key == m.info.key)
+                || settings.index.extra_folders.iter().any(listed);
             if !known {
                 if let Some(slot) = m.slot {
                     self.engine.remove_volume(slot, true);
@@ -468,13 +504,19 @@ impl Core {
             .collect()
     }
 
+    /// Only a program that nobody but administrators can change may ask for administrator rights:
+    /// anything else could have been replaced by another program of the user.
     pub fn can_turbo(&self) -> bool {
-        !self.turbo_drives().is_empty()
+        static PROTECTED: LazyLock<bool> = LazyLock::new(elevated::exe_is_protected);
+        *PROTECTED && !self.turbo_drives().is_empty()
     }
 
     /// Reads the file tables of all local NTFS drives. Shows one UAC prompt, so only call it for a
     /// click on the button. What this user may not list is left out before it reaches the index.
     pub fn turbo_scan(self: &Arc<Self>) {
+        if !self.can_turbo() {
+            return self.tell("The turbo scan is not available", "Install Fynder for all users to use it.");
+        }
         let core = self.clone();
         self.run("turbo", move || {
             let drives = core.turbo_drives();
@@ -495,8 +537,11 @@ impl Core {
     }
 
     pub fn rebuild_all(self: &Arc<Self>) {
-        for m in self.volumes() {
-            self.rebuild(m.info.key);
+        // A rebuild would end the pause of a paused drive.
+        let paused =
+            |slot| self.engine.status().iter().any(|v| v.slot == slot && v.state == VolumeState::Paused);
+        for slot in self.volumes().iter().filter_map(|m| m.slot).filter(|&s| !paused(s)) {
+            self.engine.rebuild(slot);
         }
     }
 
@@ -602,16 +647,37 @@ impl Core {
     }
 
     pub fn clear_history(&self) {
-        history::clear_history(&mut self.history.lock());
+        {
+            let mut h = self.history.lock();
+            history::clear_history(&mut h);
+            h.seen_until = format::now();
+        }
         self.history_dirty.store(true, Relaxed);
         self.save_history();
     }
 
     fn save_history(&self) {
-        if self.history_dirty.swap(false, Relaxed) {
-            let copy = self.history.lock().clone();
-            if let Err(e) = history::save_history(&self.data.join("history.json"), &copy) {
-                self.tell("The history could not be saved", &e.to_string());
+        // Without the settings it is not known whether there may be a history.
+        if !self.may_save {
+            return;
+        }
+        // An older copy must not be written over a newer one, for example over a cleared history.
+        let _one_at_a_time = self.save_lock.lock();
+        if !self.history_dirty.swap(false, Relaxed) {
+            return;
+        }
+        let copy = self.history.lock().clone();
+        match history::save_history(&self.data.join("history.json"), &copy) {
+            Ok(()) => {
+                self.history.lock().purge &= !copy.purge;
+                self.history_told.store(false, Relaxed);
+            }
+            Err(e) => {
+                // Tried again soon, but told once.
+                self.history_dirty.store(true, Relaxed);
+                if !self.history_told.swap(true, Relaxed) {
+                    self.tell("The history could not be saved", &e.to_string());
+                }
             }
         }
     }

@@ -4,6 +4,8 @@ use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
+use super::commands::system_dir;
+
 /// A user configured command.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CustomAction {
@@ -26,18 +28,25 @@ pub struct CustomContext {
 
 /// Longest parameter string Windows accepts.
 const MAX_PARAMS: usize = 32_000;
-const BATCH_FORBIDDEN: &str = "\"%&|<>^\r\n";
+/// Interpreted by cmd even inside quotes (`" % !`, line breaks), or once a script uses the value
+/// unquoted.
+const BATCH_FORBIDDEN: &str = "\"%!&|<>^\r\n";
 const PLACEHOLDERS: [&str; 6] = ["{path}", "{paths}", "{name}", "{parent}", "{query}", "{current_folder}"];
 
 /// Appends one argument using the CommandLineToArgvW / MSVC runtime rules.
 pub(crate) fn quote_arg(arg: &[u16], out: &mut Vec<u16>) {
     const QUOTE: u16 = b'"' as u16;
-    const SLASH: u16 = b'\\' as u16;
     let plain = !arg.is_empty() && !arg.iter().any(|&c| c == QUOTE || c <= b' ' as u16);
     if plain {
         out.extend_from_slice(arg);
         return;
     }
+    quote_always(arg, out);
+}
+
+fn quote_always(arg: &[u16], out: &mut Vec<u16>) {
+    const QUOTE: u16 = b'"' as u16;
+    const SLASH: u16 = b'\\' as u16;
     out.push(QUOTE);
     let mut slashes = 0;
     for &c in arg {
@@ -140,14 +149,18 @@ fn resolve_program(program: &str) -> Result<PathBuf, String> {
     let program = program.trim();
     let p = Path::new(program);
     if p.is_absolute() {
-        return Ok(p.to_path_buf());
+        // Windows ignores trailing dots and spaces, so "x.bat." is still a batch file.
+        let p = PathBuf::from(program.trim_end_matches(['.', ' ']));
+        // Without an existing file and its extension Windows may add one, and run a batch file that
+        // was never checked as one. `symlink_metadata` also finds app execution aliases.
+        let file = p.extension().is_some() && std::fs::symlink_metadata(&p).is_ok_and(|m| !m.is_dir());
+        return file.then_some(p).ok_or_else(|| format!("program not found: {program}"));
     }
     if program.is_empty() || program.contains(['\\', '/', ':']) {
         return Err(format!("program must be a full path or a bare file name: {program:?}"));
     }
-    let system = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32"));
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let dirs = system.into_iter().chain(std::env::split_paths(&path));
+    let dirs = std::iter::once(system_dir()).chain(std::env::split_paths(&path));
     for dir in dirs.filter(|d| d.is_absolute()) {
         for ext in ["", ".exe", ".com", ".cmd", ".bat"] {
             if ext.is_empty() && p.extension().is_none() {
@@ -162,21 +175,31 @@ fn resolve_program(program: &str) -> Result<PathBuf, String> {
     Err(format!("program not found: {program}"))
 }
 
+#[derive(PartialEq)]
+enum Quoting {
+    /// The C runtime rules, quotes only where needed.
+    Normal,
+    /// A batch file: `, ; =` also separate arguments, so every one is quoted.
+    Batch,
+    /// cmd itself: as for a batch file, but plain words of the template (`/c`) stay as typed.
+    Cmd,
+}
+
 /// Programs that interpret their arguments again, where quoting alone does not protect.
-fn check_interpreter(program: &Path, template: &[String], args: &[OsString]) -> Result<(), String> {
-    // Windows ignores trailing dots and spaces, so "x.bat." is still a batch file.
+fn check_interpreter(program: &Path, template: &[String], args: &[OsString]) -> Result<Quoting, String> {
     let name = program.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    let name = name.trim_end_matches(['.', ' ']);
+    let name = name.as_str();
     let stem = name.strip_suffix(".exe").unwrap_or(name);
     let substituted = template.iter().any(|t| PLACEHOLDERS.iter().any(|p| t.contains(p)));
     if name.ends_with(".bat") || name.ends_with(".cmd") || stem == "cmd" {
         let bad = |s: &str| s.contains(|c| BATCH_FORBIDDEN.contains(c));
         let program_bad = stem != "cmd" && bad(&program.to_string_lossy());
         if program_bad || args.iter().any(|a| bad(&a.to_string_lossy())) {
-            return Err("batch files and cmd can not safely receive the characters \" % & | < > ^ \
+            return Err("batch files and cmd can not safely receive the characters \" % ! & | < > ^ \
                         or line breaks"
                 .into());
         }
+        return Ok(if stem == "cmd" { Quoting::Cmd } else { Quoting::Batch });
     } else if (stem == "powershell" || stem == "pwsh") && substituted {
         let first = template.iter().position(|t| PLACEHOLDERS.iter().any(|p| t.contains(p)));
         let file = template.iter().position(|t| t.eq_ignore_ascii_case("-file"));
@@ -188,7 +211,33 @@ fn check_interpreter(program: &Path, template: &[String], args: &[OsString]) -> 
     } else if stem == "wt" && args.iter().any(|a| a.to_string_lossy().contains(';')) {
         return Err("Windows Terminal treats ';' as a command separator".into());
     }
-    Ok(())
+    Ok(Quoting::Normal)
+}
+
+fn parameters(args: &[OsString], template: &[String], quoting: &Quoting) -> Vec<u16> {
+    if *quoting == Quoting::Normal {
+        return join_args(args);
+    }
+    let word = |a: &OsString| {
+        let a = a.to_string_lossy();
+        // Only text the user typed: no substituted value equals a template token without placeholders.
+        template.iter().any(|t| *t == a && !PLACEHOLDERS.iter().any(|p| t.contains(p)))
+            && !a.is_empty()
+            && a.chars().all(|c| c.is_ascii_alphanumeric() || r"/\:.-_".contains(c))
+    };
+    let mut out = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        if i > 0 {
+            out.push(b' ' as u16);
+        }
+        let w: Vec<u16> = arg.encode_wide().collect();
+        if *quoting == Quoting::Cmd && word(arg) {
+            out.extend(w);
+        } else {
+            quote_always(&w, &mut out);
+        }
+    }
+    out
 }
 
 pub(crate) struct Prepared {
@@ -225,8 +274,8 @@ pub(crate) fn prepare(
     if args.iter().any(|a| a.encode_wide().any(|c| c == 0)) {
         return Err("argument contains a NUL character".into());
     }
-    check_interpreter(&program, &template, &args)?;
-    let params = join_args(&args);
+    let quoting = check_interpreter(&program, &template, &args)?;
+    let params = parameters(&args, &template, &quoting);
     if params.len() > MAX_PARAMS {
         return Err("the command line is too long".into());
     }
@@ -254,6 +303,7 @@ pub fn preview_command_line(
 
 #[cfg(test)]
 mod tests {
+    use super::super::testutil::TempDir;
     use super::*;
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{LocalFree, HLOCAL};
@@ -314,12 +364,26 @@ mod tests {
         parse(&prepare(a, targets, ctx).map(|p| p.params).expect("prepare"))
     }
 
+    /// Empty files standing for programs; nothing is started.
+    fn programs(tag: &str, names: &[&str]) -> TempDir {
+        let dir = TempDir::new(tag);
+        for name in names {
+            std::fs::write(dir.path().join(name), "").expect("write");
+        }
+        dir
+    }
+
+    fn at(dir: &TempDir, name: &str) -> String {
+        dir.path().join(name).to_string_lossy().into_owned()
+    }
+
     #[test]
     fn placeholders_keep_hostile_values_as_single_arguments() {
         let targets = [PathBuf::from(r#"C:\t\a b & calc {query} %x%.txt"#), PathBuf::from(r"C:\t\-rf ; x")];
         let ctx = CustomContext { query: "\" & del *".into(), current_folder: Some(r"C:\cur dir\".into()) };
+        let dir = programs("args", &["tool.exe"]);
         let a = action(
-            r"C:\p\tool.exe",
+            &at(&dir, "tool.exe"),
             r#"{path} --name={name} "{parent}" {query} {current_folder} {paths} {nope}"#,
         );
         assert_eq!(
@@ -344,33 +408,62 @@ mod tests {
         let err = |p: &str, a: &str, t: &[PathBuf]| prepare(&action(p, a), t, &ctx).is_err();
         assert!(err("{path}", "", &t));
         assert!(err(r"C:\x\{name}.exe", "", &t));
-        assert!(err(r"C:\x\a.exe", "x{paths}", &t));
-        assert!(err(r"C:\x\a.exe", "\"unbalanced", &t));
-        assert!(err(r"C:\x\a.exe", "{path}", &[]));
-        assert!(err(r"C:\x\a.exe", "{current_folder}", &t));
+        let dir = programs("rejected", &["a.exe", "a.lnk"]);
+        let exe = at(&dir, "a.exe");
+        assert!(!err(&exe, "{path}", &t));
+        assert!(err(&exe, "x{paths}", &t));
+        assert!(err(&exe, "\"unbalanced", &t));
+        assert!(err(&exe, "{path}", &[]));
+        assert!(err(&exe, "{current_folder}", &t));
         assert!(err(r"sub\a.exe", "", &t));
         assert!(err("no-such-program-sf11", "", &t));
-        assert!(err(r"C:\x\a.lnk", "", &t));
+        assert!(err(&at(&dir, "a.lnk"), "", &t));
     }
 
     #[test]
     fn batch_and_interpreter_rules() {
         let ctx = CustomContext::default();
-        for bad in ["\"", "%", "&", "|", "<", ">", "^", "\n"] {
+        let dir =
+            programs("batch", &["run.bat", "go.CMD", "run.exe", "wt.exe", "pwsh.exe", "powershell.exe"]);
+        let cmd = system_dir().join("cmd.exe").to_string_lossy().into_owned();
+        let batch = [at(&dir, "run.bat"), at(&dir, "go.CMD"), at(&dir, "run.bat. "), cmd];
+        for bad in ["\"", "%", "!", "&", "|", "<", ">", "^", "\r", "\n"] {
             let t = [PathBuf::from(format!(r"C:\t\a{bad}b"))];
-            for program in
-                [r"C:\x\run.bat", r"C:\x\run.CMD", r"C:\x\run.cmd. ", r"C:\Windows\System32\cmd.exe"]
-            {
+            for program in &batch {
                 assert!(prepare(&action(program, "{path}"), &t, &ctx).is_err(), "{program} {bad:?}");
             }
-            assert!(prepare(&action(r"C:\x\run.exe", "{path}"), &t, &ctx).is_ok());
+            assert!(prepare(&action(&at(&dir, "run.exe"), "{path}"), &t, &ctx).is_ok());
         }
         let t = [PathBuf::from(r"C:\t\a b;c")];
-        assert!(prepare(&action(r"C:\x\run.bat", "{path}"), &t, &ctx).is_ok());
-        assert!(prepare(&action(r"C:\x\wt.exe", "-d {path}"), &t, &ctx).is_err());
-        assert!(prepare(&action(r"C:\x\pwsh.exe", "-Command {path}"), &t, &ctx).is_err());
-        assert!(prepare(&action(r"C:\x\powershell.exe", "{path}"), &t, &ctx).is_err());
-        assert!(prepare(&action(r"C:\x\powershell.exe", r"-File C:\s.ps1 {path}"), &t, &ctx).is_ok());
+        let ok = |name: &str, args: &str| prepare(&action(&at(&dir, name), args), &t, &ctx).is_ok();
+        assert!(ok("run.bat", "{path}"));
+        assert!(!ok("wt.exe", "-d {path}"));
+        assert!(!ok("pwsh.exe", "-Command {path}"));
+        assert!(!ok("powershell.exe", "{path}"));
+        assert!(ok("powershell.exe", r"-File C:\s.ps1 {path}"));
+    }
+
+    #[test]
+    fn a_batch_file_can_not_be_named_without_its_extension() {
+        let dir = programs("noext", &["run.bat", "plain"]);
+        let t = [PathBuf::from(r"C:\t\a&calc.txt")];
+        for program in ["run", "run.", "plain", "missing.exe"] {
+            let a = action(&at(&dir, program), "{path}");
+            assert!(prepare(&a, &t, &CustomContext::default()).is_err(), "{program}");
+        }
+    }
+
+    #[test]
+    fn batch_and_cmd_arguments_are_always_quoted() {
+        let dir = programs("quoted", &["run.bat", "run.exe"]);
+        let t = [PathBuf::from(r"C:\t\a,b;c=d")];
+        let line = |program: &str, template: &str| {
+            let p = prepare(&action(program, template), &t, &CustomContext::default()).map(|p| p.params);
+            String::from_utf16_lossy(&p.expect("prepare"))
+        };
+        assert_eq!(line(&at(&dir, "run.bat"), "-v {path}"), r#""-v" "C:\t\a,b;c=d""#);
+        assert_eq!(line("cmd", "/c type {path} x,y"), r#"/c type "C:\t\a,b;c=d" "x,y""#);
+        assert_eq!(line(&at(&dir, "run.exe"), "-v {path}"), r"-v C:\t\a,b;c=d");
     }
 
     #[test]
