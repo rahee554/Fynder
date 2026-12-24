@@ -6,8 +6,7 @@
 //! Only types that carry their icon inside themselves get their own icon; a shortcut's icon source is
 //! read and checked here; everything else gets the icon of its extension.
 use std::collections::{BTreeMap, HashMap};
-use std::os::windows::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parking_lot::{Condvar, Mutex};
@@ -33,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, I
 
 use super::apps::{shell_name, AppEntry};
 use super::commands::system_dir;
-use super::{drive_type, from_wide, is_offline_attributes, take_pwstr, wide, ComGuard, DRIVE_REMOTE};
+use super::{from_wide, reach, take_pwstr, wide, ComGuard, Reach};
 
 /// Top-down RGBA rows with **premultiplied** alpha (Slint: `from_rgba8_premultiplied`). The size is
 /// the nearest one Windows offers and may differ from the requested one; scale when drawing.
@@ -195,48 +194,13 @@ fn carries_icon(ext: &str) -> bool {
     matches!(ext, "exe" | "scr" | "ico" | "cur")
 }
 
-/// Metadata of `path` if opening it stays on this computer and downloads nothing: absolute, on a
-/// drive that is present and not remote, and no link on the way leads elsewhere. UNC and device
-/// paths are rejected before anything is touched.
+/// Metadata of `path` if an icon may be read from it: it stays on this computer, downloads nothing,
+/// and is the path the shell will open (the shell expands `%NAME%` once more).
 fn local_metadata(path: &Path) -> Option<std::fs::Metadata> {
-    local_walk(path, 0)
-}
-
-fn local_walk(path: &Path, depth: u32) -> Option<std::fs::Metadata> {
-    // 0 is an unknown drive, 1 a letter with nothing behind it.
-    let local = drive_type(path).is_some_and(|t| t > 1 && t != DRIVE_REMOTE);
-    if depth > 8 || !path.is_absolute() || !local {
-        return None;
+    match reach(path, true) {
+        Reach::Here(meta) => Some(meta),
+        _ => None,
     }
-    let parts: Vec<Component> = path.components().collect();
-    let mut current = PathBuf::new();
-    let mut last = None;
-    for (i, part) in parts.iter().enumerate() {
-        match part {
-            Component::Prefix(_) => {
-                current.push(part);
-                continue;
-            }
-            // Windows removes these from the text before following any link.
-            Component::CurDir => continue,
-            Component::ParentDir => {
-                current.pop();
-                continue;
-            }
-            _ => current.push(part),
-        }
-        let meta = std::fs::symlink_metadata(&current).ok()?;
-        if is_offline_attributes(meta.file_attributes()) {
-            return None;
-        }
-        if meta.file_type().is_symlink() {
-            let mut target = current.parent()?.join(std::fs::read_link(&current).ok()?);
-            target.extend(&parts[i + 1..]);
-            return local_walk(&target, depth + 1);
-        }
-        last = Some(meta);
-    }
-    last
 }
 
 /// What to draw for a shortcut.
@@ -372,7 +336,9 @@ pub fn icon_for_path(path: &Path, size_px: u32) -> Option<IconPixels> {
 }
 
 /// Applications are named by the Start menu (`shell:AppsFolder`) or by a program path; a path
-/// follows the same rule as any file.
+/// follows the same rule as any file. The exception to the rule at the top: a Start menu entry's icon
+/// is read by the shell, wherever its shortcut points. Whoever can write to the Start menu can also
+/// run programs at logon.
 pub fn icon_for_app(app: &AppEntry, size_px: u32) -> Option<IconPixels> {
     let _com = ComGuard::new();
     let name = shell_name(app);
@@ -613,7 +579,7 @@ fn run(shared: &Shared, on_ready: impl Fn(&IconKey)) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::testutil::TempDir;
+    use super::super::testutil::{junction, unassigned_drive, TempDir};
     use super::*;
 
     fn visible(icon: &IconPixels) -> bool {
@@ -724,6 +690,49 @@ mod tests {
 
     fn lower(path: &Path) -> Option<PathBuf> {
         Some(path.to_string_lossy().to_lowercase().into())
+    }
+
+    #[test]
+    fn the_checked_path_is_the_opened_path() {
+        let dir = TempDir::new("same-path");
+        // The shell would expand `%OS%` to another folder than the one checked.
+        for folder in ["%OS%", "a"] {
+            std::fs::create_dir(dir.path().join(folder)).expect("folder");
+            magenta(&dir.path().join(folder).join("x.ico"));
+        }
+        let root = dir.path().display();
+        for name in [format!(r"{root}\%OS%\x.ico"), format!(r"{root}\a \x.ico"), format!(r"{root}\a..\x.ico")]
+        {
+            assert!(local_metadata(Path::new(&name)).is_none(), "{name}");
+            assert_eq!(shortcut_source("", &name, 0), Source::Generic, "{name}");
+            assert_eq!(shortcut_source(&name, "", 0), Source::Generic, "{name}");
+        }
+        // Unset variables stay in the text after the first expansion.
+        assert_eq!(shortcut_source("", r"%sf16_not_set%\x.ico", 0), Source::Generic);
+        assert!(local_metadata(&dir.path().join(r"a\.\..\a\x.ico")).is_some());
+    }
+
+    #[test]
+    fn links_are_followed_only_to_checked_places() {
+        let dir = TempDir::new("links");
+        for folder in ["real", "%OS%", "b"] {
+            std::fs::create_dir(dir.path().join(folder)).expect("folder");
+            magenta(&dir.path().join(folder).join("x.ico"));
+        }
+        let at = |name: &str| dir.path().join(name);
+        junction(&at("near"), &at("real"));
+        assert!(local_metadata(&at(r"near\x.ico")).is_some());
+        junction(&at("percent"), &at("%OS%"));
+        assert!(local_metadata(&at(r"percent\x.ico")).is_none());
+        // `..` is removed from the text first, as Windows does: this is `b\x.ico`.
+        assert!(local_metadata(&at(r"near\..\b\x.ico")).is_some());
+        if let Some(d) = unassigned_drive() {
+            junction(&at("away"), Path::new(&format!(r"{d}:\s")));
+            junction(&at("chain"), &at("away"));
+            for name in [r"away\x.ico", r"chain\x.ico"] {
+                assert!(matches!(reach(&at(name), true), Reach::Away), "{name}");
+            }
+        }
     }
 
     impl Source {

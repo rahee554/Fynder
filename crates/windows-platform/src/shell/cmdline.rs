@@ -146,11 +146,11 @@ fn expand(token: &str, targets: &[PathBuf], ctx: &CustomContext) -> Result<OsStr
 
 /// Finds a program without ever looking in the current or working directory.
 fn resolve_program(program: &str) -> Result<PathBuf, String> {
-    let program = program.trim();
+    // Windows ignores trailing dots and spaces, so "x.bat." is still a batch file.
+    let program = program.trim().trim_end_matches(['.', ' ']);
     let p = Path::new(program);
     if p.is_absolute() {
-        // Windows ignores trailing dots and spaces, so "x.bat." is still a batch file.
-        let p = PathBuf::from(program.trim_end_matches(['.', ' ']));
+        let p = PathBuf::from(program);
         // Without an existing file and its extension Windows may add one, and run a batch file that
         // was never checked as one. `symlink_metadata` also finds app execution aliases.
         let file = p.extension().is_some() && std::fs::symlink_metadata(&p).is_ok_and(|m| !m.is_dir());
@@ -181,8 +181,55 @@ enum Quoting {
     Normal,
     /// A batch file: `, ; =` also separate arguments, so every one is quoted.
     Batch,
-    /// cmd itself: as for a batch file, but plain words of the template (`/c`) stay as typed.
+    /// cmd itself, which parses its command line again: see `cmd_parameters`.
     Cmd,
+}
+
+/// Switches that may stand before `/c` or `/k`.
+const CMD_SWITCHES: [&str; 11] =
+    ["/d", "/s", "/q", "/a", "/u", "/e:on", "/e:off", "/f:on", "/f:off", "/v:off", "/t:0a"];
+/// Commands of cmd itself that start no other program.
+const CMD_BUILTINS: [&str; 16] = [
+    "assoc", "cd", "chdir", "copy", "date", "del", "dir", "echo", "erase", "md", "mkdir", "move", "ren",
+    "rename", "type", "ver",
+];
+
+fn has_placeholder(token: &str) -> bool {
+    PLACEHOLDERS.iter().any(|p| token.contains(p))
+}
+
+/// True when every placeholder is an argument of a script named with `-File`. Anything PowerShell
+/// could read as code before that (`-Command` in any spelling, a bare word) is refused.
+fn only_script_arguments(template: &[String]) -> bool {
+    let Some(first) = template.iter().position(|t| has_placeholder(t)) else { return true };
+    let mut i = 0;
+    while let Some(token) = template.get(i) {
+        // PowerShell takes `/` and the typographic dashes as well.
+        let name = token.trim_start_matches(['-', '/', '\u{2013}', '\u{2014}', '\u{2015}']).to_lowercase();
+        if name.len() == token.len() {
+            return false;
+        }
+        // PowerShell accepts any unambiguous start of a switch name.
+        let is = |full: &str, min: usize| name.len() >= min && full.starts_with(&name);
+        if is("file", 1) {
+            // The script itself is typed by the user, never substituted.
+            return i + 1 < first;
+        }
+        if is("noprofile", 3)
+            || is("noninteractive", 4)
+            || is("nologo", 3)
+            || is("noexit", 3)
+            || is("sta", 3)
+            || is("mta", 3)
+        {
+            i += 1;
+        } else if name == "ep" || is("executionpolicy", 2) || is("windowstyle", 1) {
+            i += 2;
+        } else {
+            return false;
+        }
+    }
+    false
 }
 
 /// Programs that interpret their arguments again, where quoting alone does not protect.
@@ -190,7 +237,7 @@ fn check_interpreter(program: &Path, template: &[String], args: &[OsString]) -> 
     let name = program.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let name = name.as_str();
     let stem = name.strip_suffix(".exe").unwrap_or(name);
-    let substituted = template.iter().any(|t| PLACEHOLDERS.iter().any(|p| t.contains(p)));
+    let substituted = template.iter().any(|t| has_placeholder(t));
     if name.ends_with(".bat") || name.ends_with(".cmd") || stem == "cmd" {
         let bad = |s: &str| s.contains(|c| BATCH_FORBIDDEN.contains(c));
         let program_bad = stem != "cmd" && bad(&program.to_string_lossy());
@@ -199,45 +246,89 @@ fn check_interpreter(program: &Path, template: &[String], args: &[OsString]) -> 
                         or line breaks"
                 .into());
         }
-        return Ok(if stem == "cmd" { Quoting::Cmd } else { Quoting::Batch });
-    } else if (stem == "powershell" || stem == "pwsh") && substituted {
-        let first = template.iter().position(|t| PLACEHOLDERS.iter().any(|p| t.contains(p)));
-        let file = template.iter().position(|t| t.eq_ignore_ascii_case("-file"));
-        if !matches!((file, first), (Some(f), Some(p)) if f + 1 < p) {
-            return Err("PowerShell placeholders are only allowed as script arguments after -File \
-                        <script>"
-                .into());
+        if stem != "cmd" {
+            return Ok(Quoting::Batch);
         }
+        // PowerShell would read the value as code whatever cmd quoted.
+        let shell = |t: &String| {
+            let t = t.to_lowercase();
+            t.contains("powershell") || t.contains("pwsh")
+        };
+        if substituted && template.iter().any(shell) {
+            return Err("run PowerShell directly, not through cmd, to pass it the selection".into());
+        }
+        return Ok(Quoting::Cmd);
+    } else if (stem == "powershell" || stem == "pwsh") && !only_script_arguments(template) {
+        return Err(
+            "PowerShell placeholders are only allowed as script arguments after -File <script>".into()
+        );
     } else if stem == "wt" && args.iter().any(|a| a.to_string_lossy().contains(';')) {
         return Err("Windows Terminal treats ';' as a command separator".into());
     }
     Ok(Quoting::Normal)
 }
 
-fn parameters(args: &[OsString], template: &[String], quoting: &Quoting) -> Vec<u16> {
-    if *quoting == Quoting::Normal {
-        return join_args(args);
-    }
-    let word = |a: &OsString| {
-        let a = a.to_string_lossy();
-        // Only text the user typed: no substituted value equals a template token without placeholders.
-        template.iter().any(|t| *t == a && !PLACEHOLDERS.iter().any(|p| t.contains(p)))
-            && !a.is_empty()
-            && a.chars().all(|c| c.is_ascii_alphanumeric() || r"/\:.-_".contains(c))
-    };
-    let mut out = Vec::new();
-    for (i, arg) in args.iter().enumerate() {
-        if i > 0 {
+/// Text the user typed that cmd reads as one word, so it may stay as it is (`/q`, `x.txt`).
+fn is_plain_word(arg: &OsString, template: &[String]) -> bool {
+    let a = arg.to_string_lossy();
+    !a.is_empty()
+        && !has_placeholder(&a)
+        && template.iter().any(|t| *t == a)
+        && a.chars().all(|c| c.is_ascii_alphanumeric() || r"/\:.-_".contains(c))
+}
+
+fn push_quoted(args: &[OsString], template: &[String], keep_words: bool, out: &mut Vec<u16>) {
+    for arg in args {
+        if !out.is_empty() {
             out.push(b' ' as u16);
         }
         let w: Vec<u16> = arg.encode_wide().collect();
-        if *quoting == Quoting::Cmd && word(arg) {
+        if keep_words && is_plain_word(arg, template) {
             out.extend(w);
         } else {
-            quote_always(&w, &mut out);
+            quote_always(&w, out);
         }
     }
-    out
+}
+
+/// `<switches> /d /s /c "<command> <arguments>"`. With `/s`, cmd removes exactly the added pair of
+/// quotes. The command is a built-in or a program found on PATH here: cmd itself would look in the
+/// working folder first, which is usually the folder of the selected file.
+fn cmd_parameters(template: &[String], args: &[OsString]) -> Result<Vec<u16>, String> {
+    let is = |t: &str, list: &[&str]| list.iter().any(|x| t.eq_ignore_ascii_case(x));
+    let run = template.iter().position(|t| is(t, &["/c", "/k", "/r"]));
+    let head = &template[..run.unwrap_or(template.len())];
+    if !head.iter().all(|t| is(t, &CMD_SWITCHES)) {
+        return Err("cmd needs /c or /k before the command".into());
+    }
+    let mut out = join_args(head);
+    let Some(run) = run else { return Ok(out) };
+    let added = ["/d", "/s"].into_iter().filter(|s| !head.iter().any(|t| t.eq_ignore_ascii_case(s)));
+    for switch in added.chain([template[run].as_str()]) {
+        if !out.is_empty() {
+            out.push(b' ' as u16);
+        }
+        out.extend(switch.encode_utf16());
+    }
+    let Some(command) = template.get(run + 1) else { return Ok(out) };
+    if has_placeholder(command) {
+        return Err("the command after /c can not be a placeholder".into());
+    }
+    let mut line: Vec<u16> = Vec::new();
+    if is(command, &CMD_BUILTINS) {
+        line.extend(command.encode_utf16());
+    } else {
+        let program = resolve_program(command)?;
+        if program.to_string_lossy().contains(|c| BATCH_FORBIDDEN.contains(c)) {
+            return Err(format!("cmd can not safely run {}", program.display()));
+        }
+        quote_always(&program.as_os_str().encode_wide().collect::<Vec<_>>(), &mut line);
+    }
+    push_quoted(&args[run + 2..], template, true, &mut line);
+    out.extend(" \"".encode_utf16());
+    out.extend(line);
+    out.push(b'"' as u16);
+    Ok(out)
 }
 
 pub(crate) struct Prepared {
@@ -275,7 +366,15 @@ pub(crate) fn prepare(
         return Err("argument contains a NUL character".into());
     }
     let quoting = check_interpreter(&program, &template, &args)?;
-    let params = parameters(&args, &template, &quoting);
+    let params = match quoting {
+        Quoting::Normal => join_args(&args),
+        Quoting::Batch => {
+            let mut out = Vec::new();
+            push_quoted(&args, &template, false, &mut out);
+            out
+        }
+        Quoting::Cmd => cmd_parameters(&template, &args)?,
+    };
     if params.len() > MAX_PARAMS {
         return Err("the command line is too long".into());
     }
@@ -462,8 +561,82 @@ mod tests {
             String::from_utf16_lossy(&p.expect("prepare"))
         };
         assert_eq!(line(&at(&dir, "run.bat"), "-v {path}"), r#""-v" "C:\t\a,b;c=d""#);
-        assert_eq!(line("cmd", "/c type {path} x,y"), r#"/c type "C:\t\a,b;c=d" "x,y""#);
+        assert_eq!(line("cmd", "/c type {path} x,y"), r#"/d /s /c "type "C:\t\a,b;c=d" "x,y"""#);
         assert_eq!(line(&at(&dir, "run.exe"), "-v {path}"), r"-v C:\t\a,b;c=d");
+    }
+
+    #[test]
+    fn powershell_values_are_never_code() {
+        let dir = programs("pwsh", &["powershell.exe", "pwsh.exe"]);
+        let t = [PathBuf::from(r"C:\t\a;calc")];
+        let ok = |program: &str, args: &str| {
+            prepare(&action(&at(&dir, program), args), &t, &CustomContext::default()).is_ok()
+        };
+        for bad in [
+            "-Command {path}",
+            "-c {path}",
+            "/c {path}",
+            "--command {path}",
+            "-Com dir {path}",
+            "-EncodedCommand {path}",
+            "-e {path}",
+            "-ec {path}",
+            "-Command Get-ChildItem -File -Path {path}",
+            "Get-ChildItem -File -Path {path}",
+            "-ExecutionPolicy {path} -File C:\\s.ps1",
+            "-File {path}",
+            "{path}",
+        ] {
+            assert!(!ok("powershell.exe", bad), "{bad}");
+            assert!(!ok("pwsh.exe", bad), "{bad}");
+        }
+        assert!(ok("pwsh.exe", r"-NoProfile -ep Bypass -w Hidden -File C:\s.ps1 -Path {path}"));
+        assert!(ok("powershell.exe", r"-nop -noni -ExecutionPolicy RemoteSigned -f C:\s.ps1 {path}"));
+        // Without a placeholder the line is the user's own.
+        assert!(ok("powershell.exe", "-Command Get-Date"));
+    }
+
+    #[test]
+    fn cmd_runs_only_what_was_resolved() {
+        let dir = programs("cmd", &["my tool.exe"]);
+        let t = [PathBuf::from(r"C:\t\a b.mp4")];
+        let line = |args: &str| {
+            let p = prepare(&action("cmd", args), &t, &CustomContext::default());
+            p.map(|p| String::from_utf16_lossy(&p.params))
+        };
+        let system = system_dir().display().to_string().to_lowercase();
+        let found = line("/c where {path}").expect("found on PATH").to_lowercase();
+        assert_eq!(found, format!(r#"/d /s /c ""{system}\where.exe" "c:\t\a b.mp4"""#));
+        // A program with a space in its path keeps its quotes inside the added pair.
+        let tool = at(&dir, "my tool.exe");
+        assert_eq!(
+            line(&format!(r#"/q /k "{tool}" -i {{path}}"#)).expect("full path"),
+            format!(r#"/q /d /s /k ""{tool}" -i "C:\t\a b.mp4"""#)
+        );
+        for bad in [
+            "/c no-such-program-sf16 {path}",
+            r"/c .\where.exe {path}",
+            "/c call where {path}",
+            "/c start where {path}",
+            "/c {path}",
+            "/cwhere {path}",
+            "/v:on /c echo {path}",
+            "{path}",
+            "/c powershell -Command {path}",
+            r#"/c "where /q" {path}"#,
+        ] {
+            assert!(line(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn bare_names_lose_trailing_dots_before_the_rules() {
+        for name in ["cmd.exe.", "cmd.. ", "cmd.exe . "] {
+            let p = resolve_program(name).expect(name);
+            assert!(p.to_string_lossy().to_lowercase().ends_with(r"\cmd.exe"), "{p:?}");
+            let t = [PathBuf::from(r"C:\t\a&b")];
+            assert!(prepare(&action(name, "/c echo {path}"), &t, &CustomContext::default()).is_err());
+        }
     }
 
     #[test]

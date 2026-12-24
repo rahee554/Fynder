@@ -141,28 +141,76 @@ pub(crate) fn is_offline_attributes(attributes: u32) -> bool {
     attributes & (ATTR_OFFLINE | ATTR_RECALL_ON_OPEN | ATTR_RECALL_ON_DATA_ACCESS) != 0
 }
 
-/// True when reading the file's content could use the network: remote, cloud placeholder, a link
-/// that leads to one of those, or not inspectable.
-pub(crate) fn needs_network(path: &Path) -> bool {
-    let mut current = path.to_path_buf();
-    for _ in 0..8 {
-        if is_remote(&current) {
-            return true;
-        }
-        let Ok(meta) = std::fs::symlink_metadata(&current) else { return true };
-        if is_offline_attributes(meta.file_attributes()) {
-            return true;
-        }
-        if !meta.file_type().is_symlink() {
-            return false;
-        }
-        let Ok(target) = std::fs::read_link(&current) else { return true };
-        current = match current.parent() {
-            Some(parent) => parent.join(target),
-            None => target,
-        };
+/// Where opening a path leads, found without leaving this computer.
+#[derive(Debug)]
+pub(crate) enum Reach {
+    /// A local file or folder, links followed.
+    Here(std::fs::Metadata),
+    /// A cloud item whose content is not here. The metadata is that of the item itself, and absent
+    /// when a folder on the way is not here either.
+    Cloud(Option<std::fs::Metadata>),
+    /// Remote, a device, an unknown drive, a link to one of those, or a name Windows would change.
+    Away,
+    /// Nothing there, or not inspectable.
+    Missing,
+}
+
+/// Walks `path` one component at a time, so that no link is followed before its target was checked.
+/// `expands` is for callers that hand the text to a function which expands `%NAME%` itself.
+pub(crate) fn reach(path: &Path, expands: bool) -> Reach {
+    walk(path, expands, 0)
+}
+
+fn walk(path: &Path, expands: bool, depth: u32) -> Reach {
+    // 0 is an unknown drive, 1 a letter with nothing behind it.
+    let local = drive_type(path).is_some_and(|t| t > 1 && t != DRIVE_REMOTE);
+    if depth > 8
+        || !path.is_absolute()
+        || !local
+        || (expands && path.as_os_str().to_string_lossy().contains('%'))
+    {
+        return Reach::Away;
     }
-    true
+    // `.` and `..` go first: Windows removes them from the text before it follows any link.
+    let mut parts: Vec<Component> = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(parts.last(), Some(Component::Normal(_))) {
+                    parts.pop();
+                }
+            }
+            // Windows trims these from the end of a path but not from the middle, so the name
+            // checked here would not be the one opened later.
+            Component::Normal(n) if matches!(n.encode_wide().last(), Some(0x20 | 0x2E)) => {
+                return Reach::Away;
+            }
+            _ => parts.push(part),
+        }
+    }
+    let mut current = std::path::PathBuf::new();
+    let mut last = None;
+    for (i, part) in parts.iter().enumerate() {
+        current.push(part);
+        if matches!(part, Component::Prefix(_)) {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(&current) else { return Reach::Missing };
+        if is_offline_attributes(meta.file_attributes()) {
+            return Reach::Cloud((i + 1 == parts.len()).then_some(meta));
+        }
+        if meta.file_type().is_symlink() {
+            let (Some(parent), Ok(link)) = (current.parent(), std::fs::read_link(&current)) else {
+                return Reach::Away;
+            };
+            let mut target = parent.join(link);
+            target.extend(&parts[i + 1..]);
+            return walk(&target, expands, depth + 1);
+        }
+        last = Some(meta);
+    }
+    last.map_or(Reach::Missing, Reach::Here)
 }
 
 #[cfg(test)]
@@ -188,5 +236,59 @@ pub(crate) mod testutil {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// A drive letter with nothing behind it: stands for "somewhere else" without any network.
+    pub fn unassigned_drive() -> Option<char> {
+        ('D'..='Z').rev().find(|d| super::drive_type(Path::new(&format!(r"{d}:\x"))) == Some(1))
+    }
+
+    /// A folder link any user may create. The target is only stored, never opened.
+    pub fn junction(at: &Path, target: &Path) {
+        use std::os::windows::ffi::OsStrExt;
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::io::AsRawHandle;
+        const BACKUP_SEMANTICS_AND_OPEN_REPARSE_POINT: u32 = 0x0220_0000;
+        const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+        const MOUNT_POINT: u32 = 0xA000_0003;
+
+        std::fs::create_dir(at).expect("junction folder");
+        let print: Vec<u16> = target.as_os_str().encode_wide().collect();
+        let substitute: Vec<u16> = r"\??\".encode_utf16().chain(print.iter().copied()).collect();
+        let (s, p) = (substitute.len() as u16 * 2, print.len() as u16 * 2);
+        let mut data = MOUNT_POINT.to_le_bytes().to_vec();
+        // Data length, reserved, then offset and length of both names.
+        for v in [8 + s + 2 + p + 2, 0, 0, s, s + 2, p] {
+            data.extend(v.to_le_bytes());
+        }
+        for c in substitute.iter().chain(&[0]).chain(&print).chain(&[0]) {
+            data.extend(c.to_le_bytes());
+        }
+        let folder = std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(BACKUP_SEMANTICS_AND_OPEN_REPARSE_POINT)
+            .open(at)
+            .expect("open folder");
+        // SAFETY: the handle is open and the input buffer has the length passed.
+        unsafe {
+            windows::Win32::System::IO::DeviceIoControl(
+                windows::Win32::Foundation::HANDLE(folder.as_raw_handle()),
+                FSCTL_SET_REPARSE_POINT,
+                Some(data.as_ptr().cast()),
+                data.len() as u32,
+                None,
+                0,
+                None,
+                None,
+            )
+        }
+        .expect("set junction");
+    }
+
+    /// False when Windows does not let this user create symbolic links.
+    pub fn file_link(at: &Path, target: &Path) -> bool {
+        std::os::windows::fs::symlink_file(target, at)
+            .map_err(|e| println!("skipped, no symbolic links: {e}"))
+            .is_ok()
     }
 }

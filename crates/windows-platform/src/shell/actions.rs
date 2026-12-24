@@ -649,7 +649,8 @@ fn create_shortcut(target: &Path, is_dir: bool) -> Result<PathBuf, ActionError> 
 
 /// Program and parameters of the preferred terminal in `dir`.
 fn terminal_command(dir: &Path, admin: bool, wt: Option<PathBuf>, system: &Path) -> (PathBuf, Vec<u16>) {
-    if let Some(wt) = wt {
+    // `wt.exe` lives in the user's own folder, so it is never the program that gets elevated.
+    if let Some(wt) = wt.filter(|_| !admin) {
         // Windows Terminal splits its command line at ';'.
         let dir = std::ffi::OsString::from_wide(
             &dir.as_os_str()
@@ -816,6 +817,8 @@ mod tests {
         let text = |p: Vec<u16>| String::from_utf16_lossy(&p);
         let (p, a) = terminal_command(Path::new(r"C:\a;calc"), false, Some("wt.exe".into()), &system);
         assert_eq!((p, text(a)), (PathBuf::from("wt.exe"), r"-d C:\a\;calc".to_string()));
+        let (p, _) = terminal_command(Path::new(r"C:\a"), true, Some("wt.exe".into()), &system);
+        assert!(p.starts_with(&system), "{p:?}");
         let (p, a) = terminal_command(Path::new(r"C:\x'; calc; '"), true, None, &system);
         assert!(p.ends_with("powershell.exe"));
         assert!(text(a).ends_with(r#""Set-Location -LiteralPath 'C:\x''; calc; '''""#));
