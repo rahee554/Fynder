@@ -25,6 +25,8 @@ const DRIVES: &str = "Drives";
 const RECENT: &str = "Recent folders";
 const MAX_RECENT: usize = 8;
 const MAX_FAVORITES: usize = 50;
+/// In characters.
+const MAX_LABEL: usize = 24;
 
 // ---- free space -------------------------------------------------------------------------------
 
@@ -143,6 +145,9 @@ fn drive_item(drive: &Mounted, space: Option<Space>) -> Item {
         "" => "Local disk",
         label => label,
     };
+    // The letter behind it has to stay visible in the narrow bar.
+    let short = label.char_indices().nth(MAX_LABEL).map(|(end, _)| format!("{}…", label[..end].trim_end()));
+    let label = short.as_deref().unwrap_or(label);
     let detail = match space {
         Some((free, total)) => format!("{} free of {}", format::size(free), format::size(total)),
         None => String::new(),
@@ -344,6 +349,8 @@ mod tests {
         let d = drive("D:", "Data", Some((412 * GB, 931 * GB)));
         assert_eq!((d.name.as_str(), d.detail.as_str()), ("Data (D:)", "412 GB free of 931 GB"));
         assert!(d.is_drive() && d.is_dir());
+        let long = drive("D:", "Archive 2019 to 2026, do not disconnect", None);
+        assert_eq!(long.name, "Archive 2019 to 2026, do… (D:)", "the letter stays in sight");
         assert_eq!(d.path().and_then(|p| p.to_str()), Some(r"D:\"));
         assert!(!folder(r"D:\x").is_drive());
         assert!(is_there(0b1000, "D:") && is_there(0b1000, "d:") && !is_there(0b1000, "C:"));

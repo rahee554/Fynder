@@ -287,11 +287,11 @@ pub fn places(query: &str, hit: Hit) -> Vec<ResultRow> {
     }
 }
 
-/// A PC with every letter in use, and one very long label.
+/// A PC with every letter in use, and one label as long as the app lets it be.
 pub fn many_drives(hit: Hit) -> Vec<ResultRow> {
     let drive = |l: char| {
         let label =
-            if l == 'C' { "Northwind archive 2019 to 2026, do not disconnect while copying" } else { "Data" };
+            if l == 'C' { "Northwind archive 2019 t…" } else { "Data" };
         row(RowKind::Drive, &format!("{label} ({l}:)"), "412 GB free of 1.8 TB", "", hit)
     };
     let mut rows: Vec<ResultRow> = ('A'..='Z').map(drive).collect();
