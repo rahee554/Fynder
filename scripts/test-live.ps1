@@ -8,7 +8,7 @@
 param(
     [string]$Exe = 'target\release\fynder.exe',
     [string]$Out = 'live',
-    [ValidateSet('', 'launcher', 'bar', 'dialogs', 'windows')][string]$Group = '',
+    [ValidateSet('', 'launcher', 'bar', 'dialogs', 'windows', 'places')][string]$Group = '',
     [string]$Scenario = '',
     [switch]$Child,
     [switch]$Force
@@ -23,6 +23,7 @@ $groups = [ordered]@{
     bar = 'folder', 'elsewhere', 'thispc', 'desktop'
     dialogs = 'dialog-open', 'dialog-old', 'dialog-save', 'dialog-template'
     windows = 'deep', 'settings', 'tray'
+    places = 'places-launcher', 'places-bar', 'places-dialog', 'pinyin', 'filter'
 }
 $secondsEach = 90
 $Exe = (Resolve-Path $Exe).Path
@@ -445,7 +446,11 @@ function Get-DialogName($Dialog) {
 # ---- preparation --------------------------------------------------------------------------------------
 $tree = 'C:\FynderLive'
 $files = 'Apples\aardvark.txt', 'Apples\kumquat.txt', 'Apples\zebra.txt', 'Berries\aardvark.txt', 'Berries\kumquat.txt',
-    'Berries\durianfruit one.txt', 'Berries\durianfruit two.txt', 'Berries\Lycheebox\inside lychee.txt', 'quokkanote.txt'
+    'Berries\durianfruit one.txt', 'Berries\durianfruit two.txt', 'Berries\Lycheebox\inside lychee.txt', 'quokkanote.txt',
+    'Apples\tamarind.lvl', 'Apples\tamarind.txt', 'Berries\tamarind.lvl'
+# Bei jing shui guo, "Beijing fruit". As codes, so that Windows PowerShell reads this file right.
+$chinese = -join [char[]](0x5317, 0x4EAC, 0x6C34, 0x679C)
+$files += "Berries\$chinese.txt"
 if (Test-Path $tree) { Remove-Item $tree -Recurse -Force }
 foreach ($f in $files) {
     $path = Join-Path $tree $f
@@ -462,7 +467,11 @@ $env:FYNDER_DATA = $data
 $others = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady } | ForEach-Object {
         Get-ChildItem $_.RootDirectory.FullName -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object FullName
     } | Where-Object { $_ -ne $tree })
-@{ version = 1; index = @{ exclusions = @{ paths = $others; names = @() } } } | ConvertTo-Json -Depth 5 |
+$filters = @(
+    @{ keyword = 'livelog'; exts = @('lvl'); dirs = $null; folders = @() }
+    @{ keyword = 'applelog'; exts = @('lvl'); dirs = $null; folders = @($apples) }
+)
+@{ version = 1; index = @{ exclusions = @{ paths = $others; names = @() } }; search = @{ custom_filters = $filters } } | ConvertTo-Json -Depth 5 |
     ForEach-Object { [IO.File]::WriteAllText("$data\settings.json", $_) }
 
 Get-Process fynder, ServerManager, notepad -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -838,6 +847,159 @@ function Test-Actions {
     Check 'the second action shows the file in its folder' ($names -contains "$tree\quokkanote.txt") "selected: $names"
 }
 
+# Favorites through the launcher, as a user makes them.
+function Add-Favorite([string]$Name) {
+    Open-Launcher
+    Write-Keys $Name
+    [void](Wait-Selected 'launcher' "$Name, *")
+    Press 'Ctrl+D'
+    $r = Wait-Selected 'launcher' "$Name, *, favorite*"
+    Check "Ctrl+D makes $Name a favorite" ($r.Query -eq $Name -and $r.Selected -like "$Name, *, favorite*") (Show-Read $r)
+    for ($i = 0; $i -lt 3 -and (Get-Panel 'launcher'); $i++) { Press 'Esc'; Pause-For 300 }
+}
+
+function Test-PlacesLauncher {
+    Open-Launcher
+    Write-Keys 'quokka'
+    [void](Wait-Selected 'launcher' 'quokkanote*')
+    Press 'Ctrl+B'
+    $r = Wait-Selected 'launcher' '*, Drives, * of *'
+    Check 'Ctrl+B shows the places with the drives' ($r.Query -eq '' -and $r.Rows -like '*(C:)') (Show-Read $r)
+    Press 'Ctrl+B'
+    $r = Wait-Selected 'launcher' 'quokkanote*'
+    Check 'Ctrl+B again brings the search back' ($r.Query -eq 'quokka' -and $r.Selected -like 'quokkanote*') (Show-Read $r)
+    Press 'Esc'
+    [void](Wait-NoPanel 'launcher' 1)
+    Add-Favorite 'Apples'
+    Add-Favorite 'Berries'
+
+    Open-Launcher
+    Press 'Ctrl+B'
+    $r = Wait-Selected 'launcher' 'Apples, *Favorites, 1 of *'
+    Check 'both are in the places, the first one first' ($r.Selected -like 'Apples, *Favorites, 1 of *' -and ($r.Rows[0..1] -join ' ') -eq 'Apples Berries') (Show-Read $r)
+    Press 'Alt+Down'
+    $r = Wait-Selected 'launcher' 'Apples, *Favorites, 2 of *'
+    Check 'Alt+Down moves it down' (($r.Rows[0..1] -join ' ') -eq 'Berries Apples' -and $r.Selected -like 'Apples, *, 2 of *') (Show-Read $r)
+    Press 'Alt+Up'
+    $r = Wait-Selected 'launcher' 'Apples, *Favorites, 1 of *'
+    Check 'Alt+Up moves it back' (($r.Rows[0..1] -join ' ') -eq 'Apples Berries' -and $r.Selected -like 'Apples, *, 1 of *') (Show-Read $r)
+    Press 'Alt+Down'
+    [void](Wait-Selected 'launcher' 'Apples, *Favorites, 2 of *')
+    Press 'Esc'
+    Check 'Esc leaves' (Wait-NoPanel 'launcher')
+
+    Open-Launcher
+    Press 'Ctrl+B'
+    $r = Wait-Selected 'launcher' 'Berries, *Favorites, 1 of *'
+    Check 'the order stays' ($r.Selected -like 'Berries, *Favorites, 1 of *') (Show-Read $r)
+    Press 'Enter'
+    $w = Wait-Until 15 { Get-Explorer $berries }
+    Check 'Enter on a favorite opens it in Explorer' ($w -and (Wait-NoPanel 'launcher'))
+}
+
+function Test-PlacesBar {
+    Add-Favorite 'Apples'
+    Add-Favorite 'Berries'
+    $w = Open-Explorer $apples
+    $top = [IntPtr]$w.HWND
+    # Still this window, still the only one, on this folder.
+    function Went-To([string]$Folder) {
+        $there = Wait-Until 6 { $w.Document.Folder.Self.Path -eq $Folder }
+        Pause-For 700
+        $there -and @($shell.Windows()).Count -eq 1 -and [Desk]::Front().Handle -eq $top
+    }
+    function Show-Windows { "windows: $((@($shell.Windows()) | ForEach-Object { $_.Document.Folder.Self.Path }) -join ' | '), front $([Desk]::Front())" }
+    Write-Keys 'zeb'
+    [void](Wait-Selected 'bar' 'zebra*')
+    Press 'Ctrl+B'
+    $r = Wait-Selected 'bar' 'Apples, *Favorites, 1 of *'
+    Check 'Ctrl+B in the bar shows the places' ($r.Query -eq '' -and $r.Selected -like 'Apples, *Favorites, 1 of *') (Show-Read $r)
+    Press 'Down'
+    $r = Wait-Selected 'bar' 'Berries, *Favorites, 2 of *'
+    Press 'Enter'
+    Check 'Enter on a favorite goes there in the same window' (Went-To $berries) "$(Show-Read $r), $(Show-Windows)"
+    Check 'the bar is gone' (Wait-NoPanel 'bar')
+
+    Focus-List $top
+    Write-Keys 'kum'
+    [void](Wait-Selected 'bar' 'kumquat*')
+    Press 'Ctrl+B'
+    [void](Wait-Selected 'bar' '*Favorites, 1 of *')
+    Write-Keys 'c'
+    $r = Wait-Selected 'bar' '*(C:), *Drives, 1 of *'
+    Check 'the letter of a drive puts it first' ($r.Selected -like '*(C:), *Drives, 1 of *') (Show-Read $r)
+    Press 'Enter'
+    Check 'Enter goes to the drive in the same window' (Went-To 'C:\') (Show-Windows)
+
+    Double-Ctrl
+    [void](Has-Keyboard (Wait-Panel 'launcher'))
+    Press 'Ctrl+B'
+    [void](Wait-Selected 'launcher' '*Favorites, 1 of *')
+    Write-Keys 'appl'
+    $r = Wait-Selected 'launcher' 'Apples, *Favorites, 1 of *'
+    Press 'Enter'
+    Check 'the places of the launcher act on this window too' (Went-To $apples) "$(Show-Read $r), $(Show-Windows)"
+}
+
+function Test-PlacesDialog {
+    Add-Favorite 'Apples'
+    Add-Favorite 'Berries'
+    $d = Open-Dialog 'open' $apples
+    function Went-To([string]$Folder) {
+        $there = Wait-Until 6 { (Get-DialogFolder $d) -eq $Folder }
+        Pause-For 700
+        $there -and [Desk]::Front().Handle -eq $d.Handle -and -not (Test-Path $d.Answer)
+    }
+    Focus-List $d.Handle
+    Write-Keys 'zeb'
+    [void](Wait-Selected 'bar' 'zebra*')
+    Press 'Ctrl+B'
+    [void](Wait-Selected 'bar' 'Apples, *Favorites, 1 of *')
+    Press 'Down'
+    $r = Wait-Selected 'bar' 'Berries, *Favorites, 2 of *'
+    Check 'Ctrl+B in the bar shows the favorites' ($r.Selected -like 'Berries, *Favorites, 2 of *') (Show-Read $r)
+    Press 'Enter'
+    Check 'the dialog goes there and stays open' (Went-To $berries) "now $(Get-DialogFolder $d), front $([Desk]::Front())"
+
+    # The usual way in a dialog: the name field has the keyboard, so there is no bar.
+    $edit = [Desk]::Child($d.Handle, 'Edit', 'ComboBox', 0x47C)
+    [Desk]::Click([int](($edit.Left + $edit.Right) / 2), [int](($edit.Top + $edit.Bottom) / 2), $false)
+    Pause-For 300
+    Say "        focus: $([Desk]::Focus())"
+    Open-Launcher
+    Press 'Ctrl+B'
+    $r = Wait-Selected 'launcher' 'Apples, *Favorites, 1 of *'
+    Press 'Enter'
+    Check 'the places of the launcher act on the dialog too' (Went-To $apples) "$(Show-Read $r), now $(Get-DialogFolder $d), front $([Desk]::Front())"
+    Check 'no Explorer window opened' (@($shell.Windows()).Count -eq 0)
+}
+
+function Test-Pinyin {
+    foreach ($text in 'beijingshuiguo', 'bjsg', 'beijshui') {
+        Open-Launcher
+        Press 'Ctrl+A'
+        Write-Keys $text
+        $r = Wait-Selected 'launcher' "$chinese.txt*"
+        Check "$text finds the Chinese name" ($r.Query -eq $text -and $r.Selected -like "$chinese.txt*, 1 of *") (Show-Read $r)
+    }
+    Press 'Enter'
+    $editor = Wait-Window "$chinese*"
+    Check 'Enter opens it' $editor "$editor"
+}
+
+function Test-Filter {
+    Open-Launcher
+    foreach ($case in @(@('tamarind', 3), @('livelog: tamarind', 2), @('applelog: tamarind', 1))) {
+        Press 'Ctrl+A'
+        Write-Keys $case[0]
+        $r = Wait-Selected 'launcher' "tamarind*, 1 of $($case[1])"
+        $files = @($r.Rows -like 'tamarind*')
+        $right = $files.Count -eq $case[1] -and ($case[1] -eq 3 -or -not ($files -like '*.txt'))
+        Check "$($case[0]) shows $($case[1])" ($r.Query -eq $case[0] -and $right) (Show-Read $r)
+    }
+    Check 'the filter with a folder keeps to it' ($r.Selected -like 'tamarind.lvl*Apples*') (Show-Read $r)
+}
+
 try {
     switch -Wildcard ($Scenario) {
         'open' { Test-Open }
@@ -853,6 +1015,11 @@ try {
         'deep' { Test-Deep }
         'settings' { Test-Settings }
         'tray' { Test-Tray }
+        'places-launcher' { Test-PlacesLauncher }
+        'places-bar' { Test-PlacesBar }
+        'places-dialog' { Test-PlacesDialog }
+        'pinyin' { Test-Pinyin }
+        'filter' { Test-Filter }
         default { throw "no scenario $Scenario" }
     }
 } catch {
