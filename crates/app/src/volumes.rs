@@ -64,6 +64,9 @@ impl Provider for NtfsProvider {
     fn info(&self) -> &VolumeInfo {
         self.inner.info()
     }
+    fn quiet(&mut self, checking_only: bool) {
+        self.inner.quiet(checking_only);
+    }
     fn scan(
         &mut self,
         sink: &mut dyn EntrySink,
