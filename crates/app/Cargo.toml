@@ -7,6 +7,8 @@ edition.workspace = true
 search-core.workspace = true
 index-engine.workspace = true
 launcher-core.workspace = true
+crossbeam-channel.workspace = true
+parking_lot.workspace = true
 slint = { workspace = true, features = [
     "std",
     "compat-1-2",
@@ -14,6 +16,8 @@ slint = { workspace = true, features = [
     "renderer-software",
     "raw-window-handle-06",
     "accessibility",
+    # The winit window attributes and focus events: overlays must appear without taking the focus.
+    "unstable-winit-030",
 ] }
 
 [target.'cfg(windows)'.dependencies]

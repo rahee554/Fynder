@@ -1,5 +1,11 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 slint::include_modules!();
 
-fn main() -> Result<(), slint::PlatformError> {
-    LauncherWindow::new()?.run()
-}
+mod access;
+mod core;
+mod format;
+mod item;
+mod search;
+mod volumes;
+
+fn main() {}
