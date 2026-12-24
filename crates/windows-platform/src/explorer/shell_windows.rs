@@ -1,6 +1,6 @@
 //! Explorer windows and tabs through shell COM. Runs on the `ExplorerService` worker, never in the
 //! hook.
-use super::service::{ExplorerError, Result};
+use super::service::{ExplorerError, Result, Start};
 use super::{paths, window};
 use crate::events::RawHwnd;
 use std::time::{Duration, Instant};
@@ -209,12 +209,13 @@ fn wait_until(deadline: Instant, mut done: impl FnMut() -> bool) -> bool {
     true
 }
 
-fn go(tab: &Tab, folder: &str, deadline: Instant) -> Result<NavigateMethod> {
+fn go(tab: &Tab, folder: &str, start: &Start, deadline: Instant) -> Result<NavigateMethod> {
     if tab.is_on(folder) {
         return Ok(NavigateMethod::None);
     }
     let pidl = Pidl::parse(folder)?;
     let target = pidl.filesystem_path().ok_or(ExplorerError::NotFound)?;
+    start.begin()?;
     // SAFETY: valid absolute PIDL, marshalled by the shell's proxy.
     let browsed = unsafe { tab.browser.BrowseObject(pidl.0, SBSP_SAMEBROWSER | SBSP_ABSOLUTE) };
     let method = if browsed.is_ok() {
@@ -232,10 +233,16 @@ fn go(tab: &Tab, folder: &str, deadline: Instant) -> Result<NavigateMethod> {
     }
 }
 
-pub(super) fn navigate(hwnd: RawHwnd, folder: &str, deadline: Instant) -> Result<NavigateMethod> {
+pub(super) fn navigate(
+    hwnd: RawHwnd,
+    folder: &str,
+    start: &Start,
+    deadline: Instant,
+) -> Result<NavigateMethod> {
     let folder = directory(folder)?;
     let tab = active_tab(hwnd)?;
-    let method = go(&tab, &folder, deadline)?;
+    let method = go(&tab, &folder, start, deadline)?;
+    start.begin()?;
     tab.focus();
     Ok(method)
 }
@@ -256,9 +263,10 @@ pub(super) fn selected_items(hwnd: RawHwnd) -> Result<Vec<String>> {
     selection(&active_tab(hwnd)?)
 }
 
-fn select_in(tab: &Tab, path: &str, deadline: Instant) -> Result<()> {
+fn select_in(tab: &Tab, path: &str, start: &Start, deadline: Instant) -> Result<()> {
     let pidl = Pidl::parse(path)?;
     let flags = (SVSI_SELECT.0 | SVSI_DESELECTOTHERS.0 | SVSI_ENSUREVISIBLE.0 | SVSI_FOCUSED.0) as u32;
+    start.begin()?;
     tab.focus();
     // A freshly navigated view fills asynchronously, so repeat until the selection shows it.
     let selected = wait_until(deadline, || {
@@ -288,23 +296,24 @@ fn item(path: &str) -> Result<(String, String)> {
     }
 }
 
-pub(super) fn select(hwnd: RawHwnd, path: &str, deadline: Instant) -> Result<()> {
+pub(super) fn select(hwnd: RawHwnd, path: &str, start: &Start, deadline: Instant) -> Result<()> {
     let (parent, path) = item(path)?;
     let tab = active_tab(hwnd)?;
-    go(&tab, &parent, deadline)?;
-    select_in(&tab, &path, deadline)
+    go(&tab, &parent, start, deadline)?;
+    select_in(&tab, &path, start, deadline)
 }
 
-pub(super) fn reveal(path: &str, deadline: Instant) -> Result<()> {
+pub(super) fn reveal(path: &str, start: &Start, deadline: Instant) -> Result<()> {
     let (parent, path) = item(path)?;
     let open = list()?.into_iter().find(|w| {
         visible_tab(window::hwnd(w.hwnd)) == Some(w.tab)
             && w.folder.as_deref().is_some_and(|f| paths::same(f, &parent))
     });
     if let Some(open) = open {
-        return select_in(&active_tab(open.hwnd)?, &path, deadline);
+        return select_in(&active_tab(open.hwnd)?, &path, start, deadline);
     }
     let pidl = Pidl::parse(&path)?;
+    start.begin()?;
     // SAFETY: with no child list the call selects the item `pidl` names in its parent.
     unsafe { SHOpenFolderAndSelectItems(pidl.0, None, 0)? };
     Ok(())

@@ -2,7 +2,7 @@
 //! is bounded; prefer the `ExplorerService` wrappers from the UI thread. Nothing here presses Open or
 //! Save.
 use super::paths;
-use super::service::{ExplorerError, Result};
+use super::service::{ExplorerError, Result, Start};
 use super::shell_windows::{directory, ExplorerWindow};
 use super::window::{self, Class, Node};
 use crate::events::RawHwnd;
@@ -164,12 +164,13 @@ fn held(vk: VIRTUAL_KEY) -> bool {
 }
 
 /// Sends Ctrl+L to the dialog, which turns its breadcrumb into an edit.
-fn activate_address_bar(top: HWND) -> Result<()> {
+fn activate_address_bar(top: HWND, start: &Start) -> Result<()> {
     // The user may still hold Ctrl+G or similar; wait so the chord is exactly Ctrl+L.
     let released = wait_for(Duration::from_millis(700), || {
         (![VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].into_iter().any(held)).then_some(())
     });
-    released.ok_or(ExplorerError::Timeout)?;
+    released.ok_or(ExplorerError::NotStarted)?;
+    start.begin()?;
     // SAFETY: plain window calls; UIPI makes them fail for elevated dialogs.
     let front = unsafe {
         let _ = SetForegroundWindow(top);
@@ -189,7 +190,7 @@ fn activate_address_bar(top: HWND) -> Result<()> {
 
 /// Navigates a modern file dialog through its address bar. The file name field is left as the user
 /// had it. Old-style and custom dialogs are `Unsupported`.
-pub fn navigate_dialog(hwnd: RawHwnd, folder: &str) -> Result<()> {
+pub fn navigate_dialog(hwnd: RawHwnd, folder: &str, start: &Start) -> Result<()> {
     let folder = directory(folder)?;
     let (kind, nodes) = inspect(hwnd).ok_or(ExplorerError::Unsupported)?;
     if kind != Kind::Modern {
@@ -206,7 +207,7 @@ pub fn navigate_dialog(hwnd: RawHwnd, folder: &str) -> Result<()> {
     let name_field = file_name_edit(&nodes).map(|i| window::hwnd(nodes[i].hwnd));
     let name = name_field.and_then(window::text);
 
-    activate_address_bar(top)?;
+    activate_address_bar(top, start)?;
     let edit = wait_for(Duration::from_millis(600), || focused_address_edit(top))
         .ok_or(ExplorerError::Unsupported)?;
     let holds_folder = window::set_text(edit, &folder)
@@ -233,13 +234,14 @@ pub fn navigate_dialog(hwnd: RawHwnd, folder: &str) -> Result<()> {
 
 /// Navigates to the file's folder and puts its name into the file name field. The user presses Open
 /// or Save.
-pub fn pick_file(hwnd: RawHwnd, path: &str) -> Result<()> {
+pub fn pick_file(hwnd: RawHwnd, path: &str, start: &Start) -> Result<()> {
     let (parent, leaf) = paths::split(path).ok_or(ExplorerError::NotFound)?;
     // Refuse before moving the dialog if there is nowhere to put the name.
     let (_, nodes) = inspect(hwnd).ok_or(ExplorerError::Unsupported)?;
     let field = file_name_edit(&nodes).ok_or(ExplorerError::Unsupported)?;
     let field = window::hwnd(nodes[field].hwnd);
-    navigate_dialog(hwnd, &parent)?;
+    navigate_dialog(hwnd, &parent, start)?;
+    start.begin()?;
     if window::set_text(field, &leaf) && window::text(field).is_some_and(|t| t == leaf) {
         Ok(())
     } else {
