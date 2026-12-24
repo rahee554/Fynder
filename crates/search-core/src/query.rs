@@ -61,6 +61,9 @@ impl Filters {
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Query {
     pub scope: Scope,
+    /// Extra folder restriction from custom filters, inside `scope`: only records below one of these
+    /// absolute folders match. Empty means no restriction.
+    pub within: Vec<String>,
     pub filters: Filters,
     /// ANDed, any order.
     pub terms: Vec<Term>,
@@ -79,5 +82,6 @@ impl Query {
             && self.negatives.is_empty()
             && self.filters.is_empty()
             && self.scope == Scope::Global
+            && self.within.is_empty()
     }
 }

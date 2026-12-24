@@ -5,3 +5,4 @@
 .env
 /benchmarks/results/*.json
 __pycache__/
+/.vscode/

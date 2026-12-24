@@ -1,4 +1,4 @@
 @echo off
 cd /d "%~dp0"
-cargo test --workspace
+powershell -NoProfile -ExecutionPolicy Bypass -Command ". .\scripts\env.ps1; cargo test --workspace; exit $LASTEXITCODE"
 exit /b %errorlevel%

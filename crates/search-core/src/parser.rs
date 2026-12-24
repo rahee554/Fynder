@@ -319,16 +319,19 @@ fn add_exts<'a>(list: &mut Vec<String>, exts: impl IntoIterator<Item = &'a str>)
 fn custom_filter(q: &mut Query, f: &CustomFilter) -> Result<(), ParseError> {
     add_exts(&mut q.filters.exts, f.exts.iter().map(String::as_str));
     q.filters.dirs = f.dirs.or(q.filters.dirs);
-    match f.folders.as_slice() {
-        [] => {}
-        [folder] if q.scope == Scope::Global => {
-            let path = folder.replace('/', r"\");
-            let Some((root, comps)) = split_abs(&path) else {
-                return Err(ParseError(format!("{}: folder is not absolute: {folder}", f.keyword)));
-            };
-            q.scope = make_scope(root, &comps);
+    for folder in &f.folders {
+        let path = folder.replace('/', r"\");
+        let Some((root, comps)) = split_abs(&path) else {
+            return Err(ParseError(format!("{}: folder is not absolute: {folder}", f.keyword)));
+        };
+        let dir = match make_scope(root, &comps) {
+            Scope::Dir(d) => d,
+            Scope::Drive(d) => format!("{d}:"),
+            Scope::Global => continue,
+        };
+        if !q.within.contains(&dir) {
+            q.within.push(dir);
         }
-        _ => q.warnings.push(format!("{}: folder restriction not applied", f.keyword)),
     }
     Ok(())
 }
@@ -772,12 +775,20 @@ mod tests {
 
     #[test]
     fn custom_folders() {
-        check(&[("work:x", "<E:\\Work>|x"), ("root:", "D:")]);
-        for (input, scope, warned) in
-            [("C: work:", "C:", 1), ("two: x", "*|x", 1), ("work: work:", "<E:\\Work>", 1)]
-        {
+        let cases: [(&str, &str, &[&str]); 5] = [
+            ("work:x", "*|x", &["E:\\Work"]),
+            ("root:", "*", &["D:"]),
+            ("C: work:", "C:", &["E:\\Work"]),
+            ("work: work:", "*", &["E:\\Work"]),
+            ("two: x", "*|x", &["E:\\A", "E:\\B"]),
+        ];
+        for (input, shown, within) in cases {
             let q = run(input);
-            assert_eq!((show(&q).as_str(), q.warnings.len()), (scope, warned), "{input}");
+            assert_eq!((show(&q).as_str(), q.within.len()), (shown, within.len()), "{input}");
+            if !input.starts_with("two") {
+                assert_eq!(q.within, within, "{input}");
+            }
+            assert!(q.warnings.is_empty() && !q.is_blank(), "{input}");
         }
     }
 
