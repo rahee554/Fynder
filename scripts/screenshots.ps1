@@ -95,13 +95,6 @@ function Save-Shot($bitmap, [string]$name) {
 function Save-Window([string]$name, [string]$source, [float]$scale, [bool]$dark) {
     $image = Read-Image $source
     $canvas = New-Canvas $image.Width $image.Height
-    if ($name -like 'deep-search-*') {
-        # The sample text ends in "in 6 ms". Nothing was measured, so that part is painted over.
-        $g = [Drawing.Graphics]::FromImage($image)
-        $brush = New-Object Drawing.SolidBrush $image.GetPixel(1900, 150)
-        $g.FillRectangle($brush, 1807, 130, 93, 44)
-        $g.Dispose()
-    }
     $g = [Drawing.Graphics]::FromImage($canvas)
     Add-Window $g $image 0 0 $scale $dark
     $g.Dispose(); $image.Dispose()

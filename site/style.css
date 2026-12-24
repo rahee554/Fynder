@@ -114,7 +114,7 @@ html:not(.js) .controls { display: none; }
 .r .path { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--a-dim); font-size: .8125rem; text-align: right; } .r.on .path { color: var(--a-dim-sel); }
 .none { padding: .9rem 1.1rem; color: var(--a-dim); }
 .hints { display: flex; gap: 1rem; justify-content: flex-end; padding: .3rem .9rem; border-top: 1px solid var(--a-line); background: var(--a-base); color: var(--a-dim); font-size: .75rem; white-space: nowrap; }
-.hints[hidden], .none[hidden] { display: none; }
+.hints[hidden], .none[hidden], .bar .hints { display: none; }
 .hints kbd { border: 0; padding: 0; min-width: 0; color: var(--a-text); font-size: inherit; }
 .nojs { position: absolute; inset: auto 1rem 3rem; }
 

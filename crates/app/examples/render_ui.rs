@@ -318,7 +318,7 @@ fn deep(dark: bool, scale: f32, count: usize, selected: &[usize]) -> (Stage<Deep
     s.ui.set_status(ready());
     s.ui.set_sort_column(Column::Modified);
     s.ui.set_sort_descending(true);
-    s.ui.set_summary("12,408 results in 6 ms".into());
+    s.ui.set_summary("12,408 results".into());
     s.ui.invoke_prepare();
     s.ui.invoke_set_query("report".into(), false);
     let rows = LazyRows::new(count, "report", hit_color(&s.ui), selected);

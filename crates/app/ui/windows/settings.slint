@@ -372,7 +372,9 @@ export component SettingsWindow inherits Window {
                     SwitchRow { title: "Index removable drives"; on <=> root.settings.index-removable; changed => { root.changed(); } }
                     Setting {
                         title: "Turbo scan";
-                        detail: "A much faster full scan of NTFS drives. Windows asks for permission each time.";
+                        detail: root.turbo-available
+                            ? "Reads the file tables of NTFS drives instead of every folder. Windows asks for permission each time."
+                            : "Needs Fynder installed for all users.";
                         Button { text: "Scan now"; icon: IconName.shield; enabled: root.turbo-available; clicked => { root.turbo-scan(); } }
                     }
                     Section {
