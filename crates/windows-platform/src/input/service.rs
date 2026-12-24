@@ -26,8 +26,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumChildWindows, GetForegroundWindow,
     GetMessageW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetTimer,
     SetWindowsHookExW, UnhookWindowsHookEx, UnregisterClassW, EVENT_SYSTEM_FOREGROUND, HHOOK, MSG,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CONTEXTMENU, WM_COPYDATA,
-    WM_DISPLAYCHANGE, WM_HOTKEY, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_COPYDATA,
+    WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE,
     WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
@@ -602,6 +602,10 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
             emit(PlatformEvent::SecondInstance(args));
             return LRESULT(1);
         }
+        WM_QUERYENDSESSION => return LRESULT(1),
+        // Sign-out, or an installer that asks through the Restart Manager.
+        WM_ENDSESSION if wparam.0 == 0 => {}
+        WM_ENDSESSION | WM_CLOSE => emit(PlatformEvent::Tray(TrayCommand::Exit)),
         _ => {
             if with_service(|s| s.taskbar_created) == Some(message) {
                 with_service(|s| {
