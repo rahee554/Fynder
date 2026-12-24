@@ -80,3 +80,28 @@ safe, rarely needed.
   are refused in values and in the resolved program. Not run: a real `cmd` on such a line.
 - **PowerShell:** short forms, `/`, typographic and double dashes are handled; a bare word before `-File` is
   refused; the script name can not be a placeholder.
+
+## After round 3
+Read: `92f8274` (branch `sf-13-parity`). Nothing built or started; "proved" = local probe with scratch files.
+**Closed: N1c, N4b, N6, R1, R2, R3 and the word list. No High or Medium is open here; nothing blocks a release.**
+
+- **N1c** closed. **Proved:** the shell loads icons up to 259 characters and none at 260; `reach` stops at 258.
+- **N4b** closed for batch files, `cmd` and nested `cmd` as far as the environment is inherited. Setting the
+  variable only during the start is **the right decision**: only the started program needs it, and prompts opened
+  otherwise stay normal. A custom `cmd /k` action does inherit it; there `.\build.bat` is needed. Acceptable.
+- **R1** closed for the program and the command after `/c`. **R2** closed; **proved:** a 290 character name with
+  files at every cut name was parsed unshortened, so dropping that check opens no gap for previews.
+- **R3** closed: only `Volume{guid}` is accepted and a volume that is not there is `Away`.
+- **N6** is now in docs/SECURITY.md.
+
+New, all Low, by reading:
+- **S1 `cmdline.rs` `prepare`, elevated batch and `cmd`:** they start in System32, so a relative value points there.
+  `cmd /c rd /s /q {name}` as administrator on a project folder named `config` means `System32\config`. *Fix:*
+  refuse `{name}` as an argument for elevated batch files and `cmd` (say: use `{path}`).
+- **S2 `actions.rs` RunCustom:** for elevated actions `PathOnly` has no use, but stays set while the Windows prompt is
+  open; a command prompt opened meanwhile inherits it and other batch actions wait. *Fix:* skip it for `runas`.
+- **S3 `service.rs` `tray_message`:** a taskbar that sends version 3 messages passes the icon id, not a position, in
+  `wparam`, so the menu opens at (1, 0). *Fix:* use the cursor unless the high word of `lparam` is the icon id.
+
+Tray otherwise correct: no borrow is held while the menu runs, the timer is stopped on each path, and a late newer
+message can at most open the launcher twice on the first click, which only shows it again.
