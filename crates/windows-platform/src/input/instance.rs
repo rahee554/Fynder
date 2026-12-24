@@ -1,5 +1,7 @@
 //! One instance per user session. A second start hands its arguments to the first and exits.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use windows::core::{Error, Result, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, E_FAIL, E_INVALIDARG, HANDLE, HWND, LPARAM, WPARAM,
@@ -19,6 +21,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const TAG: usize = 0x5346_4131;
 const MAX_BYTES: usize = 32 * 1024;
 const MAX_ARGS: usize = 64;
+
+static PROFILE: AtomicU64 = AtomicU64::new(0);
+
+/// Instances with different profile names run side by side. Call before `acquire`; without a call
+/// there is one instance per user.
+pub fn set_profile(name: &str) {
+    PROFILE.store(fnv(name.as_bytes()), Ordering::Relaxed);
+}
 
 /// Holds the instance mutex; keep it alive for the life of the process.
 #[derive(Debug)]
@@ -234,7 +244,7 @@ fn user_hash() -> Result<u64> {
         let sid = (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid;
         std::slice::from_raw_parts(sid.0.cast::<u8>(), GetLengthSid(sid) as usize)
     };
-    Ok(fnv(sid))
+    Ok(fnv(sid) ^ PROFILE.load(Ordering::Relaxed))
 }
 
 fn fnv(bytes: &[u8]) -> u64 {

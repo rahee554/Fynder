@@ -34,6 +34,10 @@ fn data_folder() -> Option<PathBuf> {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // A second data folder is a second, independent instance.
+    if let Some(dir) = std::env::var_os("FYNDER_DATA").filter(|d| !d.is_empty()) {
+        instance::set_profile(&dir.to_string_lossy().to_lowercase());
+    }
     let _guard = match instance::acquire(&args)? {
         instance::Instance::Primary(guard) => guard,
         instance::Instance::Forwarded => return Ok(()),

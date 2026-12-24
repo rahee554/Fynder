@@ -27,8 +27,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetMessageW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetTimer,
     SetWindowsHookExW, UnhookWindowsHookEx, UnregisterClassW, EVENT_SYSTEM_FOREGROUND, HHOOK, MSG,
     WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_COPYDATA,
-    WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY, WM_QUERYENDSESSION, WM_SETTINGCHANGE, WM_THEMECHANGED,
-    WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY, WM_LBUTTONUP, WM_QUERYENDSESSION, WM_RBUTTONUP,
+    WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 use super::hook::{self, HookState, Outbox};
@@ -41,6 +41,8 @@ const WM_APP_COMMAND: u32 = WM_APP + 1;
 pub(super) const WM_APP_DOUBLE_CTRL: u32 = WM_APP + 2;
 pub(super) const WM_APP_WATCH_MOUSE: u32 = WM_APP + 3;
 const WM_APP_TRAY: u32 = WM_APP + 4;
+
+const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 const TIMER_HEALTH: usize = 1;
 const TIMER_MOUSE: usize = 2;
@@ -622,18 +624,20 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
 }
 
 fn tray_message(window: HWND, wparam: WPARAM, lparam: LPARAM) {
-    let event = (lparam.0 & 0xFFFF) as u32;
-    if event == NIN_SELECT || event == (NIN_SELECT | NINF_KEY) {
-        emit(PlatformEvent::Tray(TrayCommand::Open));
-    } else if event == WM_CONTEXTMENU {
-        let x = i32::from(wparam.0 as u16 as i16);
-        let y = i32::from((wparam.0 >> 16) as u16 as i16);
-        let Some(status) = with_service(|s| s.tray.status) else {
-            return;
-        };
-        if let Some(command) = tray::show_menu(window, x, y, status) {
-            emit(PlatformEvent::Tray(command));
+    let Some((status, modern)) = with_service(|s| (s.tray.status, s.tray.modern)) else { return };
+    let at = match (lparam.0 & 0xFFFF) as u32 {
+        NIN_SELECT | NIN_KEYSELECT => return emit(PlatformEvent::Tray(TrayCommand::Open)),
+        // Without the newer message format there are only plain mouse messages and no position.
+        WM_LBUTTONUP if !modern => return emit(PlatformEvent::Tray(TrayCommand::Open)),
+        WM_RBUTTONUP if !modern => window::cursor(),
+        WM_CONTEXTMENU => {
+            Some((i32::from(wparam.0 as u16 as i16), i32::from((wparam.0 >> 16) as u16 as i16)))
         }
+        _ => None,
+    };
+    let Some((x, y)) = at else { return };
+    if let Some(command) = tray::show_menu(window, x, y, status) {
+        emit(PlatformEvent::Tray(command));
     }
 }
 

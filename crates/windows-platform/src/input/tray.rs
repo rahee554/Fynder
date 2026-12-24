@@ -2,23 +2,24 @@
 
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
     NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, FindWindowW, PostMessageW,
-    SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenuEx, HICON, ICONINFO, MF_SEPARATOR, MF_STRING,
-    SM_CXSMICON, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, FindWindowW, LoadImageW, PostMessageW,
+    SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenuEx, HICON, IMAGE_ICON, LR_DEFAULTCOLOR,
+    MF_SEPARATOR, MF_STRING, SM_CXSMICON, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    WM_NULL,
 };
 
 use crate::events::TrayCommand;
 
 const ICON_ID: u32 = 1;
+/// The brand icon that `crates/app/build.rs` puts into the program.
+const ICON_RESOURCE: usize = 1;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TrayStatus {
@@ -35,6 +36,8 @@ pub(super) struct Tray {
     tooltip: String,
     pub status: TrayStatus,
     pub visible: bool,
+    /// The shell sends the messages of `NOTIFYICON_VERSION_4` rather than plain mouse messages.
+    pub modern: bool,
 }
 
 impl Tray {
@@ -46,6 +49,7 @@ impl Tray {
             tooltip: "Fynder".into(),
             status: TrayStatus::Idle,
             visible: false,
+            modern: false,
         }
     }
 
@@ -80,11 +84,11 @@ impl Tray {
         data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         // SAFETY: `data` is fully initialised; the icon and strings live in it or in `self`.
         unsafe {
-            if Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
-                let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
-            } else {
+            // A busy shell may add the icon and still report a timeout.
+            if !Shell_NotifyIconW(NIM_ADD, &data).as_bool() {
                 let _ = Shell_NotifyIconW(NIM_MODIFY, &data);
             }
+            self.modern = Shell_NotifyIconW(NIM_SETVERSION, &data).as_bool();
         }
     }
 
@@ -127,10 +131,15 @@ impl Tray {
                 .unwrap_or_else(|| GetDpiForSystem());
             GetSystemMetricsForDpi(SM_CXSMICON, dpi)
         };
-        let size = usize::try_from(size).unwrap_or(16).clamp(16, 128);
-        let colour = if super::window::taskbar_dark_mode() { 0x00F2_F2F2 } else { 0x001F_1F1F };
-        if let Some(icon) = create_icon(size, &magnifier(size, colour)) {
-            let old = std::mem::replace(&mut self.icon, icon);
+        // SAFETY: reads a resource of this program; the icon is ours to destroy.
+        let icon = unsafe {
+            GetModuleHandleW(None).and_then(|module| {
+                let name = PCWSTR(ICON_RESOURCE as *const u16);
+                LoadImageW(Some(module.into()), name, IMAGE_ICON, size, size, LR_DEFAULTCOLOR)
+            })
+        };
+        if let Ok(icon) = icon {
+            let old = std::mem::replace(&mut self.icon, HICON(icon.0));
             if !old.is_invalid() {
                 // SAFETY: created by us; the shell keeps its own copy.
                 let _ = unsafe { DestroyIcon(old) };
@@ -210,82 +219,9 @@ pub(super) fn show_menu(window: HWND, x: i32, y: i32, status: TrayStatus) -> Opt
     items.get(index)?.map(|(_, command)| command)
 }
 
-/// A magnifying glass as `size` x `size` premultiplied BGRA pixels, top row first.
-fn magnifier(size: usize, rgb: u32) -> Vec<u32> {
-    let s = size as f32;
-    let (cx, cy, radius) = (0.42 * s, 0.42 * s, 0.29 * s);
-    let half = (0.065 * s).max(0.9);
-    let from = cx + radius * std::f32::consts::FRAC_1_SQRT_2;
-    let to = 0.88 * s;
-    let mut pixels = vec![0; size * size];
-    for (i, pixel) in pixels.iter_mut().enumerate() {
-        let (x, y) = ((i % size) as f32 + 0.5, (i / size) as f32 + 0.5);
-        let ring = ((x - cx).hypot(y - cy) - radius).abs() - half;
-        // The handle is a segment on the diagonal.
-        let along = ((x + y) / 2.0).clamp(from, to);
-        let handle = (x - along).hypot(y - along) - half * 1.25;
-        let alpha = (0.5 - ring.min(handle)).clamp(0.0, 1.0);
-        let premultiply = |shift: u32| ((((rgb >> shift) & 0xFF) as f32 * alpha) as u32) << shift;
-        *pixel = (((alpha * 255.0) as u32) << 24) | premultiply(16) | premultiply(8) | premultiply(0);
-    }
-    pixels
-}
-
-fn create_icon(size: usize, pixels: &[u32]) -> Option<HICON> {
-    let info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: size as i32,
-            biHeight: -(size as i32),
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut bits = std::ptr::null_mut();
-    // SAFETY: a top-down 32-bit section of size*size pixels is created, and exactly that many are
-    // copied into it. Both bitmaps are deleted once the icon has its own copy.
-    unsafe {
-        let colour = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
-        let mask_bits = vec![0u8; size.div_ceil(16) * 2 * size];
-        let mask = CreateBitmap(size as i32, size as i32, 1, 1, Some(mask_bits.as_ptr().cast()));
-        let icon = if bits.is_null() || pixels.len() != size * size {
-            None
-        } else {
-            std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u32>(), pixels.len());
-            CreateIconIndirect(&ICONINFO {
-                fIcon: true.into(),
-                hbmColor: colour,
-                hbmMask: mask,
-                ..Default::default()
-            })
-            .ok()
-        };
-        let _ = DeleteObject(colour.into());
-        let _ = DeleteObject(mask.into());
-        icon
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn icon_has_lens_hole_ring_and_handle() {
-        for size in [16, 20, 32] {
-            let p = magnifier(size, 0x00FF_FFFF);
-            let alpha =
-                |f: f32, g: f32| p[(g * size as f32) as usize * size + (f * size as f32) as usize] >> 24;
-            assert_eq!(alpha(0.42, 0.42), 0, "hole at {size}");
-            assert!(alpha(0.42, 0.15) > 128, "ring at {size}");
-            assert!(alpha(0.78, 0.78) > 128, "handle at {size}");
-            assert_eq!(alpha(0.97, 0.03), 0, "corner at {size}");
-            assert!(p.iter().all(|&c| (c & 0xFF) <= c >> 24), "premultiplied");
-        }
-    }
 
     #[test]
     fn long_text_is_cut_on_a_character_boundary() {
