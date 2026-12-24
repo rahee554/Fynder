@@ -136,19 +136,18 @@ fn bytes_of<T: Pod>(v: &[T]) -> &[u8] {
 /// Not cryptographic; detects torn or damaged files. Feeds 8 byte words into four lanes.
 pub fn checksum(mut seed: u64, data: &[u8]) -> u64 {
     const K: u64 = 0x9E37_79B9_7F4A_7C15;
-    let word = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap_or([0; 8]));
     let mix = |h: u64, w: u64| (h ^ w).wrapping_mul(K).rotate_left(29);
     let mut lanes = [seed, seed ^ 1, seed ^ 2, seed ^ 3];
-    let mut blocks = data.chunks_exact(32);
-    for b in &mut blocks {
-        for (l, w) in lanes.iter_mut().zip(b.chunks_exact(8)) {
-            *l = mix(*l, word(w));
+    let (blocks, rest) = data.as_chunks::<32>();
+    for b in blocks {
+        for (l, w) in lanes.iter_mut().zip(b.as_chunks::<8>().0) {
+            *l = mix(*l, u64::from_le_bytes(*w));
         }
     }
     for l in lanes {
         seed = mix(seed, l);
     }
-    for b in blocks.remainder() {
+    for b in rest {
         seed = mix(seed, *b as u64);
     }
     mix(seed, data.len() as u64)
@@ -234,8 +233,8 @@ impl Base {
             return Err(corrupt("too short"));
         }
         let mut words = [0u64; HEADER_WORDS];
-        for (w, b) in words.iter_mut().zip(map.chunks_exact(8)) {
-            *w = u64::from_le_bytes(b.try_into().unwrap_or([0; 8]));
+        for (w, b) in words.iter_mut().zip(map.as_chunks::<8>().0) {
+            *w = u64::from_le_bytes(*b);
         }
         if words[W_MAGIC] != MAGIC || words[W_VERSION] != VERSION {
             return Err(corrupt("unknown format"));
