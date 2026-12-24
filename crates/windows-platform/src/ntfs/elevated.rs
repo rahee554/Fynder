@@ -1,5 +1,11 @@
-//! The "turbo scan": a short lived elevated copy of our own exe reads the MFT and streams the
-//! entries back over a private named pipe. Nothing elevated stays resident.
+//! The "turbo scan": a short lived elevated copy of our own exe reads the MFTs and streams the
+//! entries back over private named pipes. One [`Session`] is one helper and one UAC prompt for any
+//! number of volumes; nothing elevated stays resident.
+//!
+//! Each volume has its own pipe (`<random base>-<letter>`, all created before the helper starts) and
+//! its own helper thread, so volumes never wait for each other. Closing a pipe end is the only
+//! signal: the helper stops that volume when the app drops its end (cancel, dropped session, app
+//! gone), and the app sees a truncated stream when the helper dies.
 //!
 //! Stream: magic and version; per entry a `u16` body length and the body (id, parent, flags,
 //! presence bits, size, modified, UTF-16 name); a zero length; then the trailer (cursor, complete,
@@ -9,10 +15,14 @@ use index_engine::provider::{Cursor, EntrySink, RawEntry, ScanOutcome};
 use search_core::cancel::CancelSource;
 use search_core::CancelToken;
 use std::ffi::c_void;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::OwnedHandle;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     LocalFree, ERROR_CANCELLED, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL, WAIT_OBJECT_0,
@@ -44,7 +54,10 @@ const FIXED: usize = 8 + 8 + 1 + 1 + 8 + 8;
 const MAX_NAME: usize = 255;
 const MAX_ENTRIES: u64 = 100_000_000;
 
-/// Command line switch the app must dispatch to [`helper_main`]: `--mft-helper <letter> <pipe>`.
+/// The helper gives up when nothing has been read from it for this long (up to twice this).
+const IDLE: Duration = Duration::from_secs(300);
+
+/// Command line switch the app must dispatch to [`helper_main`]: `--mft-helper <letters> <pipe>`.
 pub const HELPER_ARG: &str = "--mft-helper";
 
 fn invalid(what: &str) -> io::Error {
@@ -233,14 +246,54 @@ fn image_of(pid: u32) -> io::Result<String> {
     Ok(String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]).to_lowercase())
 }
 
-/// Entry point of the elevated copy of the app (see [`HELPER_ARG`]). Returns the exit code:
-/// 0 done, 2 bad arguments, 3 no pipe, 4 the pipe is not served by this program, 5 scan failed.
-pub fn helper_main(volume: char, pipe_name: &str) -> i32 {
-    if !volume.is_ascii_alphabetic() || !valid_pipe_name(pipe_name) {
+fn volume_pipe(base: &str, letter: char) -> String {
+    format!("{base}-{letter}")
+}
+
+/// `CDE`: capital drive letters, each once.
+fn valid_letters(letters: &str) -> bool {
+    !letters.is_empty()
+        && letters.bytes().all(|c| c.is_ascii_uppercase())
+        && letters.bytes().enumerate().all(|(i, c)| !letters.as_bytes()[..i].contains(&c))
+}
+
+/// Entry point of the elevated copy of the app; `args` is everything after [`HELPER_ARG`]. Call it
+/// before anything else and exit with the result: 0 done, 2 bad arguments, 3 no pipe, 4 the pipe is
+/// not served by this program, 5 a scan failed or was not read to the end, 6 idle for too long.
+pub fn helper_main(args: &[String]) -> i32 {
+    let [letters, base] = args else { return 2 };
+    if !valid_letters(letters) || !valid_pipe_name(base) {
         return 2;
     }
+    serve(letters, base, IDLE, |letter, sink, cancel| {
+        mft::scan_mft(&format!("{letter}:"), sink, &|_| {}, cancel)
+    })
+}
+
+/// Counts the writes that got through, to tell a slow reader from an absent one.
+struct Counted {
+    pipe: File,
+    writes: Arc<AtomicU64>,
+}
+
+impl Write for Counted {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        let n = self.pipe.write(b)?;
+        self.writes.fetch_add(1, Ordering::Relaxed);
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Connects to one volume's pipe and streams the scan into it. Returns the exit code.
+fn serve_volume<F>(letter: char, name: &str, writes: Arc<AtomicU64>, scan: &F) -> i32
+where
+    F: Fn(char, &mut dyn EntrySink, &CancelToken) -> io::Result<ScanOutcome>,
+{
     // SECURITY_IDENTIFICATION: whoever serves the pipe can not impersonate this elevated process.
-    let Ok(pipe) = OpenOptions::new().write(true).security_qos_flags(0x0001_0000).open(pipe_name) else {
+    let Ok(pipe) = OpenOptions::new().write(true).security_qos_flags(0x0001_0000).open(name) else {
         return 3;
     };
     let mut server = 0;
@@ -254,14 +307,56 @@ pub fn helper_main(volume: char, pipe_name: &str) -> i32 {
         (Ok(a), Ok(b)) if a == b => {}
         _ => return 4,
     }
+    let Ok(drain) = pipe.try_clone() else { return 3 };
     let stop = CancelSource::default();
     let token = stop.next();
-    let result = Encoder::new(BufWriter::with_capacity(1 << 20, pipe), &stop).and_then(|mut enc| {
-        let root = format!("{}:", volume.to_ascii_uppercase());
-        let outcome = mft::scan_mft(&root, &mut enc, &|_| {}, &token)?;
+    let out = BufWriter::with_capacity(1 << 20, Counted { pipe, writes });
+    let result = Encoder::new(out, &stop).and_then(|mut enc| {
+        let outcome = scan(letter, &mut enc, &token)?;
         enc.finish(outcome)
     });
+    // Stay connected until the app has read everything (FlushFileBuffers), so that this process does
+    // not end before the app looks at the pipe. Fails at once if the app has closed its end.
+    let _ = drain.sync_all();
     i32::from(result.is_err()) * 5
+}
+
+/// The helper: one thread per volume. Returns when all are done, or when no thread has got a write
+/// through for `idle`; the caller then exits the process, which ends the threads still blocked.
+fn serve<F>(letters: &str, base: &str, idle: Duration, scan: F) -> i32
+where
+    F: Fn(char, &mut dyn EntrySink, &CancelToken) -> io::Result<ScanOutcome> + Send + Sync + 'static,
+{
+    let scan = Arc::new(scan);
+    let writes = Arc::new(AtomicU64::new(0));
+    let (done, finished) = channel();
+    for letter in letters.chars() {
+        let (scan, writes, done) = (scan.clone(), writes.clone(), done.clone());
+        let name = volume_pipe(base, letter);
+        std::thread::spawn(move || {
+            let _ = done.send(serve_volume(letter, &name, writes, &*scan));
+        });
+    }
+    drop(done);
+    let (mut left, mut worst, mut seen) = (letters.len(), 0, 0);
+    while left > 0 {
+        match finished.recv_timeout(idle) {
+            Ok(code) => {
+                worst = worst.max(code);
+                left -= 1;
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                let now = writes.load(Ordering::Relaxed);
+                if now == seen {
+                    return 6;
+                }
+                seen = now;
+            }
+            // a thread panicked
+            Err(RecvTimeoutError::Disconnected) => return 5,
+        }
+    }
+    worst
 }
 
 /// The pipe server: one instance, local only, for this user and Administrators.
@@ -384,26 +479,69 @@ impl Read for PipeReader<'_> {
     }
 }
 
-/// Scans `volume` through an elevated helper. **Call only from an explicit user action** (a button
-/// press): it shows a UAC prompt. Refusal is `ErrorKind::PermissionDenied`; cancelling gives
-/// `complete: false`. Names are not access checked; check them before showing.
-pub fn request_scan(
-    volume: char,
-    sink: &mut dyn EntrySink,
-    progress: &dyn Fn(u64),
-    cancel: &CancelToken,
-) -> io::Result<ScanOutcome> {
-    if !volume.is_ascii_alphabetic() {
-        return Err(io::ErrorKind::InvalidInput.into());
+/// One elevated helper for the volumes named at [`Session::start`]. Dropping it ends the helper.
+pub struct Session {
+    helper: OwnedHandle,
+    /// Taken by the one [`Session::scan`] of each volume; dropping the pipe stops the helper's scan.
+    pipes: Vec<(char, Mutex<Option<OwnedHandle>>)>,
+}
+
+impl Session {
+    /// Starts the helper. **Call only from an explicit user action** (a button press): it shows one
+    /// UAC prompt and blocks until it is answered. Refusal is `ErrorKind::PermissionDenied`; no,
+    /// repeated or non-letter `volumes` are `ErrorKind::InvalidInput`, without a prompt.
+    pub fn start(volumes: &[char]) -> io::Result<Session> {
+        Session::with_helper(volumes, |letters, base| launch(&format!("{HELPER_ARG} {letters} {base}")))
     }
-    let name = random_pipe_name()?;
-    let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
-    let pipe = create_pipe(&wide)?;
-    let helper = launch(&format!("{HELPER_ARG} {volume} {name}"))?;
-    let result = receive(&pipe, &helper, sink, progress, cancel);
-    match result {
-        Err(_) if cancel.is_cancelled() => Ok(ScanOutcome { cursor: None, complete: false, skipped: 0 }),
-        other => other,
+
+    /// `launch` gets the helper's arguments and returns its process handle.
+    fn with_helper(
+        volumes: &[char],
+        launch: impl FnOnce(&str, &str) -> io::Result<OwnedHandle>,
+    ) -> io::Result<Session> {
+        let letters: String = volumes.iter().map(char::to_ascii_uppercase).collect();
+        if !valid_letters(&letters) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let base = random_pipe_name()?;
+        let pipes = letters
+            .chars()
+            .map(|letter| {
+                let name: Vec<u16> = volume_pipe(&base, letter).encode_utf16().chain([0]).collect();
+                Ok((letter, Mutex::new(Some(create_pipe(&name)?))))
+            })
+            .collect::<io::Result<_>>()?;
+        Ok(Session { helper: launch(&letters, &base)?, pipes })
+    }
+
+    /// Reads one volume's scan; threads for different volumes may call this at the same time. Each
+    /// volume can be read once (`InvalidInput` otherwise, or if it was not named at the start).
+    /// Cancelling gives `complete: false`. A dead helper or a damaged stream is an error. Names are
+    /// not access checked; check them before showing.
+    pub fn scan(
+        &self,
+        volume: char,
+        sink: &mut dyn EntrySink,
+        progress: &dyn Fn(u64),
+        cancel: &CancelToken,
+    ) -> io::Result<ScanOutcome> {
+        let volume = volume.to_ascii_uppercase();
+        let pipe = self
+            .pipes
+            .iter()
+            .find(|(letter, _)| *letter == volume)
+            .and_then(|(_, pipe)| pipe.lock().unwrap_or_else(PoisonError::into_inner).take())
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "volume not in this session or already read")
+            })?;
+        let cancelled = ScanOutcome { cursor: None, complete: false, skipped: 0 };
+        if cancel.is_cancelled() {
+            return Ok(cancelled);
+        }
+        match receive(&pipe, &self.helper, sink, progress, cancel) {
+            Err(_) if cancel.is_cancelled() => Ok(cancelled),
+            other => other,
+        }
     }
 }
 
@@ -452,6 +590,8 @@ mod tests {
     use super::super::testutil::XorShift;
     use super::*;
     use index_engine::provider::OwnedEntry;
+    use std::thread::JoinHandle;
+    use windows::Win32::System::Threading::{SetEvent, PROCESS_SYNCHRONIZE};
 
     #[derive(Default)]
     struct Collect(Vec<OwnedEntry>);
@@ -581,24 +721,176 @@ mod tests {
         ] {
             assert!(!valid_pipe_name(bad));
         }
-        assert_eq!(helper_main('1', &name), 2);
-        assert_eq!(helper_main('C', r"C:\file"), 2);
-        assert_eq!(helper_main('C', &name), 3, "no such pipe");
+        let run = |args: &[&str]| helper_main(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+        for letters in ["", "1", "c", "CC", "C:", "C D", "\u{c9}"] {
+            assert_eq!(run(&[letters, &name]), 2, "{letters:?}");
+        }
+        assert_eq!(run(&[]), 2);
+        assert_eq!(run(&["C"]), 2);
+        assert_eq!(run(&["C", &name, "x"]), 2);
+        assert_eq!(run(&["C", r"C:\file"]), 2);
+        assert_eq!(run(&["CD", &name]), 3, "no such pipe");
     }
 
-    /// The server side as `request_scan` runs it, with this process standing in for the helper.
     #[test]
-    fn receives_a_stream_over_the_pipe() {
-        let me = own(unsafe {
-            // SAFETY: opens our own process.
-            OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION | windows::Win32::System::Threading::PROCESS_SYNCHRONIZE,
-                false,
-                GetCurrentProcessId(),
-            )
+    fn bad_volume_lists_never_start_a_helper() {
+        for bad in [&[][..], &['1'], &['C', 'c'], &['C', ':']] {
+            let result = Session::with_helper(bad, |_, _| unreachable!());
+            assert_eq!(result.err().unwrap().kind(), io::ErrorKind::InvalidInput, "{bad:?}");
         }
-        .unwrap());
-        for delay in [0, 100] {
+        let refused = Session::with_helper(&['C'], |_, _| Err(io::ErrorKind::PermissionDenied.into()));
+        assert_eq!(refused.err().unwrap().kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    /// This process, standing in for the helper in the peer checks.
+    fn this_process() -> OwnedHandle {
+        // SAFETY: opens our own process.
+        let process = unsafe {
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, GetCurrentProcessId())
+        };
+        own(process.unwrap())
+    }
+
+    /// A session whose helper is a thread of this process running `scan` instead of reading an MFT.
+    fn session<F>(volumes: &[char], idle: Duration, scan: F) -> (Arc<Session>, JoinHandle<i32>)
+    where
+        F: Fn(char, &mut dyn EntrySink, &CancelToken) -> io::Result<ScanOutcome> + Send + Sync + 'static,
+    {
+        let mut helper = None;
+        let session = Session::with_helper(volumes, |letters, base| {
+            let (letters, base) = (letters.to_owned(), base.to_owned());
+            helper = Some(std::thread::spawn(move || serve(&letters, &base, idle, scan)));
+            Ok(this_process())
+        })
+        .unwrap();
+        (Arc::new(session), helper.unwrap())
+    }
+
+    /// Far more than the pipe and write buffers hold, and past the decoder's cancel check.
+    const MANY: u64 = 150_000;
+
+    /// Pushes [`MANY`] entries whose ids carry the volume letter.
+    fn fake_scan(letter: char, sink: &mut dyn EntrySink, cancel: &CancelToken) -> io::Result<ScanOutcome> {
+        for i in 0..MANY {
+            if cancel.is_cancelled() {
+                return Ok(ScanOutcome { cursor: None, complete: false, skipped: 0 });
+            }
+            let id = u64::from(letter) << 32 | i;
+            sink.push(RawEntry { id, parent: 5, name: &[1; 8], size: None, modified: None, flags: 0 });
+        }
+        Ok(OUTCOME)
+    }
+
+    /// Scans on its own thread and checks that only this volume's entries arrived.
+    fn read_volume(session: &Arc<Session>, volume: char) -> JoinHandle<io::Result<(ScanOutcome, u64)>> {
+        let session = session.clone();
+        std::thread::spawn(move || {
+            let mut got = Collect::default();
+            let outcome = session.scan(volume, &mut got, &|_| {}, &CancelToken::never())?;
+            let letter = u64::from(volume.to_ascii_uppercase());
+            assert!(got.0.iter().all(|e| e.id >> 32 == letter));
+            Ok((outcome, got.0.len() as u64))
+        })
+    }
+
+    #[test]
+    fn two_volumes_are_read_in_parallel() {
+        let (session, helper) = session(&['c', 'D'], IDLE, fake_scan);
+        let (c, d) = (read_volume(&session, 'C'), read_volume(&session, 'd'));
+        assert_eq!(c.join().unwrap().unwrap(), (OUTCOME, MANY));
+        assert_eq!(d.join().unwrap().unwrap(), (OUTCOME, MANY));
+        assert_eq!(helper.join().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_small_volume_read_late_is_complete() {
+        let (session, helper) = session(&['C'], IDLE, |_, _, _| Ok(OUTCOME));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(read_volume(&session, 'C').join().unwrap().unwrap(), (OUTCOME, 0));
+        assert_eq!(helper.join().unwrap(), 0);
+    }
+
+    #[test]
+    fn cancelling_one_volume_leaves_the_other() {
+        let (session, helper) = session(&['C', 'D'], IDLE, fake_scan);
+        let d = read_volume(&session, 'D');
+        let stop = CancelSource::default();
+        let token = stop.next();
+        let progress = |_| {
+            stop.next();
+        };
+        let outcome = session.scan('C', &mut Collect::default(), &progress, &token).unwrap();
+        assert!(!outcome.complete && outcome.cursor.is_none());
+        assert_eq!(d.join().unwrap().unwrap(), (OUTCOME, MANY));
+        // the helper's C thread saw the closed pipe
+        assert_eq!(helper.join().unwrap(), 5);
+    }
+
+    #[test]
+    fn a_volume_that_dies_midway_is_an_error() {
+        let (session, helper) = session(&['C', 'D'], IDLE, |letter, sink, cancel| {
+            if letter == 'C' {
+                sink.push(RawEntry { id: 1, parent: 5, name: &[1], size: None, modified: None, flags: 0 });
+                return Err(io::Error::other("disk gone"));
+            }
+            fake_scan(letter, sink, cancel)
+        });
+        let (c, d) = (read_volume(&session, 'C'), read_volume(&session, 'D'));
+        assert_eq!(c.join().unwrap().unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(d.join().unwrap().unwrap(), (OUTCOME, MANY));
+        assert_eq!(helper.join().unwrap(), 5);
+    }
+
+    #[test]
+    fn a_helper_that_dies_before_connecting_is_an_error() {
+        // a signalled event waits like an exited process
+        let session = Session::with_helper(&['C'], |_, _| {
+            let dead = event()?;
+            // SAFETY: our own event handle.
+            unsafe { SetEvent(handle(&dead)) }.map_err(win)?;
+            Ok(dead)
+        })
+        .unwrap();
+        let result = session.scan('C', &mut Collect::default(), &|_| {}, &CancelToken::never());
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn only_announced_volumes_are_read_and_only_once() {
+        let (session, helper) = session(&['C'], IDLE, |_, _, _| Ok(OUTCOME));
+        let kind = |volume| read_volume(&session, volume).join().unwrap().unwrap_err().kind();
+        assert_eq!(kind('D'), io::ErrorKind::InvalidInput);
+        read_volume(&session, 'C').join().unwrap().unwrap();
+        assert_eq!(kind('C'), io::ErrorKind::InvalidInput);
+        assert_eq!(helper.join().unwrap(), 0);
+    }
+
+    #[test]
+    fn dropping_the_session_ends_the_helper() {
+        let (session, helper) = session(&['C', 'D'], IDLE, fake_scan);
+        drop(session);
+        // 3: dropped before that thread connected, 5: after
+        assert!(matches!(helper.join().unwrap(), 3 | 5));
+    }
+
+    #[test]
+    fn a_helper_that_is_not_read_gives_up() {
+        let (session, helper) = session(&['C'], Duration::from_millis(100), fake_scan);
+        assert_eq!(helper.join().unwrap(), 6);
+        drop(session);
+    }
+
+    /// The server side of one volume, with damaged streams from a writer that then goes away.
+    #[test]
+    fn receives_and_rejects_streams_over_the_pipe() {
+        let me = this_process();
+        let good = stream(OUTCOME);
+        let mut corrupted = good.clone();
+        corrupted[0] = b'X';
+        let truncated = good[..good.len() - 1].to_vec();
+        for (delay, bytes, ok) in
+            [(0, good.clone(), true), (100, good, true), (50, corrupted, false), (50, truncated, false)]
+        {
             let name = random_pipe_name().unwrap();
             let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
             let pipe = create_pipe(&wide).unwrap();
@@ -607,12 +899,15 @@ mod tests {
             // connected before the server waits, and while it waits
             let early = (delay == 0).then(&connect);
             let writer = std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_millis(delay));
-                early.unwrap_or_else(connect).write_all(&stream(OUTCOME)).unwrap();
+                std::thread::sleep(Duration::from_millis(delay));
+                early.unwrap_or_else(connect).write_all(&bytes).unwrap();
             });
             let mut got = Collect::default();
-            let outcome = receive(&pipe, &me, &mut got, &|_| {}, &CancelToken::never()).unwrap();
-            assert_eq!((outcome, got.0), (OUTCOME, entries()));
+            let outcome = receive(&pipe, &me, &mut got, &|_| {}, &CancelToken::never());
+            match outcome {
+                Ok(outcome) if ok => assert_eq!((outcome, got.0), (OUTCOME, entries())),
+                other => assert!(!ok && other.is_err(), "{other:?}"),
+            }
             writer.join().unwrap();
         }
     }
