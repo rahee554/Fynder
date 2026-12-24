@@ -145,7 +145,8 @@ export component DeepSearchWindow inherits Window {
     public function close-prompt() { ask.hide(); field.focus(); }
     public function prepare() { field.focus(); field.select-all(); }
 
-    property <int> top;
+    /// First visible row.
+    in-out property <int> top;
     property <length> row-h: Theme.row-table;
     property <int> page: max(1, floor(grid.height / row-h));
     property <int> slots: min(rows.length, page + 1);
@@ -259,7 +260,7 @@ export component DeepSearchWindow inherits Window {
             alignment: center;
             HorizontalLayout {
                 spacing: 2px;
-                IconButton { size: 32px; icon: IconName.save; label: "Save this search (Ctrl+S)"; clicked => { root.save-search(); } }
+                IconButton { size: 32px; icon: IconName.save; label: "Save or remove this search (Ctrl+S)"; clicked => { root.save-search(); } }
                 IconButton { size: 32px; icon: IconName.eye; label: "Preview (Alt+P)"; clicked => { root.toggle-preview(); } }
                 IconButton { size: 32px; icon: IconName.gear; label: "Settings (Ctrl+,)"; clicked => { root.open-settings(); } }
             }

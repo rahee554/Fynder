@@ -84,6 +84,11 @@ fn one_line(text: &str) -> String {
     text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
 }
 
+/// The saved search that asks exactly this.
+pub fn find<'a>(list: &'a [Saved], scope: &str, query: &str) -> Option<&'a Saved> {
+    list.iter().find(|s| s.scope == one_line(scope) && s.query == one_line(query))
+}
+
 /// Adds a search, replacing one of the same name.
 pub fn remember(list: &mut Vec<Saved>, name: &str, scope: &str, query: &str) {
     let new = Saved { name: one_line(name), scope: one_line(scope), query: one_line(query) };
@@ -328,6 +333,8 @@ mod tests {
         let mut list = Vec::new();
         remember(&mut list, "Invoices", r"D:\Work", "invoice *.pdf");
         remember(&mut list, "a\tb\nc", "", "size:>10mb");
+        assert_eq!(find(&list, r"D:\Work", " invoice *.pdf ").map(|s| s.name.as_str()), Some("Invoices"));
+        assert!(find(&list, "", "invoice *.pdf").is_none());
         remember(&mut list, "invoices", "", "invoice");
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].name, "a b c");

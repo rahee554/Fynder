@@ -81,7 +81,8 @@ export struct Prompt {
 
 // Deep search ---------------------------------------------------------------------------------------
 
-export enum Column { name, folder, size, modified, type }
+/// `none`: best match first.
+export enum Column { none, name, folder, size, modified, type }
 
 export struct DeepRow {
     kind: RowKind,

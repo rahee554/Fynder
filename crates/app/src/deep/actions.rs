@@ -25,6 +25,8 @@ pub enum Ask {
     Delete(Vec<Item>),
     Rename(Box<Item>),
     Save,
+    /// Remove the saved search of this name.
+    Forget(String),
 }
 
 fn targets(items: &[Item]) -> Vec<Target> {
@@ -180,6 +182,18 @@ impl Deep {
         if text.trim().is_empty() {
             return self.warn("Nothing to save", "Type a search first.");
         }
+        let known = {
+            let s = self.state.borrow();
+            query::find(&s.saved, s.scope.as_deref().unwrap_or_default(), &text).map(|f| f.name.clone())
+        };
+        if let Some(name) = known {
+            let prompt = Prompt {
+                title: format!("Remove the saved search “{name}”?").into(),
+                confirm: "Remove".into(),
+                ..Default::default()
+            };
+            return self.ask(prompt, "", 0, Ask::Forget(name));
+        }
         let prompt = Prompt {
             title: "Save this search".into(),
             detail: "It appears as a filter next to the others.".into(),
@@ -230,6 +244,10 @@ impl Deep {
                 });
             }
             Ask::Rename(item) => self.finish_rename(item, text),
+            Ask::Forget(name) => {
+                self.window.invoke_close_prompt();
+                self.change_saved(|list, _| list.retain(|s| s.name != name));
+            }
             Ask::Save => {
                 if text.trim().is_empty() {
                     self.window.set_prompt_error("Type a name".into());
@@ -273,10 +291,15 @@ impl Deep {
     }
 
     fn save(&self, name: &str) {
+        let query = self.window.get_query();
+        self.change_saved(|list, scope| query::remember(list, name, scope, &query));
+    }
+
+    fn change_saved(&self, change: impl FnOnce(&mut Vec<query::Saved>, &str)) {
         let list = {
             let mut s = self.state.borrow_mut();
             let scope = s.scope.clone().unwrap_or_default();
-            query::remember(&mut s.saved, name, &scope, &self.window.get_query());
+            change(&mut s.saved, &scope);
             s.saved.clone()
         };
         self.show_chips();

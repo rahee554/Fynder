@@ -87,6 +87,7 @@ pub struct Deep {
 
 fn column_key(column: Column) -> SortKey {
     match column {
+        Column::None => SortKey::Relevance,
         Column::Name => SortKey::Name,
         Column::Folder => SortKey::Folder,
         Column::Size => SortKey::Size,
@@ -344,14 +345,14 @@ impl Deep {
         self.window.set_scope(format::folder_name(&scope).into());
     }
 
-    /// The window has no column for "best match", so the name header carries the mark then.
     fn show_sort(&self) {
         let (sort, descending) = {
             let s = self.state.borrow();
             (s.sort, s.descending)
         };
         self.window.set_sort_column(match sort {
-            SortKey::Relevance | SortKey::Name => Column::Name,
+            SortKey::Relevance => Column::None,
+            SortKey::Name => Column::Name,
             SortKey::Folder => Column::Folder,
             SortKey::Size => Column::Size,
             SortKey::Modified => Column::Modified,
@@ -498,7 +499,10 @@ impl Deep {
                     now
                 };
                 self.rows.redraw();
-                // Not `results-updated`: that would scroll back to the top.
+                // Not `results-updated`: that would scroll back to the start. The current row stays where
+                // it is on the screen, also when rows above it came or went.
+                let above = current.saturating_sub(self.window.get_top().max(0) as usize);
+                self.window.set_top(i32::try_from(now.saturating_sub(above)).unwrap_or(i32::MAX));
                 self.window.set_current(i32::try_from(now).unwrap_or(i32::MAX));
             }
             None => self.window.invoke_results_updated(0),
