@@ -6,7 +6,7 @@
 
 # Task ledger
 
-Release 0.1.0 state at {{COMMIT}} (branch `sf-13-parity`, merged from `sf-13-integration`). Facts only.
+Release 0.1.0 state at 1c0d032. Facts only.
 
 States (as defined here):
 - **Planned**: no commit.
@@ -32,19 +32,21 @@ Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 10
 | SF-12 | Settings, history, privacy | settings | Merged | 223e4ff, cda8d15, 4b2c8e5 | launcher-core 89 passed at 4b2c8e5; settings window live run | none known |
 | SF-13 | Integration vertical slice | integrator | Merged | 1d3277e, f8c6336, a5ae8e7, 14805d3, e6a47f5 | live run at 9b8c972; SF-19 round 2 review | Explorer and dialog paths not run live; a38b67c was noted as not compiling after its merge (fixed by 0e39a9c, not checked) |
 | SF-14 | Fixtures and property tests | test-writer | Planned | none tagged | tests sit in SF-02 and SF-04 commits | no dedicated task output |
-| SF-15 | Performance benchmarks | benchmark | Merged | 4af126b, c9ab7f6 | harness; real measurements {{REAL}} | targets at 100k, 1M, 5M not run |
+| SF-15 | Performance benchmarks | benchmark | Merged | 4af126b, c9ab7f6 | harness; real drives measured, see STATUS | targets at 100k, 1M, 5M not run |
 | SF-16 | Security review and fixes | security-reviewer | In progress | b43e9e5, 81da7a7, 0b0e10c, 4b2c8e5, 2f6e5d0, 96756b7, e574104, 92f8274 | rounds 1 to 3 (docs/reviews); no High, critical or Medium open per SF-16a round 3 | fixes of the last low findings not looked at by a reviewer; R1 accepted (DECISIONS) |
 | SF-17 | UX and parity review | ui-designer | In progress | inside SF-07 critique, live run | live run | screen reader, IME, touch not tested |
-| SF-18 | Windows packaging and smoke | packaging | Merged | 56adf8d, 5501937, d749523, 78f7e09, 663062f, 55daa15 | installer built by `scripts/package.ps1`: {{PACKAGE}} | VM checklist in docs/PACKAGING.md not run; no code signing |
+| SF-17a | Lean index: build in pieces, compare instead of rebuild | storage | In progress | none yet | measurements in STATUS | not merged |
+| SF-17b | One scan per physical disk, quiet checks | filesystem | In progress | none yet | none yet | not merged |
+| SF-18 | Windows packaging and smoke | packaging | Merged | 56adf8d, 5501937, d749523, 78f7e09, 663062f, 55daa15 | installer built by `scripts/package.ps1` at a32620d | VM checklist in docs/PACKAGING.md not run; no code signing |
 | SF-19 | Final critique and release gates | coordinator | In progress | review rounds 1 and 2 (docs/reviews) | round 2: no open H or M in the code at 14805d3, except as listed in SF-08 | round 2 N1 (medium) and N2 to N7 (low) fixed in 9c1e6fa and 18fa02d, not looked at by a reviewer |
 | SF-20 | Brand, logo, landing page | ui-designer | Merged | c0d439b, 9452cc8, fd0a124, f329f26 | files only | owner chose the folder-with-lens logo (f329f26) |
 | SF-21 | Open-source project files and CI | coordinator | Merged | 93fd60f, 9802646 | files only; CI not run here | none recorded |
 
 ## Release 0.1.0 gates
-- Tests: {{TESTS}}
-- Clippy: {{CLIPPY}}
-- Real drives: {{REAL}}
-- Installer: {{PACKAGE}}
+- Tests: 323 passed, 0 failed, 18 ignored (whole workspace, a32620d). To be repeated on the released commit.
+- Clippy: clean for fynder and windows-platform at 1c0d032. Whole workspace to be repeated on the released commit.
+- Real drives: release build of a32620d with 8 real volumes, 5.5 million items, on a busy machine: start with a saved index ready after about 6 s, peak private memory 72 MB; in the tray 27 to 33 MB private working set; after a deep search 49 MB; index files 476 MB. First full index: peak 824 MB private, being reduced (SF-17a).
+- Installer: built at a32620d, to be rebuilt from the released commit.
 - Not done: VM checklist (install, upgrade, uninstall as standard user), screen reader and IME tests, code signing.
 
 ## File ownership

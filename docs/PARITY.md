@@ -6,7 +6,7 @@
 
 # Parity checklist
 
-Checked against the code at {{COMMIT}}. Baseline: the public Listary pages in docs/REFERENCES.md.
+Checked against the code at 1c0d032. Baseline: the public Listary pages in docs/REFERENCES.md.
 
 States: **Implemented** (code path exists; "live" if run on Windows as in docs/STATUS.md), **Partly** (named gap), **Not** (no code).
 
