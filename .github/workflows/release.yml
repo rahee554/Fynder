@@ -28,6 +28,8 @@ jobs:
       # What is built here runs as administrator on other computers: no third-party actions, no build cache,
       # and every action by commit.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Rust
         run: rustup update stable --no-self-update && rustup default stable
       - name: Read the version and compare it with the tag
