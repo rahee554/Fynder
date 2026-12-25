@@ -25,7 +25,7 @@ use crate::places;
 use crate::preview;
 use crate::search::{Reply, Searcher, Surface};
 use crate::settings_ui::SettingsUi;
-use crate::update::Found;
+use crate::update::{self, Found};
 use crate::widget::{self, Widget};
 use crate::{ContrastColors, ExplorerBar, LauncherWindow, Theme};
 
@@ -435,7 +435,11 @@ impl App {
     fn update_changed(&self) {
         let updates = &self.core.updates;
         if let Some(asked) = updates.restart_wanted() {
-            if asked || !self.any_window_open() {
+            if asked && updates.busy(&self.core) {
+                // It waits now like a restart that nobody asked for.
+                updates.restart_later();
+                self.core.tell(update::BUSY_TITLE, update::BUSY_TEXT);
+            } else if asked || (!self.any_window_open() && updates.quiet(&self.core)) {
                 updates.restart_now();
                 self.quit();
             }

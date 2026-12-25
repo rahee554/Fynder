@@ -121,8 +121,13 @@ fn main() -> ExitCode {
             // The last act: the instance guard is gone, so the new program is the instance.
             if let Some(exe) = restart {
                 let folder = exe.parent().map(PathBuf::from).unwrap_or_default();
-                if let Err(e) = std::process::Command::new(&exe).arg("--updated").current_dir(folder).spawn()
-                {
+                let start =
+                    |arg: &str| std::process::Command::new(&exe).arg(arg).current_dir(&folder).spawn();
+                if let Err(e) = start("--updated") {
+                    // Something keeps the new program from running: the old one goes on.
+                    if launcher_core::update::bring_back(&exe).and_then(|()| start("--background")).is_ok() {
+                        return ExitCode::FAILURE;
+                    }
                     window::error_box("Fynder", &format!("The new version could not be started: {e}"));
                     return ExitCode::FAILURE;
                 }

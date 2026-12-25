@@ -1,16 +1,19 @@
 //! The Windows side of automatic updates (docs/UPDATE.md): how this copy was installed, a plain HTTPS
 //! `GET`, SHA-256, holding the download so that it can not change, and running Setup or `tar.exe`.
 
-use std::ffi::c_void;
+use std::ffi::{c_void, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::windows::ffi::OsStringExt;
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
 use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Networking::WinHttp::{
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
     WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
@@ -24,6 +27,7 @@ use windows::Win32::Security::Cryptography::{
     BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash, BCryptHashData, BCRYPT_HASH_HANDLE,
     BCRYPT_SHA256_ALG_HANDLE,
 };
+use windows::Win32::Storage::FileSystem::{GetFinalPathNameByHandleW, GETFINALPATHNAMEBYHANDLE_FLAGS};
 use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Registry::{
     RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
@@ -294,14 +298,26 @@ pub fn hold_checked(path: &Path, size: Option<u64>, expected: &str) -> io::Resul
     Ok(file)
 }
 
-/// `path` with every link on the way resolved. A file that is held open there stays at that path: its
-/// folders can not be renamed, and a folder that is not empty can not be turned into a link.
-pub fn real_path(path: &Path) -> io::Result<PathBuf> {
-    let real = std::fs::canonicalize(path)?;
+/// Where an open file really is, without links. As long as [`hold_checked`] holds it, its folders can
+/// not be renamed, and a folder that is not empty can not be turned into a link.
+pub fn held_path(file: &File) -> io::Result<PathBuf> {
+    let mut buffer = vec![0u16; 32 * 1024];
+    // SAFETY: an open file, and a buffer that is passed with its length.
+    let length = unsafe {
+        GetFinalPathNameByHandleW(
+            HANDLE(file.as_raw_handle()),
+            &mut buffer,
+            GETFINALPATHNAMEBYHANDLE_FLAGS(0),
+        )
+    } as usize;
+    if length == 0 || length >= buffer.len() {
+        return Err(io::Error::last_os_error());
+    }
+    let real = OsString::from_wide(&buffer[..length]);
     // Setup is not given the `\\?\` form of a path on a drive.
     Ok(match real.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
         Some(plain) if plain.as_bytes().get(1) == Some(&b':') => PathBuf::from(plain),
-        _ => real,
+        _ => PathBuf::from(real),
     })
 }
 
@@ -425,10 +441,26 @@ mod tests {
         assert!(std::fs::remove_file(&path).is_err());
         assert!(std::fs::rename(&path, path.with_extension("x")).is_err());
         drop(held);
-        let real = real_path(&path).unwrap();
-        assert!(!real.to_string_lossy().starts_with('\\'), "{real:?}");
-        assert_eq!(std::fs::read_to_string(&real).unwrap(), "abc");
         std::fs::remove_file(&path).unwrap();
+    }
+
+    /// What is started is the file that was checked, wherever the link leads afterwards.
+    #[test]
+    fn a_held_file_is_found_behind_a_link() {
+        let base = std::env::temp_dir().join(format!("fynder-held-{}", std::process::id()));
+        let (real, link) = (base.join("real"), base.join("link"));
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::write(real.join("setup"), "abc").unwrap();
+        let made = Command::new("cmd").args(["/d", "/c", "mklink", "/J"]).args([&link, &real]).output();
+        assert!(made.unwrap().status.success());
+        let held = hold_checked(&link.join("setup"), Some(3), ABC).unwrap();
+        let path = held_path(&held).unwrap();
+        assert!(path.ends_with(r"real\setup") && !path.to_string_lossy().starts_with('\\'), "{path:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "abc");
+        assert!(std::fs::rename(&real, base.join("moved")).is_err());
+        drop(held);
+        std::fs::remove_dir(&link).unwrap();
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

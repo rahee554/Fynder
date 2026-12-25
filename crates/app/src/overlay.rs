@@ -561,7 +561,7 @@ impl App {
             let context = o.context();
             self.dismiss(o, true);
             let core = self.core.clone();
-            return self.core.run("action", move || {
+            return self.core.run_user_job("action", move || {
                 if let Err(why) = exec::run_custom(&action, &item, &context) {
                     core.tell(&format!("“{}” could not be run", action.title), &why);
                 }
@@ -574,7 +574,7 @@ impl App {
             self.dismiss(o, !matches!(action, Action::OpenWith | Action::Properties | Action::OpenTerminal));
         }
         let core = self.core.clone();
-        self.core.run("action", move || {
+        self.core.run_user_job("action", move || {
             if let Err(e) = execute(&action, &[target], 0) {
                 core.tell(&format!("“{}”: that did not work", item.name), &e.to_string());
             }
@@ -591,7 +591,7 @@ impl App {
         o.state.borrow_mut().hold = true;
         let owner = o.hwnd();
         let core = self.core.clone();
-        self.core.run("menu", move || {
+        self.core.run_user_job("menu", move || {
             let outcome = context_menu::show(&[path], point, owner, false);
             let elsewhere =
                 window::cursor().is_some_and(|at| at != point) && !window::is_own(window::foreground());
@@ -642,7 +642,7 @@ impl App {
         let Some(target) = item.target().filter(|_| new_name != item.name) else {
             return self.leave_rename(o);
         };
-        self.core.run("rename", move || {
+        self.core.run_user_job("rename", move || {
             let result = execute(&Action::Rename { new_name }, &[target], 0);
             std::thread::sleep(Duration::from_millis(250));
             on_ui(move |app| {

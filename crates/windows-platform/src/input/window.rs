@@ -6,11 +6,11 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::time::Duration;
 
 use windows::core::{w, Result, PCWSTR};
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HWND, POINT, RECT};
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmGetColorizationColor, DwmGetWindowAttribute, DwmSetWindowAttribute,
-    DWMWA_BORDER_COLOR, DWMWA_CLOAK, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DWMWA_BORDER_COLOR, DWMWA_CLOAK, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
@@ -34,11 +34,11 @@ use windows::Win32::UI::Shell::{
     SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetCursorPos, GetForegroundWindow, GetShellWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible, MessageBoxW,
-    SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST,
-    MB_ICONERROR, MB_OK, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE, WS_CAPTION,
-    WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    BringWindowToTop, EnumWindows, GetCursorPos, GetForegroundWindow, GetShellWindow, GetWindowLongPtrW,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible,
+    MessageBoxW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE,
+    HWND_TOPMOST, MB_ICONERROR, MB_OK, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE,
+    WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 use super::hook;
@@ -297,6 +297,37 @@ pub fn is_own(hwnd: RawHwnd) -> bool {
     // SAFETY: a stale handle gives 0.
     unsafe { GetWindowThreadProcessId(raw(hwnd), Some(&mut process)) };
     process == 0 || process == std::process::id()
+}
+
+/// Whether this process shows a window of Windows itself, such as the progress of a file operation,
+/// "Replace or skip files" or Properties. Fynder's own windows are not counted: they are all made by
+/// winit.
+pub fn own_dialog_shown() -> bool {
+    unsafe extern "system" fn visit(hwnd: HWND, found: LPARAM) -> windows::core::BOOL {
+        // SAFETY: plain queries with buffers that are passed with their sizes; `found` points to the
+        // flag of the caller, which waits for this.
+        unsafe {
+            let (mut process, mut cloaked) = (0, 0u32);
+            GetWindowThreadProcessId(hwnd, Some(&mut process));
+            if process != GetCurrentProcessId() || !IsWindowVisible(hwnd).as_bool() {
+                return true.into();
+            }
+            let read = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
+            let mut buffer = [0; 64];
+            let class = super::hook::class_name(hwnd, &mut buffer);
+            let winit = ["Window Class", "Winit Thread Event Target"];
+            if (read.is_ok() && cloaked != 0) || winit.iter().any(|name| super::hook::class_is(class, name)) {
+                return true.into();
+            }
+            *(found.0 as *mut bool) = true;
+        }
+        false.into()
+    }
+    let mut found = false;
+    // SAFETY: the callback uses the flag only while this call runs. An error means that the callback
+    // stopped the walk.
+    let _ = unsafe { EnumWindows(Some(visit), LPARAM((&raw mut found) as isize)) };
+    found
 }
 
 /// How long no key was pressed and the mouse not moved, in this session.

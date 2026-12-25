@@ -10,7 +10,7 @@ use search_core::usage::UsageEntry;
 use search_core::{pinyin, text, Hit, StableId};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 use windows_platform::events::RawHwnd;
@@ -108,6 +108,17 @@ pub struct Core {
     history_told: AtomicBool,
     notify: Arc<dyn Fn(Notice) + Send + Sync>,
     stopping: AtomicBool,
+    /// File operations of the user that run, see [`Core::run_user_job`].
+    user_jobs: AtomicUsize,
+}
+
+/// Counts a job of the user for as long as it lives.
+struct UserJob(Arc<Core>);
+
+impl Drop for UserJob {
+    fn drop(&mut self) {
+        self.0.user_jobs.fetch_sub(1, Relaxed);
+    }
 }
 
 fn engine_exclusions(s: &Settings) -> Exclusions {
@@ -207,6 +218,7 @@ impl Core {
             history_told: AtomicBool::new(false),
             notify,
             stopping: AtomicBool::new(false),
+            user_jobs: AtomicUsize::new(0),
         }))
     }
 
@@ -312,6 +324,21 @@ impl Core {
             self.tell("Windows is out of resources", &e.to_string());
         }
         started.is_ok()
+    }
+
+    /// Like `run`, for work on the user's files. Fynder does not end for an update while one runs.
+    pub fn run_user_job(self: &Arc<Self>, name: &str, job: impl FnOnce() + Send + 'static) {
+        self.user_jobs.fetch_add(1, Relaxed);
+        // Also counted down if the job never runs: the closure is dropped then.
+        let counted = UserJob(self.clone());
+        self.run(name, move || {
+            let _counted = counted;
+            job();
+        });
+    }
+
+    pub fn user_job_running(&self) -> bool {
+        self.user_jobs.load(Relaxed) > 0
     }
 
     /// Tells the windows that something changed.

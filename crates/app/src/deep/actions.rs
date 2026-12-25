@@ -232,7 +232,7 @@ impl Deep {
             Ask::Delete(items) => {
                 self.window.invoke_close_prompt();
                 let core = self.core.clone();
-                self.core.run("delete", move || {
+                self.core.run_user_job("delete", move || {
                     if let Err(e) = execute(&Action::Recycle, &targets(&items), 0) {
                         core.tell("That could not be moved to the Recycle Bin", &e.to_string());
                     }
@@ -267,7 +267,7 @@ impl Deep {
         let number = self.state.borrow().ask_number;
         let new_name = new_name.to_string();
         let core = self.core.clone();
-        self.core.run("rename", move || {
+        self.core.run_user_job("rename", move || {
             let result = execute(&Action::Rename { new_name }, &[target], 0).map_err(|e| e.to_string());
             on_ui(move |app| {
                 // The window can be gone by now; a failure still has to be told.
@@ -352,7 +352,7 @@ impl Deep {
         self.state.borrow_mut().menu_open = true;
         let owner = self.hwnd();
         let core = self.core.clone();
-        self.core.run("menu", move || {
+        self.core.run_user_job("menu", move || {
             let outcome = context_menu::show(&paths, point, owner, false);
             if let Err(e) = &outcome {
                 core.tell("The Windows menu could not be shown", &e.to_string());

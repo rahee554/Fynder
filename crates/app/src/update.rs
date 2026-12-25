@@ -23,6 +23,9 @@ const LOOK_LIMIT: Duration = Duration::from_secs(15 * 60);
 const IDLE: Duration = Duration::from_secs(60);
 /// How long Fynder waits, after Setup has ended, to be asked to quit.
 const SETUP_GRACE: Duration = Duration::from_secs(10);
+/// Said when the user wants an update while a copy, move or delete still runs in this program.
+pub const BUSY_TITLE: &str = "Fynder can not close yet";
+pub const BUSY_TEXT: &str = "A file operation is still running, or one of its windows is open.";
 const OWN_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Another place for `latest.json` and the files, for `scripts/test-update.ps1` only: a build with the
@@ -158,6 +161,8 @@ enum Restart {
 struct State {
     found: Found,
     looking: bool,
+    /// Counts looks. The report of a look that was given up has an old number and changes nothing.
+    look: u64,
     /// The look that is running was asked for.
     asked: bool,
     schedule: Schedule,
@@ -261,6 +266,7 @@ impl Updates {
             state: Mutex::new(State {
                 found: Found::Nothing,
                 looking: false,
+                look: 0,
                 asked: false,
                 schedule: Schedule::new(Instant::now(), test.is_some()),
                 child: None,
@@ -325,19 +331,30 @@ impl Updates {
 
     /// Nothing that a restart would disturb, apart from open windows, which the UI thread knows.
     pub fn quiet(&self, core: &Core) -> bool {
-        self.test.is_some()
-            || (window::input_idle() >= IDLE && !window::is_fullscreen_foreground() && !core.summary().busy)
+        !self.busy(core)
+            && (self.test.is_some()
+                || (window::input_idle() >= IDLE
+                    && !window::is_fullscreen_foreground()
+                    && !core.summary().busy))
+    }
+
+    /// A copy, move or delete that the user started here still runs or asks something. It would stop
+    /// halfway if Fynder ended.
+    pub fn busy(&self, core: &Core) -> bool {
+        core.user_job_running() || window::own_dialog_shown()
     }
 
     /// Whether the ready version is to be installed as soon as nothing is in the way.
     pub fn wants_to_install(&self, automatic: bool) -> bool {
         installs_itself(self.kind(), automatic)
             && matches!(self.state.lock().found, Found::Ready { untried: true, .. })
+            // Nothing runs as administrator by itself. The runner of the tests always does.
+            && (self.test.is_some() || !windows_platform::ntfs::is_elevated())
     }
 
     /// Looks on a thread of its own. `asked`: by the user.
     pub fn look(&self, core: &Arc<Core>, asked: bool) {
-        {
+        let look = {
             let mut s = self.state.lock();
             s.asked |= asked;
             if s.looking || s.stopping || s.restart != Restart::No || matches!(s.found, Found::Installing(_))
@@ -345,20 +362,24 @@ impl Updates {
                 return;
             }
             s.looking = true;
-        }
+            s.look += 1;
+            s.look
+        };
         core.announce(Notice::Update);
         let core_for = core.clone();
         let started = core.try_run("update look", move || {
-            let report = core_for.updates.ask_the_server().unwrap_or_else(|why| Report::Failed { why });
-            core_for.updates.looked(&core_for, report);
+            let report = core_for.updates.ask_the_server(look).unwrap_or_else(|why| Report::Failed { why });
+            core_for.updates.looked(&core_for, look, report);
         });
         if !started {
-            self.state.lock().looking = false;
+            let mut s = self.state.lock();
+            s.looking = false;
+            s.schedule.looked(Instant::now(), false);
         }
     }
 
     /// Runs the looking process and reads its line.
-    fn ask_the_server(&self) -> Result<Report, String> {
+    fn ask_the_server(&self, look: u64) -> Result<Report, String> {
         let lost = |e: io::Error| format!("the check could not be started: {e}");
         let mut child = Command::new(&self.exe)
             .arg(LOOK_ARG)
@@ -372,8 +393,10 @@ impl Updates {
         let out = child.stdout.take();
         {
             let mut s = self.state.lock();
-            if s.stopping {
+            if s.stopping || s.look != look {
                 let _ = child.kill();
+                let _ = child.wait();
+                return Err("the check was given up".into());
             }
             s.child = Some(child);
         }
@@ -386,7 +409,10 @@ impl Updates {
             let _ = send.send(bytes);
         });
         let line = reader.map_err(lost).map(|_| line.recv_timeout(LOOK_LIMIT).unwrap_or_default());
-        self.end_child();
+        // A look that was given up has no child any more: the one there belongs to the next look.
+        if self.state.lock().look == look {
+            self.end_child();
+        }
         Report::parse(&line?).ok_or_else(|| "the check did not finish".into())
     }
 
@@ -399,7 +425,18 @@ impl Updates {
         }
     }
 
-    fn looked(&self, core: &Core, report: Report) {
+    fn looked(&self, core: &Core, look: u64, report: Report) {
+        let Some((asked, found)) = self.take_report(look, report) else { return };
+        if let (true, Found::Newer(version)) = (asked, found) {
+            if let Err(e) = commands::open_url(&logic::page_url(version)) {
+                core.tell("The page of the new version could not be opened", &e.to_string());
+            }
+        }
+        core.announce(Notice::Update);
+    }
+
+    /// What was found, and whether the user had asked. `None`: the look was given up.
+    fn take_report(&self, look: u64, report: Report) -> Option<(bool, Found)> {
         let untried = |version| {
             let tried = fs::read_to_string(self.folder.join(logic::TRIED_FILE)).ok();
             logic::may_install_by_itself(tried.as_deref(), version)
@@ -418,6 +455,9 @@ impl Updates {
         };
         let asked = {
             let mut s = self.state.lock();
+            if s.look != look {
+                return None;
+            }
             s.looking = false;
             s.schedule.looked(Instant::now(), !matches!(found, Found::Failed(_)));
             // What is ready stays ready when a later look fails.
@@ -427,31 +467,43 @@ impl Updates {
             }
             std::mem::take(&mut s.asked)
         };
-        if let (true, Found::Newer(version)) = (asked, found) {
-            if let Err(e) = commands::open_url(&logic::page_url(version)) {
-                core.tell("The page of the new version could not be opened", &e.to_string());
+        Some((asked, found))
+    }
+
+    /// Takes what is ready. A look that still runs is given up, so that a click is not lost and its
+    /// report does not get in the way.
+    fn begin_install(&self) -> Option<(Version, String)> {
+        let (version, sha256) = {
+            let mut s = self.state.lock();
+            let Found::Ready { version, sha256, .. } = s.found.clone() else { return None };
+            if s.stopping || s.restart != Restart::No {
+                return None;
             }
-        }
-        core.announce(Notice::Update);
+            s.look += 1;
+            s.looking = false;
+            s.asked = false;
+            s.found = Found::Installing(version);
+            (version, sha256)
+        };
+        self.end_child();
+        Some((version, sha256))
     }
 
     /// Installs what is ready. `asked`: by a click of the user. Returns at once.
     pub fn install(&self, core: &Arc<Core>, asked: bool) {
         let kind = self.kind();
-        let (version, sha256) = {
-            let mut s = self.state.lock();
-            let Found::Ready { version, sha256, .. } = s.found.clone() else { return };
-            if s.stopping {
-                return;
+        if self.busy(core) {
+            if asked {
+                core.tell(BUSY_TITLE, BUSY_TEXT);
             }
-            s.found = Found::Installing(version);
-            (version, sha256)
-        };
+            return;
+        }
+        let Some((version, sha256)) = self.begin_install() else { return };
         // Written first: whatever happens now, this version is not installed by itself again.
         let noted = logic::real_folder(&self.folder)
             .and_then(|()| fs::write(self.folder.join(logic::TRIED_FILE), version.to_string()));
-        if let (Err(e), false) = (&noted, asked) {
-            return self.not_installed(core, version, sha256, e.to_string(), asked);
+        if let (Err(e), false) = (noted, asked) {
+            return self.not_installed(core, version, sha256, e, asked);
         }
         let core_for = core.clone();
         let again = sha256.clone();
@@ -465,24 +517,31 @@ impl Updates {
                 Installation::Other => Err(io::Error::other("this copy does not update itself")),
             };
             if let Err(e) = done {
-                updates.not_installed(&core_for, version, again, e.to_string(), asked);
+                updates.not_installed(&core_for, version, again, e, asked);
             } else {
                 core_for.announce(Notice::Update);
             }
         });
         if !started {
-            self.not_installed(core, version, sha256, "Windows is out of resources".into(), asked);
+            self.not_installed(core, version, sha256, io::Error::other("Windows is out of resources"), asked);
         } else {
             core.announce(Notice::Update);
         }
     }
 
-    fn not_installed(&self, core: &Core, version: Version, sha256: String, why: String, asked: bool) {
+    fn not_installed(&self, core: &Core, version: Version, sha256: String, e: io::Error, asked: bool) {
+        let why = e.to_string();
         {
             let mut s = self.state.lock();
             s.held = None;
             s.told = Some(version);
-            s.found = Found::Ready { version, sha256, untried: false, problem: Some(why.clone()) };
+            if e.kind() == io::ErrorKind::InvalidData {
+                // The download is gone or damaged: it has to come again.
+                s.found = Found::Nothing;
+                s.schedule = Schedule::due(Instant::now());
+            } else {
+                s.found = Found::Ready { version, sha256, untried: false, problem: Some(why.clone()) };
+            }
         }
         if asked {
             core.tell("The update was not installed", &why);
@@ -495,11 +554,20 @@ impl Updates {
         (self.folder.join(version.to_string()), name)
     }
 
+    /// Keeps the download as it was released and says where it really is. That path has no links, so
+    /// nobody can lead it elsewhere while the file is held.
+    fn hold(&self, path: &Path, sha256: &str) -> io::Result<PathBuf> {
+        let lost = |e: io::Error| io::Error::new(io::ErrorKind::InvalidData, e.to_string());
+        let file = windows::hold_checked(path, None, sha256).map_err(lost)?;
+        let real = windows::held_path(&file)?;
+        self.state.lock().held = Some(file);
+        Ok(real)
+    }
+
     /// Setup quits this program when it installs. If it ends and Fynder is still here, it did not.
     fn run_setup(&self, version: Version, sha256: &str, all_users: bool) -> io::Result<()> {
         let (dir, name) = self.download_of(version, Kind::Setup);
-        let setup = windows::real_path(&dir.join(name))?;
-        self.state.lock().held = Some(windows::hold_checked(&setup, None, sha256)?);
+        let setup = self.hold(&dir.join(name), sha256)?;
         // Nothing else may be where Setup is started from: it would load libraries from there.
         logic::remove_others(setup.parent().unwrap_or(&dir), name)?;
         windows::start_setup(&setup, all_users)?.wait()?;
@@ -509,8 +577,7 @@ impl Updates {
 
     fn swap(&self, version: Version, sha256: &str, asked: bool) -> io::Result<()> {
         let (dir, name) = self.download_of(version, Kind::Portable);
-        let zip = dir.join(name);
-        self.state.lock().held = Some(windows::hold_checked(&zip, None, sha256)?);
+        let zip = self.hold(&dir.join(name), sha256)?;
         let unpacked = self.folder.join("unpacked");
         logic::remove(&unpacked)?;
         fs::create_dir(&unpacked)?;
@@ -538,6 +605,11 @@ impl Updates {
             Restart::Wanted { asked } => Some(asked),
             _ => None,
         }
+    }
+
+    /// The restart waits until nothing is in the way.
+    pub fn restart_later(&self) {
+        self.state.lock().restart = Restart::Wanted { asked: false };
     }
 
     /// Fynder ends now and starts the new program as its last act, see [`Updates::restart_into`].
@@ -617,6 +689,31 @@ mod tests {
         assert_eq!(updates.to_tell(), None);
         updates.set_found(ready(false));
         assert!(!updates.wants_to_install(true));
+    }
+
+    #[test]
+    fn a_look_that_ends_during_an_installation_changes_nothing() {
+        let updates = Updates::new(std::env::temp_dir().join("fynder-no-update"));
+        let version = Version(9, 0, 0);
+        updates.set_found(Found::Ready { version, sha256: "x".into(), untried: true, problem: None });
+        {
+            let mut s = updates.state.lock();
+            (s.looking, s.look) = (true, 7);
+        }
+        assert_eq!(updates.begin_install(), Some((version, "x".into())));
+        assert_eq!(updates.take_report(7, Report::Current), None);
+        assert_eq!(updates.state.lock().found, Found::Installing(version));
+        assert_eq!(updates.begin_install(), None, "one installation at a time");
+    }
+
+    #[test]
+    fn nothing_is_installed_while_a_restart_waits() {
+        let updates = Updates::new(std::env::temp_dir().join("fynder-no-update"));
+        let version = Version(9, 0, 0);
+        updates.set_found(Found::Ready { version, sha256: "x".into(), untried: true, problem: None });
+        updates.restart_later();
+        assert_eq!(updates.begin_install(), None);
+        assert_eq!(updates.restart_wanted(), Some(false));
     }
 
     /// Serves `files` by name until `requests` were answered.

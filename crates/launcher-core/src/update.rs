@@ -221,6 +221,11 @@ impl Schedule {
         Schedule { from: start, wait: if test { TEST_FIRST_LOOK } else { FIRST_LOOK } }
     }
 
+    /// A look that is due at once.
+    pub fn due(now: Instant) -> Schedule {
+        Schedule { from: now, wait: Duration::ZERO }
+    }
+
     pub fn is_due(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.from) >= self.wait
     }
@@ -316,7 +321,13 @@ pub fn swap(unpacked: &Path, exe: &Path, backup: &Path) -> io::Result<()> {
     remove(&old)?;
     // Copied next to the old one first, so that there is only a moment without a program.
     remove(&new)?;
-    fs::copy(&program, &new)?;
+    // On the disk before it takes the name, or a power cut could leave an empty program.
+    let copied =
+        fs::copy(&program, &new).and_then(|_| fs::OpenOptions::new().write(true).open(&new)?.sync_all());
+    if let Err(e) = copied {
+        let _ = remove(&new);
+        return Err(e);
+    }
     if let Err(e) = fs::rename(exe, &old) {
         let _ = remove(&new);
         return Err(e);
@@ -351,6 +362,20 @@ pub fn swap(unpacked: &Path, exe: &Path, backup: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Undoes a swap whose new program can not be started. The other files stay: the program needs none.
+pub fn bring_back(exe: &Path) -> io::Result<()> {
+    let dir = exe.parent().ok_or_else(|| io::Error::other("the program has no folder"))?;
+    let (old, new) = (dir.join(OLD_EXE), dir.join(NEW_EXE));
+    fs::symlink_metadata(&old)?;
+    remove(&new)?;
+    // The next start deletes it. It may be gone already, taken by the antivirus program.
+    match fs::rename(exe, &new) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    fs::rename(&old, exe)
 }
 
 /// Deletes what the last swap left next to the program. False: the old program is still held.
@@ -588,6 +613,22 @@ mod tests {
         assert!(!dir.file("app/fynder-data/README.txt").exists() && !dir.file("app/fynder-new.exe").exists());
         assert!(remove_old_program(&exe));
         assert!(!dir.file("app/fynder-old.exe").exists() && exe.exists());
+    }
+
+    #[test]
+    fn a_program_that_does_not_start_gives_way_to_the_old_one() {
+        let (dir, unpacked, exe, backup) = portable("update-back");
+        swap(&unpacked, &exe, &backup).unwrap();
+        bring_back(&exe).unwrap();
+        assert_eq!(read(&exe), "old program");
+        assert!(!dir.file("app/fynder-old.exe").exists());
+        assert!(remove_old_program(&exe) && !dir.file("app/fynder-new.exe").exists());
+        assert!(bring_back(&exe).is_err() && exe.exists(), "nothing to bring back");
+        // Also when the new program was taken away.
+        swap(&unpacked, &exe, &backup).unwrap();
+        fs::remove_file(&exe).unwrap();
+        bring_back(&exe).unwrap();
+        assert_eq!(read(&exe), "old program");
     }
 
     #[test]
