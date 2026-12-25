@@ -6,7 +6,7 @@
 
 # Contributing to Fynder
 
-Thank you for helping. Fynder is at version 0.1, a first public preview. The task list in [docs/TASKS.md](docs/TASKS.md) shows what is planned and what is done.
+Thank you for helping. Fynder is at version 0.2, a public preview. The task list in [docs/TASKS.md](docs/TASKS.md) shows what is planned and what is done.
 
 ## Set up
 

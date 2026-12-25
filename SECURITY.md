@@ -6,7 +6,7 @@
 
 # Security policy
 
-Fynder is at version 0.1, a first public preview.
+Fynder is at version 0.2, a public preview.
 
 ## Reporting a vulnerability
 
@@ -24,6 +24,7 @@ In scope:
 
 - The keyboard hook and any code that reads keyboard or focus state.
 - The elevated helper of the turbo scan and its named pipes.
+- Automatic updates: how a new version is found, downloaded, checked and installed.
 - The index files: how they are read, validated and stored.
 - Custom commands and action templates, including argument handling and confirmation.
 - Handling of file names, shortcuts, queries and network results, which are all treated as untrusted.

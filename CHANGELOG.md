@@ -12,6 +12,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
+Fynder now updates itself. Whoever has 0.1.0 installs this version by hand once; later versions come by themselves.
+
 ### Added
 
 - Chinese names are found by their Pinyin: `beijing`, `bj` and `beij` find 北京.
@@ -68,5 +72,6 @@ The first public version. It is a preview: the main features work, and reports f
 - The interface is in English only.
 - What is still missing compared with similar programs is listed in [docs/PARITY.md](https://github.com/rahee554/Fynder/blob/main/docs/PARITY.md).
 
-[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/rahee554/Fynder/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/rahee554/Fynder/releases/tag/v0.1.0
