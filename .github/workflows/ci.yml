@@ -43,7 +43,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo test --workspace
+      - name: Tests
+        shell: pwsh
+        run: |
+          cargo test --workspace 2>&1 | Tee-Object test.txt
+          if ($LASTEXITCODE -ne 0) {
+            Select-String -Path test.txt -Pattern '^test .*FAILED|panicked' -Context 0,2 |
+              ForEach-Object { "::error::$($_.Line) $($_.Context.PostContext -join ' ')" }
+            exit 1
+          }
 
   build:
     runs-on: windows-latest

@@ -248,6 +248,7 @@ pub struct Updates {
     folder: PathBuf,
     exe: PathBuf,
     test: Option<String>,
+    elevated: bool,
     kind: OnceLock<Installation>,
     state: Mutex<State>,
     /// Held while the portable program is replaced, so that Fynder does not end in the middle of it.
@@ -262,6 +263,7 @@ impl Updates {
             folder,
             // Asked now: after a swap Windows still names the path that the program started from.
             exe: std::env::current_exe().unwrap_or_default(),
+            elevated: windows_platform::ntfs::is_elevated(),
             kind: OnceLock::new(),
             state: Mutex::new(State {
                 found: Found::Nothing,
@@ -349,7 +351,7 @@ impl Updates {
         installs_itself(self.kind(), automatic)
             && matches!(self.state.lock().found, Found::Ready { untried: true, .. })
             // Nothing runs as administrator by itself. The runner of the tests always does.
-            && (self.test.is_some() || !windows_platform::ntfs::is_elevated())
+            && (self.test.is_some() || !self.elevated)
     }
 
     /// Looks on a thread of its own. `asked`: by the user.
@@ -678,7 +680,9 @@ mod tests {
 
     #[test]
     fn a_ready_version_is_told_once_and_installed_by_itself_only_while_untried() {
-        let updates = Updates::new(std::env::temp_dir().join("fynder-no-update"));
+        let mut updates = Updates::new(std::env::temp_dir().join("fynder-no-update"));
+        // GitHub's runner is an administrator.
+        updates.elevated = false;
         updates.kind.set(Installation::User).unwrap();
         assert!(!updates.wants_to_install(true) && updates.to_tell().is_none());
         let version = Version(9, 0, 0);
@@ -687,6 +691,9 @@ mod tests {
         assert!(updates.wants_to_install(true) && !updates.wants_to_install(false));
         assert_eq!(updates.to_tell(), Some(version));
         assert_eq!(updates.to_tell(), None);
+        updates.elevated = true;
+        assert!(!updates.wants_to_install(true), "never by itself as administrator");
+        updates.elevated = false;
         updates.set_found(ready(false));
         assert!(!updates.wants_to_install(true));
     }
