@@ -10,6 +10,7 @@ Three rounds of security review are in `docs/reviews/` (SF-16, SF-16a, SF-16b). 
 
 ## Rules in force
 - Least privilege. Per-user data. No telemetry, no account, no network listener, no credential storage.
+- One request leaves by itself, to look for a new version ([UPDATE.md](UPDATE.md)): after a start and then once a day, a plain `GET` to the project's website with no data about the user; GitHub sees the IP address. It runs in a short-lived process of its own. `updates.automatic` turns it off.
 - No general key logging and no clipboard collection. The keyboard hook reads keys only to start type-to-search in a file list, the desktop or a file dialog; other keys are not stored (DECISIONS).
 - Names in folders the user may not list never reach the index. The normal scan uses the user's rights. The turbo scan drops such names before they are stored (`ntfs/gate.rs`, `index-engine/src/builder.rs`).
 - No silent elevation. The turbo scan asks once through UAC; the elevated copy exits after its scan.
@@ -42,6 +43,9 @@ Three rounds of security review are in `docs/reviews/` (SF-16, SF-16a, SF-16b). 
 - **Start menu icons:** the shell reads the icon of a Start menu entry wherever its shortcut points, also on a network share. Who can write to the Start menu can run programs at sign-in anyway.
 - **Rights of a drive's root folder:** see DECISIONS.
 - **`cmd` lines** were checked by reading and by tests of the produced text, not by running hostile names through a real `cmd`.
+
+## Updates
+Who can publish on the GitHub repository can reach every copy of Fynder that updates itself: the hash comes from the website and the file from the releases of the same repository ([UPDATE.md](UPDATE.md), Trust). The files are not signed. The default installation is in the user's own folder, where other programs of that user can replace `fynder.exe`; the installation for all users in `C:\Program Files` is protected from that, and only there the turbo scan is offered. The update code has had no security review yet.
 
 ## Still needed before release
 - Code signing: the installer and zip are not signed (docs/PACKAGING.md).

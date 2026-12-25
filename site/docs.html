@@ -55,11 +55,12 @@
 <li><a href="#commands">Commands and web</a></li>
 <li><a href="#calculator">Calculator</a></li>
 <li><a href="#settings">Settings</a></li>
+<li><a href="#updates">Updates</a></li>
 <li><a href="#data">Data folder</a></li>
 </ul></nav>
 <div class="prose">
 <section id="start" aria-labelledby="start-h"><h2 id="start-h">Getting started</h2>
-<p><a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe">Download Fynder-Setup.exe</a> and run it. It installs to <code>C:\Program Files\Fynder</code>. Unless you switch it off in Setup, Fynder then starts with Windows and waits in the notification area. The files are not code signed yet: if Windows SmartScreen asks, choose “More info”, then “Run anyway”.</p>
+<p><a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe">Download Fynder-Setup.exe</a> and run it. It installs for you, without an administrator prompt, into <code>%LOCALAPPDATA%\Programs\Fynder</code>. Its first dialog also offers “for all users”, which installs to <code>C:\Program Files\Fynder</code> with one prompt; the <a href="#first-index">turbo scan</a> needs that. Unless you switch it off in Setup, Fynder then starts with Windows and waits in the notification area. The files are not code signed yet: if Windows SmartScreen asks, choose “More info”, then “Run anyway”.</p>
 <p>To use Fynder without installing it, unpack the <a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Portable.zip">portable zip</a> and start <code>fynder.exe</code>. It keeps its data next to the program. You can also <a href="#build">build it yourself</a>. To remove an installed Fynder, open Settings, Apps, Installed apps.</p>
 <p>Fynder runs on 64-bit Windows 10 (1809 or later) and Windows 11. When it is running:</p>
 <ol>
@@ -92,7 +93,7 @@ cargo run --release -p fynder</code></pre></li>
 <p>USB and network drives are left out until you <a href="#settings">allow them</a>.</p>
 <h3>Turbo scan</h3>
 <p>As an option, Fynder can read the NTFS file table instead of walking through the folders. Windows asks for permission, a helper reads the table and then ends. Nothing keeps running with extra rights. That table also lists names you may not see. Fynder leaves those out before it stores the index.</p>
-<p>Start it with “Scan now” on the Indexing page of <a href="#settings">the settings</a>. The button works only when the program is in a folder that needs administrator rights to change, such as Program Files. Elsewhere another program could have replaced it. A copy you built yourself does not offer it.</p>
+<p>Start it with “Scan now” on the Indexing page of <a href="#settings">the settings</a>. The button works only when the program is in a folder that needs administrator rights to change, such as Program Files, so install Fynder “for all users”. Elsewhere another program could have replaced it. A copy you built yourself does not offer it.</p>
 <h3>Rebuild or pause</h3>
 <p>Type <code>rebuild</code> in the launcher to scan again, or <code>pause</code> and <code>resume</code>. The tray menu can pause too.</p>
 </section>
@@ -286,8 +287,14 @@ cargo run --release -p fynder</code></pre></li>
 <tr><th scope="row"><code>appearance.<wbr>theme</code></th><td><code>system</code>, <code>light</code> or <code>dark</code></td></tr>
 <tr><th scope="row"><code>appearance.<wbr>font_<wbr>scale</code></th><td><code>1.0</code>, from 0.8 to 1.6</td></tr>
 <tr><th scope="row"><code>privacy.<wbr>history_<wbr>enabled</code></th><td><code>true</code>. Opened items, visited folders, past searches</td></tr>
+<tr><th scope="row"><code>updates.<wbr>automatic</code></th><td><code>true</code>. <a href="#updates">Look for new versions and install them</a></td></tr>
 <tr><th scope="row"><code>widget.<wbr>enabled</code></th><td><code>false</code>. The desktop search box</td></tr>
 </tbody></table>
+</section>
+<section id="updates" aria-labelledby="updates-h"><h2 id="updates-h">Updates</h2>
+<p>Fynder looks for a new version a minute after it starts and then once a day. It downloads it, checks it, installs it while no window of Fynder is open and you are away from the keyboard, and starts again in the notification area.</p>
+<p>A copy installed for all users downloads by itself too, but waits for you: choose “Update now” in the tray menu or at the bottom of the launcher (<span class="keys"><kbd>Ctrl</kbd> + <kbd>U</kbd></span>), and Windows asks for permission once. A copy you built yourself does not look by itself.</p>
+<p>To turn it off, use the switch in Settings, About. “Check now” works either way. <a href="privacy.html#network">What goes online</a>.</p>
 </section>
 <section id="data" aria-labelledby="data-h"><h2 id="data-h">Data folder</h2>
 <p>Fynder keeps everything in <code>%LOCALAPPDATA%\Fynder</code>. The portable version uses its <code>fynder-data</code> folder next to the program.</p>
@@ -296,6 +303,7 @@ cargo run --release -p fynder</code></pre></li>
 <tr><th scope="row"><code>history.<wbr>json</code></th><td>What you opened, visited folders, recent searches and favorites</td></tr>
 <tr><th scope="row"><code>saved-<wbr>searches.<wbr>txt</code></th><td>Searches you saved in deep search</td></tr>
 <tr><th scope="row"><code>index\</code></th><td>The index, for each drive</td></tr>
+<tr><th scope="row"><code>update\</code></th><td>A new version that was downloaded and is not installed yet</td></tr>
 </tbody></table>
 <p>To start fresh, quit Fynder and delete the folder. Your files are not affected. To use another folder, set the environment variable <code>FYNDER_DATA</code> before you start Fynder.</p>
 </section>

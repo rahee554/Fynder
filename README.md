@@ -46,7 +46,8 @@
 | **Quick Switch** | <kbd>Ctrl</kbd>+<kbd>G</kbd> moves an open or save dialog to the folder you have open in Explorer. |
 | **Deep search** | A full window with columns, filters, a preview, multiple selection and saved searches. |
 | **Remembers for you** | Files you opened and folders you visited rise to the top. One switch turns that off. |
-| **Private** | No account, no telemetry, no ads. Everything stays on your computer. |
+| **Updates itself** | Looks once a day, installs by itself, and one switch turns that off. |
+| **Private** | No account, no telemetry, no ads. Your names and searches stay on your computer. |
 
 ## Light on your computer
 
@@ -105,14 +106,16 @@ Fynder is one small program without a background service. Measured with the rele
 
 ## Install
 
-1. Download **[Fynder-Setup.exe](https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe)** and run it. It installs to `C:\Program Files\Fynder`.
+1. Download **[Fynder-Setup.exe](https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe)** and run it. It installs for you, into `%LOCALAPPDATA%\Programs\Fynder`, without an administrator prompt.
 2. Fynder indexes your drives once. From then on it starts with Windows and waits in the notification area.
 3. Tap <kbd>Ctrl</kbd> twice, or type in any Explorer window.
+
+The first dialog of Setup also offers **for all users**, which installs to `C:\Program Files\Fynder` with one administrator prompt. Choose it for several accounts, or for the faster turbo scan. Windows then asks once for each update. A copy that is already in Program Files stays there.
 
 Prefer not to install? Unpack [Fynder-Portable.zip](https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Portable.zip) and start `fynder.exe`. All versions are under [Releases](https://github.com/rahee554/Fynder/releases). To remove Fynder: Settings > Apps > Installed apps.
 
 > [!NOTE]
-> Version 0.1 is a first public preview. The files are not code signed yet, so Windows SmartScreen may ask before the first start: choose **More info**, then **Run anyway**. `SHA256SUMS.txt` in each release has the checksums.
+> Version 0.2 is a public preview. The files are not code signed yet, so Windows SmartScreen may ask before the first start: choose **More info**, then **Run anyway**. `SHA256SUMS.txt` in each release has the checksums.
 
 ## Shortcuts
 
@@ -174,7 +177,8 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DECISIONS.md](docs/D
 ## Privacy
 
 - The index holds names, folders, sizes and dates, never the contents of files. It stays in `%LOCALAPPDATA%\Fynder` with your settings and history. The portable version keeps them next to the program.
-- Fynder never goes online by itself. A web keyword opens your browser, and only when you press Enter.
+- Once a day Fynder asks the project's website, a page on GitHub, whether there is a new version, and downloads it from GitHub. It sends nothing about you or your computer; GitHub sees your IP address, as with any page. Settings > About turns this off.
+- Otherwise Fynder does not go online by itself. A web keyword opens your browser, and only when you press Enter.
 - A low-level keyboard hook makes double Ctrl and typing in Explorer possible. Windows shows such a hook every key press. Fynder turns keys into text only when a file list has the focus, and never logs or stores them.
 
 Details: [privacy page](https://rahee554.github.io/Fynder/privacy.html) and [docs/SECURITY.md](docs/SECURITY.md). Please report security problems [in private](SECURITY.md).

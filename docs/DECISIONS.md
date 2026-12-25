@@ -64,3 +64,12 @@
 - **No second window after a timeout.** The disk is asked before the job goes to the Explorer worker. A window that has begun and does not answer in time still gets there, so no other one opens. A file dialog that does not follow in time is reported.
 - **Drives that can not be read** (locked by BitLocker) are listed when they are built in. Opening one skips the check that reads the drive, so that Windows can ask for the key; this was not run on a locked drive. Empty card readers are left out. Windows does not say when such a drive becomes readable, so opening Places looks again in the background.
 - **Drives are no favorites:** they are always in the list, and the favorites store only holds what the index knows.
+
+## 2026-12-25: updates (SF-29)
+- **Updates by themselves (owner).** Fynder looks a minute after it starts and then once a day, and installs what it finds. One switch turns it off. It is the only thing that goes online by itself.
+- **Install for the user by default (owner).** This replaces the installer decision of the same day (Program Files with one administrator prompt). The reason is updates without any question. The price: the turbo scan needs the installation for all users, and the program in the user's folder can be replaced by other programs of that user. An existing copy in Program Files stays there, and Setup never makes a second copy of the other kind.
+- **Not `C:\ProgramData`:** every account may create files there (`icacls`: `BUILTIN\Users:(CI)(WD,AD)`), so it is no place for a program.
+- **No service with full rights.** A service that installs without asking would have to run all the time with the highest rights and take a file from a user's process. That is a way to take over the computer, and Fynder has no service at all.
+- **A separate, short-lived process** does the looking and downloading. The one in the tray never loads the network code, so its memory does not grow, and a fault in that code does not take it down.
+- **For all users a click:** Windows asks for permission, and a question that appears by itself would be refused or, worse, accepted by habit. So Fynder downloads, checks and offers "Update now".
+

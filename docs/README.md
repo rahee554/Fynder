@@ -17,6 +17,7 @@ How to use Fynder is in the [user guide](https://rahee554.github.io/Fynder/docs.
 | [SEARCH.md](SEARCH.md) | Query grammar, ranking and caches |
 | [WINDOWS.md](WINDOWS.md) | NTFS, keyboard, Explorer and file dialogs |
 | [UI.md](UI.md) | Windows, design tokens, keyboard, accessibility |
+| [UPDATE.md](UPDATE.md) | Automatic updates: who updates how, what is online, trust |
 | [SECURITY.md](SECURITY.md) | Safety and privacy rules. To report a problem, see the [security policy](../SECURITY.md) |
 | [DECISIONS.md](DECISIONS.md) | Decisions and the reasons for them |
 

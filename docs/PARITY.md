@@ -66,6 +66,7 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Launcher position (drag) | Implemented | `app/src/app.rs` (`launcher_moved`, `place_launcher`), `launcher.slint` | Not run live |
 | Quick drive selection | Implemented | `app/src/places.rs` | Ctrl+B and a letter: live test on GitHub with C:; offline, locked and removable drives not run |
 | Portable mode | Implemented | `app/src/main.rs` (`own_data_folder`), docs/PACKAGING.md | A folder `fynder-data` next to the program, or `FYNDER_DATA` |
+| Automatic updates | Partly | `.github/workflows/pages.yml`, `installer/fynder.iss`, `scripts/test-update.ps1` | Program side built apart (SF-29); update test not run yet; the administrator prompt is not covered by a test |
 | Full-text content search, AI, clipboard history | Not | none | Out of scope |
 
 ## Known gaps

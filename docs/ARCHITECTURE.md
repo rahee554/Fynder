@@ -10,6 +10,7 @@ Describes the tree at 96756b7. Decisions are in docs/DECISIONS.md; where this pa
 
 ## Shape
 - One per-user process (`crates/app`). It has a native Slint UI thread and worker threads. No always-on service. No network listener. No telemetry.
+- Updates ([UPDATE.md](UPDATE.md)): a short-lived second process does all network work, so the one in the tray never loads that code.
 - The only elevated code is the "turbo scan" helper: a short-lived copy of the same exe, started after one UAC prompt for all drives, that reads the MFT and streams entries back over named pipes restricted to the user (`windows-platform/src/ntfs/elevated.rs`). It exits when the scan ends and nothing elevated stays resident.
 - Settings, history and index are in the per-user data folder (`%LOCALAPPDATA%\Fynder`). `FYNDER_DATA` moves that folder; it is the only portable option.
 

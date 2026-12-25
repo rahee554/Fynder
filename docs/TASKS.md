@@ -47,6 +47,7 @@ Live run = hidden Windows 11 desktop (build 26300), release build of 9b8c972, 10
 | SF-25 | Folder favorites and quick drive selection (after 0.1.0) | ui-designer | Merged | 8b5aa9e, 7af2b53, d6cd4ae, 1896be4, 0ff420c | two reviews, findings fixed; pictures and key checks (`render_ui`), unit tests; live test (SF-27) | recent folders in Places and locked, offline and removable drives not run live |
 | SF-26 | Editor for search filters (after 0.1.0) | settings | Merged | 7b88a08, 21130e4, 49d4fae, cbce84b | pictures looked at, unit tests; filters from the settings file in the live test (SF-27) | editor not run live |
 | SF-27 | Live test of Places, favorites, Pinyin and filters (after 0.1.0) | windows-shell | Merged | 06f5e5f | 32 checks passed on GitHub, and the five older groups again ([run](https://github.com/rahee554/Fynder/actions/runs/51680252855)) | the save dialog and the old open dialog with Places |
+| SF-29 | Automatic updates (for 0.2.0) | coordinator | In progress | 4faa2a6, b881b2f | contract in UPDATE.md; publishing, installer and test written (SF-29b) | update and installer tests not run on GitHub; program side and review open |
 | SF-28 | Review of Pinyin and the filter editor (after 0.1.0) | critique | Merged | 829102a, f284231 | two rounds. Fixed: two searches at a new snapshot could wait for each other for good (not in 0.1.0), filters of one letter, small faults of the editor and the filter buttons | none; `bj qrep` stays a documented limit (SEARCH) |
 
 ## Release 0.1.0 gates

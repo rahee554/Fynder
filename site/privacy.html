@@ -53,7 +53,7 @@
 </ul></nav>
 <div class="prose">
 <section id="short" aria-labelledby="short-h"><h2 id="short-h">In short</h2>
-<p>Fynder works on your computer and for you alone. It has no account, no telemetry and no online service. It contains no code that talks to a network service. The only thing that leaves is a web search you start yourself, and that goes through your browser.</p>
+<p>Fynder works on your computer and for you alone. It has no account and no telemetry. By itself it goes online for one thing: to <a href="#network">look for a new version</a>, which you can turn off. A web search you start yourself goes through your browser.</p>
 </section>
 <section id="keyboard" aria-labelledby="keyboard-h"><h2 id="keyboard-h">What the keyboard hook sees</h2>
 <p>Two features need to notice keys while another program is in front: the double tap of Ctrl, and typing in Explorer. For this Fynder uses a low-level keyboard hook. You should know what that means.</p>
@@ -77,7 +77,9 @@
 <p>Set <code>privacy.history_enabled</code> to <code>false</code> and the history is deleted and no longer kept. Favorites stay.</p>
 </section>
 <section id="network" aria-labelledby="network-h"><h2 id="network-h">What goes online</h2>
-<p>Nothing by itself. There is no update check and no crash report.</p>
+<p><strong>Updates.</strong> A minute after it starts, and then once a day, Fynder asks this website whether there is a new version. It is a plain request for one small file. Nothing about you, your files or your computer is sent. The website and the downloads are on GitHub, so GitHub sees your IP address, as it does for any page you open. A new version is downloaded from GitHub and checked before it is installed. A copy you built yourself does not look by itself.</p>
+<p>One switch turns this off: Settings, About. “Check now” there still works when you click it.</p>
+<p>There is no crash report.</p>
 <p>A web keyword such as <code>wiki fjord</code> opens an address in your browser when you press Enter. While you type, nothing is sent and no suggestions are fetched.</p>
 <p>Network folders are read only if you add them. Files that are only in the cloud are listed, but not downloaded by the index or the preview.</p>
 </section>

@@ -49,7 +49,9 @@ The program puts the second address together itself, from the version. The file 
 ## Setup
 `PrivilegesRequired=lowest`, `PrivilegesRequiredOverridesAllowed=dialog`, `UsePreviousPrivileges=yes`: for one user by default, for all users on request (`/ALLUSERS` when silent), and an upgrade stays what it was.
 
-With `/UPDATE=1` Setup always starts Fynder again as the original user, whether it succeeded or not: with `--updated` when the new version is in place, else with `--background`. `--updated` is a start in the background that then says "Fynder 0.2.0 is installed" in the tray. Setup without that switch behaves as before.
+Setup refuses a first installation of one kind while the other kind is installed, so that there are never two copies.
+
+When Windows' question is refused, Setup ends before its own code runs, and Fynder is still running. In every other case, with `/UPDATE=1` Setup always starts Fynder again as the original user, whether it succeeded or not: with `--updated` when the new version is in place, else with `--background`. `--updated` is a start in the background that then says "Fynder 0.2.0 is installed" in the tray. Setup without that switch behaves as before.
 
 ## Settings
 `updates.automatic` (default on). It is taken as off when the settings file could not be read, and after a damaged one was set aside, like the history. An imported file can turn it off, never on. "Check now" works with the switch off.
@@ -60,4 +62,4 @@ With `/UPDATE=1` Setup always starts Fynder again as the original user, whether 
 - The files are not signed, so the question of Windows says "Unknown publisher".
 
 ## Tests
-A build with the feature `live-input` (never shipped) takes `FYNDER_UPDATE_URL=http://127.0.0.1:<port>/` as the place of `latest.json` and of the files, and does not look by itself without it. With that variable it looks two seconds after the start and counts as idle at once. `scripts/test-update.ps1` runs installed, one-user and portable updates that way on GitHub's Windows.
+A build with the feature `live-input` (never shipped) also accepts a second start with `--install-update`, handed to the running copy, as the click on "Update now". It takes `FYNDER_UPDATE_URL=http://127.0.0.1:<port>/` as the place of `latest.json` and of the files, and does not look by itself without it. With that variable it looks two seconds after the start and counts as idle at once. `scripts/test-update.ps1` runs installed, one-user and portable updates that way on GitHub's Windows.

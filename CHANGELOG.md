@@ -18,6 +18,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - An editor for your own search filters, such as `src:` for `rs;toml`, in Settings > Search.
 - Places (Ctrl+B): favorite folders, drives with their free space, and recent folders in one list. Enter takes the Explorer window or file dialog there, Tab searches in it, and a letter picks a drive.
 - Ctrl+D adds a result to the favorites or removes it. Alt+Up and Alt+Down change their order.
+- Fynder updates itself: once a day it asks the project's website for a new version, downloads and checks it, and installs it. Settings > About turns that off. A copy for all users offers "Update now", because Windows asks for permission.
+
+### Changed
+
+- Setup installs for you, into `%LOCALAPPDATA%\Programs\Fynder`, without an administrator prompt. "For all users" in its first dialog installs to `C:\Program Files\Fynder`, which the turbo scan needs. A copy that is already there stays there.
 
 ### Fixed
 
