@@ -45,7 +45,7 @@ Three rounds of security review are in `docs/reviews/` (SF-16, SF-16a, SF-16b). 
 - **`cmd` lines** were checked by reading and by tests of the produced text, not by running hostile names through a real `cmd`.
 
 ## Updates
-Who can publish on the GitHub repository can reach every copy of Fynder that updates itself: the hash comes from the website and the file from the releases of the same repository ([UPDATE.md](UPDATE.md), Trust). The files are not signed. The default installation is in the user's own folder, where other programs of that user can replace `fynder.exe`; the installation for all users in `C:\Program Files` is protected from that, and only there the turbo scan is offered. The update code has had no security review yet.
+Who can publish on the GitHub repository can reach every copy of Fynder that updates itself: the hash comes from the website and the file from the releases of the same repository ([UPDATE.md](UPDATE.md), Trust). The files are not signed. The default installation is in the user's own folder, where other programs of that user can replace `fynder.exe`; the installation for all users in `C:\Program Files` is protected from that, and only there the turbo scan is offered. The update code was reviewed apart ([SF-30](reviews/SF-30-updater.md)): no critical, high or medium finding is open.
 
 ## Still needed before release
 - Code signing: the installer and zip are not signed (docs/PACKAGING.md).

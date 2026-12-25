@@ -6,14 +6,15 @@
 
 # Status
 
-[Release 0.1.0](https://github.com/rahee554/Fynder/releases/tag/v0.1.0), 2026-12-25. The gates and what was left out are in [TASKS.md](TASKS.md).
+[Release 0.2.0](https://github.com/rahee554/Fynder/releases/tag/v0.2.0), 2026-12-25, after [0.1.0](https://github.com/rahee554/Fynder/releases/tag/v0.1.0) of the same day. The gates and what was left out are in [TASKS.md](TASKS.md).
 
 ## Where things stand
 - Live run on a hidden Windows 11 desktop (build 26300), release build of 9b8c972, 105-item sample index: launcher typing and arrow keys; Ctrl+, opens settings with all nine pages; closing hides it; tray menu opens and closes with Esc; tray > Settings works; a second start shows the launcher; Alt+F4 hides the launcher and it comes back; Ctrl+F opens deep search and typing gives results.
 - Same run repeated with the release build of 9d12679: launcher, settings, second start, Alt+F4 and deep search work.
 - Installer: installed, started, upgraded while running, quit and removed on a clean Windows Server of GitHub Actions (`scripts/test-installer.ps1`, f0d0f93). That run starts Fynder in the background as sign-in does and checks that no window shows.
 - Live test with real keys and clicks (`scripts/test-live.ps1`, workflow Live) on Windows Server 2025 of GitHub Actions, 21533d9, three runs, 80 checks each, all passed ([one of them](https://github.com/rahee554/Fynder/actions/runs/51679375320)): double Ctrl and what must not trigger it; open, reveal, previews and actions in the launcher; typing in an Explorer folder, in This PC and on the desktop; no reaction in the address bar, the search box and while renaming; Ctrl+G and picking in new, old and save dialogs; deep search, settings and the tray menu. Only difference to the released program: it takes the keys that the test sends for typed ones. Before them, one run of the same program missed its very first double Ctrl, on a machine that had just started; the cause is not known.
-- After 0.1.0, on `main` but in no release yet: Places (Ctrl+B), favorites, Pinyin and own filters. Live test in the same way: 32 more checks passed, and the five groups above passed again ([run](https://github.com/rahee554/Fynder/actions/runs/51680252855)).
+- New in 0.2.0: Places (Ctrl+B), favorites, Pinyin and own filters. Live test in the same way: 32 more checks passed, and the five groups above passed again ([run](https://github.com/rahee554/Fynder/actions/runs/51680252855)).
+- Automatic updates, new in 0.2.0 (`scripts/test-update.ps1`, workflow Live, group update): an installed, an all-users and a portable copy replace themselves and start again; a wrong hash, a wrong size and a false version are refused; the process in the tray loads no network code ([run](https://github.com/rahee554/Fynder/actions/runs/51705004136) at 7e87261, repeated after the review fixes before the tag).
 - Not run live: Explorer tabs of Windows 11, Quick Switch without Ctrl+G, drag and drop, the widget, the installer on a personal PC.
 - Review status: no critical, high or medium finding is open in the latest round for each review track (docs/reviews). The low findings of the last rounds are fixed too; what is accepted is listed in docs/SECURITY.md.
 
@@ -80,6 +81,8 @@ Idle CPU of the engine: 0 to 0.16 % of one core over 20 s, target 0.5 %. The tim
 | 829102a | GitHub Actions, CI workflow | one test failed: the icon cache got no icon within 20 s; not seen in the runs before or after | the cause is not known; lookups are now tried again |
 | 06f5e5f (run from a temporary branch, same program code) | GitHub Actions, Live workflow: the five groups and Places | all passed | after 0.1.0: Places, favorites, Pinyin, filters |
 | 4096064, tag `v0.1.0` | GitHub Actions, Release workflow ([run](https://github.com/rahee554/Fynder/actions/runs/51681326655)): fmt, clippy, tests, build, installer test, publishing | all passed | the published files: setup 7.62 MB, zip 7.70 MB; checksums match after a download, Windows Defender finds nothing |
+| 7e87261 | GitHub Actions, Live workflow: all seven groups | all passed | 0.2.0 before the review fixes |
+| 8510310 | GitHub Actions, CI and packaging workflows | all passed | the same; installer test with the upgrade from 0.1.0 |
 | a32620d | Installer build by `scripts/package.ps1` | setup 7.11 MB, zip 6.97 MB | not installed or published; the build after 4ee06d2 no longer needs the Visual C++ runtime |
 
 ## Not done for 0.1.0

@@ -298,10 +298,10 @@ impl Updates {
         let automatic = core.settings().updates.automatic;
         let test_build = cfg!(feature = "live-input");
         let due = self.state.lock().schedule.is_due(Instant::now());
-        if due && looks_by_itself(self.kind(), automatic, test_build, self.test.is_some()) {
+        let restarting = self.restart_wanted().is_some();
+        if due && !restarting && looks_by_itself(self.kind(), automatic, test_build, self.test.is_some()) {
             return self.look(core, false);
         }
-        let restarting = self.restart_wanted().is_some();
         let waiting = restarting || self.wants_to_install(automatic);
         if waiting && self.quiet(core) {
             core.announce(Notice::Update);
