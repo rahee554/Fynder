@@ -6,7 +6,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
@@ -294,6 +294,17 @@ pub fn hold_checked(path: &Path, size: Option<u64>, expected: &str) -> io::Resul
     Ok(file)
 }
 
+/// `path` with every link on the way resolved. A file that is held open there stays at that path: its
+/// folders can not be renamed, and a folder that is not empty can not be turned into a link.
+pub fn real_path(path: &Path) -> io::Result<PathBuf> {
+    let real = std::fs::canonicalize(path)?;
+    // Setup is not given the `\\?\` form of a path on a drive.
+    Ok(match real.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+        Some(plain) if plain.as_bytes().get(1) == Some(&b':') => PathBuf::from(plain),
+        _ => real,
+    })
+}
+
 /// The arguments of a silent update by Setup.
 pub fn setup_args(all_users: bool) -> [&'static str; 5] {
     let (quiet, mode) = if all_users { ("/SILENT", "/ALLUSERS") } else { ("/VERYSILENT", "/CURRENTUSER") };
@@ -328,7 +339,6 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
-    use std::path::PathBuf;
     use std::time::Duration;
 
     fn soon() -> Instant {
@@ -415,6 +425,9 @@ mod tests {
         assert!(std::fs::remove_file(&path).is_err());
         assert!(std::fs::rename(&path, path.with_extension("x")).is_err());
         drop(held);
+        let real = real_path(&path).unwrap();
+        assert!(!real.to_string_lossy().starts_with('\\'), "{real:?}");
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "abc");
         std::fs::remove_file(&path).unwrap();
     }
 

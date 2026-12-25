@@ -498,9 +498,10 @@ impl Updates {
     /// Setup quits this program when it installs. If it ends and Fynder is still here, it did not.
     fn run_setup(&self, version: Version, sha256: &str, all_users: bool) -> io::Result<()> {
         let (dir, name) = self.download_of(version, Kind::Setup);
-        logic::remove_others(&dir, name)?;
-        let setup = dir.join(name);
+        let setup = windows::real_path(&dir.join(name))?;
         self.state.lock().held = Some(windows::hold_checked(&setup, None, sha256)?);
+        // Nothing else may be where Setup is started from: it would load libraries from there.
+        logic::remove_others(setup.parent().unwrap_or(&dir), name)?;
         windows::start_setup(&setup, all_users)?.wait()?;
         std::thread::sleep(SETUP_GRACE);
         Err(io::Error::other("Setup ended without installing it"))
