@@ -1,5 +1,6 @@
 ; Fynder installer. See docs/PACKAGING.md.
 ;   ISCC [/DAppVersion=v0.1.0] [/DSourceExe=<path to fynder.exe>] [/O<folder>] installer\fynder.iss
+; Fynder runs Setup with /UPDATE=1 to update itself (docs/UPDATE.md).
 
 ; Earlier versions protect the temporary folder of the uninstaller, which runs as administrator, less.
 #if Ver < EncodeVer(6, 7, 0)
@@ -36,11 +37,13 @@ VersionInfoTextVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}
 #endif
 
-; C:\Program Files\Fynder, with one administrator prompt. The turbo scan needs a folder that other
-; programs of the user can not write to. /CURRENTUSER installs without administrator rights into
-; %LOCALAPPDATA%\Programs\Fynder.
-PrivilegesRequired=admin
-PrivilegesRequiredOverridesAllowed=commandline
+; For the user who starts Setup, into %LOCALAPPDATA%\Programs\Fynder, without any prompt, so that updates
+; need none either. The first dialog offers "for all users" (/ALLUSERS): C:\Program Files\Fynder, with one
+; administrator prompt. The turbo scan needs that, a folder that other programs of the user can not write
+; to. An upgrade stays what it was; [Code] keeps a second copy of the other kind away.
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+UsePreviousPrivileges=yes
 DefaultDirName={autopf}\Fynder
 DisableDirPage=yes
 AlwaysShowDirOnReadyPage=yes
@@ -91,12 +94,27 @@ Name: "{autodesktop}\Fynder"; Filename: "{app}\fynder.exe"; Comment: "Find files
 ; Removed in [Code].
 Filename: "{app}\fynder.exe"; Parameters: "--start-with-windows"; Flags: runasoriginaluser; Tasks: autostart
 ; Explorer starts it with the rights of the user, even if Setup itself was started as administrator.
-Filename: "{win}\explorer.exe"; Parameters: """{app}\fynder.exe"""; Description: "Start Fynder"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{win}\explorer.exe"; Parameters: """{app}\fynder.exe"""; Description: "Start Fynder"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: not IsUpdate
 
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   ApprovedKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run';
+  { The entry under Installed apps, named after AppId. }
+  EntryKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E1B3C52-9A4D-4F0E-B6C8-2D5A91F4E37B}_is1';
+
+var
+  { The new files are in place. }
+  Installed: Boolean;
+
+{ The name of the user who is signed in at this screen. }
+function WTSQuerySessionInformation(Server, SessionId: DWORD; InfoClass: Integer;
+  var Buffer, Bytes: DWORD): BOOL;
+  external 'WTSQuerySessionInformationW@wtsapi32.dll stdcall';
+procedure WTSFreeMemory(Buffer: DWORD);
+  external 'WTSFreeMemory@wtsapi32.dll stdcall';
+function CopyText(Destination: String; Source: DWORD; Characters: Integer): DWORD;
+  external 'lstrcpynW@kernel32.dll stdcall';
 
 { The uninstaller has no CloseApplications, so it uses the Restart Manager itself. }
 function RmStartSession(var Session: DWORD; Flags: DWORD; SessionKey: String): DWORD;
@@ -108,6 +126,73 @@ function RmShutdown(Session: DWORD; ActionFlags: Cardinal; StatusCallback: Cardi
   external 'RmShutdown@rstrtmgr.dll stdcall delayload uninstallonly';
 function RmEndSession(Session: DWORD): DWORD;
   external 'RmEndSession@rstrtmgr.dll stdcall delayload uninstallonly';
+
+{ Fynder started this Setup to update itself. }
+function IsUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
+{ Empty when Windows does not tell, as in a session without a desktop. }
+function SignedInUser(): String;
+var
+  Buffer, Bytes: DWORD;
+begin
+  Result := '';
+  { The current server, the current session, WTSUserName. }
+  if not WTSQuerySessionInformation(0, $FFFFFFFF, 5, Buffer, Bytes) then
+    exit;
+  SetLength(Result, 257);
+  CopyText(Result, Buffer, 257);
+  WTSFreeMemory(Buffer);
+  Result := Copy(Result, 1, Pos(#0, Result) - 1);
+end;
+
+{ Whether there is a copy of the other kind than the one being installed. The one of a user is looked for
+  as that user: with the password of an administrator, Setup itself is somebody else. }
+function OtherKindInstalled(): Boolean;
+var
+  Code: Integer;
+begin
+  if IsAdminInstallMode then
+    Result := ExecAsOriginalUser(ExpandConstant('{sys}\reg.exe'), 'query "HKCU\' + EntryKey + '"', '',
+      SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0)
+  else
+    Result := RegKeyExists(HKLM, EntryKey);
+end;
+
+{ Only a first installation of its kind is checked: an upgrade and an update change nothing about who has
+  Fynder where. }
+function InitializeSetup(): Boolean;
+var
+  SignedIn, Other: String;
+begin
+  Result := True;
+  if RegKeyExists(HKA, EntryKey) then
+    exit;
+  if OtherKindInstalled() then
+  begin
+    if IsAdminInstallMode then
+      Other := 'for you only'
+    else
+      Other := 'for all users';
+    SuppressibleMsgBox('Fynder is already installed ' + Other + '.' + #13#10 + #13#10 +
+      'Run Setup without a switch to upgrade that copy. To change the kind of installation, uninstall ' +
+      'Fynder first; your settings and index can be kept.', mbError, MB_OK, IDOK);
+    Result := False;
+    exit;
+  end;
+  { Started as administrator with the password of somebody else: "only for me" would mean that account. }
+  if IsAdmin and not IsAdminInstallMode then
+  begin
+    SignedIn := SignedInUser();
+    if (SignedIn <> '') and (CompareText(SignedIn, GetUserNameString) <> 0) then
+      Result := SuppressibleMsgBox('Setup runs as "' + GetUserNameString + '", but "' + SignedIn +
+        '" is signed in. Fynder would be installed for "' + GetUserNameString + '" only.' + #13#10 + #13#10 +
+        'To install it for yourself, choose Cancel and start Setup without "Run as administrator".',
+        mbConfirmation, MB_OKCANCEL or MB_DEFBUTTON2, IDCANCEL) = IDOK;
+  end;
+end;
 
 { A running program can not be opened for writing. }
 function InUse(const FileName: String): Boolean;
@@ -212,6 +297,40 @@ begin
       Result := False;
       exit;
     end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+    Installed := True;
+end;
+
+{ An update always leaves Fynder in the tray again, whether it worked or not. This is the only place that
+  starts it. If the old one still runs, the second start hands "--background" over to it and ends, which
+  does nothing. When the question of Windows is refused, Setup ends before any of this code runs.
+
+  ExecAsOriginalUser: with the rights of who started Setup, not with those Setup asked for. SW_SHOWNORMAL:
+  Windows applies the value given here to the first window a program shows. }
+procedure DeinitializeSetup();
+var
+  Exe, Arguments: String;
+  Code: Integer;
+begin
+  if not IsUpdate then
+    exit;
+  if Installed then
+    Arguments := '--updated'
+  else
+    Arguments := '--background';
+  try
+    Exe := ExpandConstant('{app}\fynder.exe');
+    if FileExists(Exe) then
+      if not ExecAsOriginalUser(Exe, Arguments, '', SW_SHOWNORMAL, ewNoWait, Code) then
+        Log('Fynder could not be started: ' + SysErrorMessage(Code));
+  except
+    { Setup ended before it knew the folder. Nothing was asked to quit then. }
+    Log('Fynder was not started: ' + GetExceptionMessage);
+  end;
 end;
 
 { Also covers an entry the app wrote itself. One that points at another copy stays. }
