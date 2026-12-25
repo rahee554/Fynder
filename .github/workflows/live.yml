@@ -54,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [explorer, launcher, bar, dialogs, windows, places]
+        group: [explorer, launcher, bar, dialogs, windows, places, update]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -73,10 +73,23 @@ jobs:
             exit 1
           }
       - name: Fynder with keyboard and mouse
-        if: matrix.group != 'explorer'
+        if: matrix.group != 'explorer' && matrix.group != 'update'
         shell: pwsh
         timeout-minutes: 12
         run: ./scripts/test-live.ps1 -Exe exe/fynder.exe -Group ${{ matrix.group }} -Out live
+      - name: Install Inno Setup
+        if: matrix.group == 'update'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"))) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup could not be installed" }
+          }
+      - name: Fynder updates itself
+        if: matrix.group == 'update'
+        shell: pwsh
+        timeout-minutes: 15
+        run: ./scripts/test-update.ps1 -Exe exe/fynder.exe -Out live
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:

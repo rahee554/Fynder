@@ -1,9 +1,11 @@
-# Installs, starts, upgrades and uninstalls Fynder for real and checks every trace of it. For a throwaway
-# machine only: GitHub's runner, or a virtual machine with -Force. Run it as administrator.
-#   .\scripts\test-installer.ps1 [-Setup dist\Fynder-Setup.exe] [-Version 0.1.0] [-Force]
+# Installs, starts, upgrades and uninstalls Fynder for real and checks every trace of it: for one user (the
+# normal installation), for all users, and, with -OldSetup, an upgrade of the released 0.1.0. For a
+# throwaway machine only: GitHub's runner, or a virtual machine with -Force. Run it as administrator.
+#   .\scripts\test-installer.ps1 [-Setup dist\Fynder-Setup.exe] [-Version 0.2.0] [-OldSetup <file>] [-Force]
 param(
     [string]$Setup = 'dist\Fynder-Setup.exe',
     [string]$Version = '',
+    [string]$OldSetup = '',
     [switch]$Force
 )
 
@@ -11,13 +13,24 @@ $ErrorActionPreference = 'Stop'
 if (-not ($env:GITHUB_ACTIONS -or $Force)) {
     throw 'This installs and removes Fynder on this computer. Use a virtual machine and add -Force.'
 }
-$dir = Join-Path $env:ProgramFiles 'Fynder'
-$exe = Join-Path $dir 'fynder.exe'
-$startMenu = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Fynder.lnk'
-$desktop = Join-Path $env:PUBLIC 'Desktop\Fynder.lnk'
-$entry = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E1B3C52-9A4D-4F0E-B6C8-2D5A91F4E37B}_is1'
+$id = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7E1B3C52-9A4D-4F0E-B6C8-2D5A91F4E37B}_is1'
 $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $quiet = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+$menu = 'Microsoft\Windows\Start Menu\Programs\Fynder.lnk'
+# Where each kind of installation puts things.
+$kinds = @{
+    user = @{ Dir = "$env:LOCALAPPDATA\Programs\Fynder"; Entry = "HKCU:\$id"
+        Menu = Join-Path $env:APPDATA $menu; Desktop = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Fynder.lnk' }
+    all = @{ Dir = Join-Path $env:ProgramFiles 'Fynder'; Entry = "HKLM:\$id"
+        Menu = Join-Path $env:ProgramData $menu; Desktop = Join-Path $env:PUBLIC 'Desktop\Fynder.lnk' }
+}
+# The copy the functions below look at.
+function Use-Kind([string]$Name) {
+    $script:copy = $kinds[$Name]
+    $script:other = $kinds[@{ user = 'all'; all = 'user' }[$Name]]
+    $script:dir = $copy.Dir
+    $script:exe = Join-Path $dir 'fynder.exe'
+}
 
 function Assert([string]$What, [bool]$Ok) {
     if (-not $Ok) {
@@ -33,10 +46,14 @@ function Wait-Until([int]$Seconds, [scriptblock]$Test) {
     }
     return $false
 }
-function Install([string]$Log) {
-    $p = Start-Process (Resolve-Path $Setup) -ArgumentList ($quiet + "/LOG=`"$env:TEMP\$Log`"") -Wait -PassThru
-    if ($p.ExitCode -ne 0) { Get-Content "$env:TEMP\$Log" -Tail 60 }
-    Assert "setup ends with 0 ($Log)" ($p.ExitCode -eq 0)
+function Invoke-Setup([string]$File, [string[]]$Switches, [string]$Log) {
+    $p = Start-Process (Resolve-Path $File) -ArgumentList ($quiet + $Switches + "/LOG=`"$env:TEMP\$Log`"") -Wait -PassThru
+    $p.ExitCode
+}
+function Install([string]$Log, [string[]]$Switches = @(), [string]$File = $Setup) {
+    $code = Invoke-Setup $File $Switches $Log
+    if ($code -ne 0) { Get-Content "$env:TEMP\$Log" -Tail 60 }
+    Assert "setup ends with 0 ($Log)" ($code -eq 0)
 }
 # The launcher and the Explorer bar exist from the start, cloaked, so that they can appear at once. Windows
 # calls them visible. winit has an empty message window of its own.
@@ -82,53 +99,86 @@ function Start-Quietly {
     'memory: {0:N1} MB private' -f ($p.PrivateMemorySize64 / 1MB)
 }
 
-'--- refuses a folder that programs of the user can write to'
-$p = Start-Process (Resolve-Path $Setup) -ArgumentList ($quiet + "/DIR=C:\FynderElsewhere") -Wait -PassThru
-Assert "setup ends with $($p.ExitCode)" ($p.ExitCode -ne 0 -and -not (Test-Path 'C:\FynderElsewhere\fynder.exe'))
+'--- refuses a folder that programs of the user can write to, when it installs for all users'
+$code = Invoke-Setup $Setup '/ALLUSERS', '/DIR=C:\FynderElsewhere' 'elsewhere.log'
+Assert "setup ends with $code" ($code -ne 0 -and -not (Test-Path 'C:\FynderElsewhere\fynder.exe'))
 
-'--- first installation'
-Install 'install.log'
-Assert $exe (Test-Path $exe)
-$info = (Get-Item $exe).VersionInfo
-Assert "program version $($info.ProductVersion), $($info.CompanyName)" (-not $Version -or $info.ProductVersion -like "$Version*")
-Assert 'licence texts' ((Test-Path "$dir\LICENSE") -and (Test-Path "$dir\THIRD-PARTY-LICENSES.txt"))
-Assert 'uninstaller' (Test-Path "$dir\unins000.exe")
-$shell = New-Object -ComObject WScript.Shell
-foreach ($link in $startMenu, $desktop) {
-    Assert "shortcut $link" ((Test-Path $link) -and $shell.CreateShortcut($link).TargetPath -eq $exe)
+# Everything from the first installation to the last trace. No switch: what Setup does by itself.
+function Test-Kind([string]$Name, [string[]]$Switches, [string]$OtherSwitch) {
+    Use-Kind $Name
+    "--- ${Name}: first installation"
+    Install "install-$Name.log" $Switches
+    Assert $exe (Test-Path $exe)
+    $info = (Get-Item $exe).VersionInfo
+    Assert "program version $($info.ProductVersion), $($info.CompanyName)" (-not $Version -or $info.ProductVersion -like "$Version*")
+    Assert 'licence texts' ((Test-Path "$dir\LICENSE") -and (Test-Path "$dir\THIRD-PARTY-LICENSES.txt"))
+    Assert 'uninstaller' (Test-Path "$dir\unins000.exe")
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($link in $copy.Menu, $copy.Desktop) {
+        Assert "shortcut $link" ((Test-Path $link) -and $shell.CreateShortcut($link).TargetPath -eq $exe)
+    }
+    $app = Get-ItemProperty $copy.Entry
+    Assert "installed apps: $($app.DisplayName) $($app.DisplayVersion), $($app.Publisher)" ($app.DisplayName -eq 'Fynder')
+    Assert 'installed apps: icon' ($app.DisplayIcon -like "$exe*")
+    Assert 'nothing of the other kind' (-not (Test-Path $other.Entry) -and -not (Test-Path $other.Dir) -and
+        -not (Test-Path $other.Menu))
+    Assert "starts with Windows: $(Get-RunEntry)" ((Get-RunEntry) -eq "`"$exe`" --background")
+    Start-Quietly
+
+    "--- ${Name}: no second copy of the other kind"
+    $code = Invoke-Setup $Setup $OtherSwitch "other-$Name.log"
+    Assert "setup with $OtherSwitch ends with $code" ($code -ne 0 -and -not (Test-Path $other.Dir) -and -not (Test-Path $other.Entry))
+
+    "--- ${Name}: upgrade while it runs, after start with Windows was turned off"
+    Remove-ItemProperty $run -Name Fynder
+    Remove-Item $copy.Desktop
+    # Without a switch: an upgrade stays what it was.
+    Install "upgrade-$Name.log"
+    Assert 'the running program was closed' (-not (Get-Fynder))
+    Assert 'program is there' (Test-Path $exe)
+    Assert 'still one copy of the same kind' ((Test-Path $copy.Entry) -and -not (Test-Path $other.Entry) -and -not (Test-Path $other.Dir))
+    Assert 'start with Windows stays off' ($null -eq (Get-RunEntry))
+    Assert 'the deleted desktop shortcut stays away' (-not (Test-Path $copy.Desktop))
+
+    "--- ${Name}: quit with nothing running"
+    $data = "$env:LOCALAPPDATA\Fynder"
+    if (Test-Path "$data.away") { Remove-Item "$data.away" -Recurse }
+    Move-Item $data "$data.away"
+    Start-Process $exe -ArgumentList '--quit' -Wait
+    Assert 'touches no data folder' (-not (Test-Path $data))
+    Move-Item "$data.away" $data
+
+    "--- ${Name}: uninstall while it runs"
+    Start-Process $exe -ArgumentList '--start-with-windows' -Wait
+    Assert 'start with Windows is on again' ($null -ne (Get-RunEntry))
+    Start-Quietly
+    Uninstall
 }
-$app = Get-ItemProperty $entry
-Assert "installed apps: $($app.DisplayName) $($app.DisplayVersion), $($app.Publisher)" ($app.DisplayName -eq 'Fynder')
-Assert 'installed apps: icon' ($app.DisplayIcon -like "$exe*")
-Assert "starts with Windows: $(Get-RunEntry)" ((Get-RunEntry) -eq "`"$exe`" --background")
-Start-Quietly
+function Uninstall {
+    Start-Process "$dir\unins000.exe" -ArgumentList $quiet -Wait
+    Assert 'program folder is gone' (Wait-Until 60 { -not (Test-Path $dir) })
+    Assert 'process is gone' (-not (Get-Fynder))
+    Assert 'start menu shortcut is gone' (-not (Test-Path $copy.Menu))
+    Assert 'desktop shortcut is gone' (-not (Test-Path $copy.Desktop))
+    Assert 'installed apps entry is gone' (Wait-Until 30 { -not (Test-Path $copy.Entry) })
+    Assert 'start with Windows entry is gone' ($null -eq (Get-RunEntry))
+    Assert 'settings and index were kept' (Test-Path "$env:LOCALAPPDATA\Fynder")
+}
 
-'--- upgrade while it runs, after start with Windows was turned off'
-Remove-ItemProperty $run -Name Fynder
-Remove-Item $desktop
-Install 'upgrade.log'
-Assert 'the running program was closed' (-not (Get-Fynder))
-Assert 'program is there' (Test-Path $exe)
-Assert 'start with Windows stays off' ($null -eq (Get-RunEntry))
-Assert 'the deleted desktop shortcut stays away' (-not (Test-Path $desktop))
+Test-Kind 'user' @() '/ALLUSERS'
+Test-Kind 'all' '/ALLUSERS' '/CURRENTUSER'
 
-'--- quit with nothing running'
-$data = "$env:LOCALAPPDATA\Fynder"
-if (Test-Path "$data.away") { Remove-Item "$data.away" -Recurse }
-Move-Item $data "$data.away"
-Start-Process $exe -ArgumentList '--quit' -Wait
-Assert 'touches no data folder' (-not (Test-Path $data))
-Move-Item "$data.away" $data
-
-'--- uninstall while it runs'
-Start-Process $exe -ArgumentList '--start-with-windows' -Wait
-Assert 'start with Windows is on again' ($null -ne (Get-RunEntry))
-Start-Quietly
-Start-Process "$dir\unins000.exe" -ArgumentList $quiet -Wait
-Assert 'program folder is gone' (Wait-Until 60 { -not (Test-Path $dir) })
-Assert 'process is gone' (-not (Get-Fynder))
-Assert 'start menu shortcut is gone' (-not (Test-Path $startMenu))
-Assert 'installed apps entry is gone' (-not (Test-Path $entry))
-Assert 'start with Windows entry is gone' ($null -eq (Get-RunEntry))
-Assert 'settings and index were kept' (Test-Path "$env:LOCALAPPDATA\Fynder")
+if ($OldSetup) {
+    '--- the released 0.1.0, installed for all users, stays where it is'
+    Use-Kind 'all'
+    Install 'old.log' @() $OldSetup
+    Assert $exe (Test-Path $exe)
+    $before = (Get-FileHash $exe).Hash
+    Start-Quietly
+    # As a double click would: no switch that names the kind.
+    Install 'from-old.log'
+    Assert 'the program was replaced in Program Files' ((Get-FileHash $exe).Hash -ne $before)
+    Assert 'one copy, for all users' ((Test-Path $copy.Entry) -and -not (Test-Path $other.Entry) -and -not (Test-Path $other.Dir))
+    Uninstall
+}
 'Installer test passed.'
