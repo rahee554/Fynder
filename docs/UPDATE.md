@@ -16,7 +16,7 @@ Fynder looks for a new version one minute after it starts and then once a day. I
 | Portable (folder `fynder-data` next to the program) | that folder | Everything by itself, while the computer is idle |
 | Any other, such as a build of your own | none of the above | Never looks by itself. "Check now" names the new version and opens its page |
 
-"Idle" is: no window of Fynder open, no key or mouse for a minute, no full-screen program, no scan running.
+"Idle" is: no window of Fynder open, no file operation that was started from Fynder still running, no key or mouse for a minute, no full-screen program, no scan running. A Fynder that runs as administrator installs nothing by itself; it offers the update.
 
 **"Update now"** shows in three places as long as a version is ready: a message in the tray, once per version and start; the first entry of the tray menu; and one short line at the bottom of the launcher, which a click or Ctrl+U takes. It never opens a window by itself and never takes the keyboard.
 
@@ -35,13 +35,13 @@ Fynder looks for a new version one minute after it starts and then once a day. I
 The program puts the second address together itself, from the version. The file has no addresses, so that it can not send Fynder elsewhere. Unknown fields are ignored. Pre-releases are never offered. Nothing about the user or the computer is sent: a plain `GET` with the user agent `Fynder`.
 
 ## In the program
-1. The running Fynder starts itself again as `fynder.exe --look-for-update <setup|portable|none> <folder>`, like the helper of the turbo scan: no window, no instance check. This process does all network work and ends, so the one in the tray never loads the network code and its memory does not grow. It is ended after 15 minutes.
+1. The running Fynder starts itself again as `fynder.exe --look-for-update <setup|portable|none> <folder>`, like the helper of the turbo scan: no window, no instance check. This process does all network work and ends, so the one in the tray never loads the network code (`winhttp.dll` is loaded late, and from System32 only) and its memory does not grow. It is ended after 15 minutes.
 2. It reads `latest.json` (at most 16 KiB) and stops when the version is not higher than its own.
 3. It downloads into `<folder>\<version>\`, at most the size that was named and never more than 64 MiB, and compares size and SHA-256. A file that is already there and right is used again. Nothing else may be in that folder.
 4. It writes one line of JSON to its standard output and ends: `{"state":"current"}`, `{"state":"newer","version":"0.2.0"}` (kind `none`), `{"state":"ready","version":"0.2.0","file":"C:\\...","sha256":"..."}` or `{"state":"failed","why":"..."}`.
-5. To install, Fynder opens the file so that nobody can change, replace or delete it, compares the SHA-256 once more through that handle, and keeps the handle until it ends.
+5. To install, Fynder opens the file so that nobody can change, replace or delete it, compares the SHA-256 once more through that handle, and keeps the handle until it ends. What it starts is the path of that handle, so a link on the way can not lead elsewhere.
    - Setup: starts `Fynder-Setup.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE=1`, for one user with `/VERYSILENT` and `/CURRENTUSER`, for all users with `/ALLUSERS`. Not with `runas`: Setup asks for the rights itself and so still knows who the user is. If Setup ends while Fynder still runs, nothing was installed: Fynder says so when the user had asked, and offers it again.
-   - Portable: unpacks with `%SystemRoot%\System32\tar.exe` into `<folder>`, renames `fynder.exe` to `fynder-old.exe`, moves the new files in, ends, and starts the new program as its last act. If anything fails the old name comes back. The next start deletes `fynder-old.exe`.
+   - Portable: unpacks with `%SystemRoot%\System32\tar.exe` into `<folder>`, renames `fynder.exe` to `fynder-old.exe`, moves the new files in, ends, and starts the new program as its last act. If anything fails, also the start of the new program, the old one comes back. The next start deletes `fynder-old.exe`.
 6. A version is installed by itself once. `<folder>\tried.txt` holds the last one; if the program is still older afterwards, only the user can start that update again. Without this a faulty release would go round in circles.
 
 `<folder>` is `update` in the data folder. It is emptied when its version is not newer than the program.

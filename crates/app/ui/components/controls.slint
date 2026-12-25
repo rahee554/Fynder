@@ -45,7 +45,8 @@ export component Button inherits Rectangle {
     forward-focus: p;
     property <color> fg: primary ? Theme.on-fill : danger ? Theme.danger : enabled && (!quiet || p.hover || p.has-focus) ? Theme.text : Theme.text-dim;
     height: 32px * Theme.font-scale;
-    min-width: 80px;
+    // Never narrower than the text, however little room the row leaves.
+    min-width: max(80px, lay.preferred-width);
     preferred-width: lay.preferred-width;
     horizontal-stretch: 0;
     vertical-stretch: 0;

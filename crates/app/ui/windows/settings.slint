@@ -632,7 +632,7 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.page == 7: VerticalLayout {
-                    VerticalLayout { padding-bottom: 8px; Label { text: "Fynder has no account and sends nothing. It indexes names, sizes and dates, never file contents."; color: Theme.text-dim; wrap: word-wrap; } }
+                    VerticalLayout { padding-bottom: 8px; Label { text: "Fynder has no account and sends nothing about you. It indexes names, sizes and dates, never file contents."; color: Theme.text-dim; wrap: word-wrap; } }
                     SwitchRow { title: "Remember what I open and which folders I visit"; detail: "Kept on this PC only. Improves the order of results."; on <=> root.settings.remember-history; changed => { root.changed(); } }
                     Setting {
                         title: "History";
@@ -691,7 +691,8 @@ export component SettingsWindow inherits Window {
                             title: root.update-status;
                             detail: root.update-detail;
                             Rectangle {
-                                width: 1px;
+                                // Not `width`, which would hold the button to its smallest width.
+                                min-width: 1px;
                                 height: 0px;
                                 accessible-role: text;
                                 accessible-live-region: polite;
