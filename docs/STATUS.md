@@ -83,6 +83,7 @@ Idle CPU of the engine: 0 to 0.16 % of one core over 20 s, target 0.5 %. The tim
 | 4096064, tag `v0.1.0` | GitHub Actions, Release workflow ([run](https://github.com/rahee554/Fynder/actions/runs/51681326655)): fmt, clippy, tests, build, installer test, publishing | all passed | the published files: setup 7.62 MB, zip 7.70 MB; checksums match after a download, Windows Defender finds nothing |
 | 7e87261 | GitHub Actions, Live workflow: all seven groups | all passed | 0.2.0 before the review fixes |
 | 8510310 | GitHub Actions, CI and packaging workflows | all passed | the same; installer test with the upgrade from 0.1.0 |
+| 39e51d4, tag `v0.2.0` | GitHub Actions: CI, Live with all seven groups ([run](https://github.com/rahee554/Fynder/actions/runs/51723495618)), Release ([run](https://github.com/rahee554/Fynder/actions/runs/51724697528)) with the installer test | all passed | the published files: setup 7.78 MB, zip 7.95 MB; checksums match after a download and equal `latest.json` on the website, Windows Defender finds nothing |
 | a32620d | Installer build by `scripts/package.ps1` | setup 7.11 MB, zip 6.97 MB | not installed or published; the build after 4ee06d2 no longer needs the Visual C++ runtime |
 
 ## Not done for 0.1.0
