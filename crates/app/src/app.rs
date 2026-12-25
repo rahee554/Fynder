@@ -14,6 +14,7 @@ use windows_platform::events::{CapturedKey, PlatformEvent, RawHwnd, TrayCommand,
 use windows_platform::explorer::dialogs;
 use windows_platform::input::{window, HotkeySpec, InputConfig, TrayStatus};
 use windows_platform::sys;
+use windows_platform::update::Installation;
 
 use crate::core::{Core, Notice, Summary};
 use crate::deep::{Deep, View};
@@ -24,6 +25,7 @@ use crate::places;
 use crate::preview;
 use crate::search::{Reply, Searcher, Surface};
 use crate::settings_ui::SettingsUi;
+use crate::update::Found;
 use crate::widget::{self, Widget};
 use crate::{ContrastColors, ExplorerBar, LauncherWindow, Theme};
 
@@ -263,6 +265,8 @@ impl App {
         });
         let call = with.clone();
         l.on_open_deep_search(move || call(&|a| a.launcher_to_deep()));
+        let call = with.clone();
+        l.on_update_chosen(move || call(&|a| a.install_update(true)));
         l.on_preview_requested(move |i| with(&|a| a.preview_row(i.max(0) as usize)));
         let with = callbacks!(&app, bar);
         app.bar.window.on_wanted_height_changed(move |_| with(&|a| a.place_bar()));
@@ -374,6 +378,7 @@ impl App {
                     w.volumes_changed();
                 }
             }
+            Notice::Update => self.update_changed(),
             Notice::Changed => {
                 if let Some(w) = self.deep_ui() {
                     w.index_changed();
@@ -392,7 +397,9 @@ impl App {
     /// Command line of this or a second start.
     pub fn arguments(&self, args: &[String]) {
         match args.first().map(String::as_str) {
-            Some("--background") => {}
+            Some("--background" | "--updated") => {}
+            // For scripts/test-update.ps1 only: does what a click on "Update now" does.
+            Some("--install-update") if cfg!(feature = "live-input") => self.install_update(true),
             Some("--settings") => self.open_settings(0),
             Some("--deep") => self.open_deep(&args[1..].join(" "), None),
             Some("--quit") => self.quit(),
@@ -410,7 +417,62 @@ impl App {
                 self.change_settings(|s| s.widget.enabled = !s.widget.enabled);
             }
             TrayCommand::Settings => self.open_settings(0),
+            TrayCommand::Update => self.install_update(true),
             TrayCommand::Exit => self.quit(),
+        }
+    }
+
+    // ---- updates ------------------------------------------------------------------------------
+
+    fn any_window_open(&self) -> bool {
+        self.launcher.is_visible()
+            || self.bar.is_visible()
+            || self.deep_ui().is_some_and(|w| w.is_open())
+            || self.settings_ui().is_some_and(|w| w.is_open())
+    }
+
+    /// Something about a new version changed, or the computer became quiet.
+    fn update_changed(&self) {
+        let updates = &self.core.updates;
+        if let Some(asked) = updates.restart_wanted() {
+            if asked || !self.any_window_open() {
+                updates.restart_now();
+                self.quit();
+            }
+            return;
+        }
+        let by_itself = updates.wants_to_install(self.core.settings().updates.automatic);
+        if by_itself && !self.any_window_open() && updates.quiet(&self.core) {
+            return self.install_update(false);
+        }
+        let view = updates.view();
+        let offer = view.offer();
+        self.launcher.window.set_update(offer.as_str().into());
+        if let Some(input) = self.core.input.get() {
+            let ready = matches!(view.found, Found::Ready { .. });
+            input.set_tray_update(ready.then(|| format!("&{offer}")));
+            if let Some(version) = updates.to_tell() {
+                let text = match view.kind {
+                    Installation::AllUsers => "Click here to update now. Windows asks for permission.",
+                    _ => "Click here to update now.",
+                };
+                input.notify_update(&format!("Fynder {version} is ready"), text);
+            }
+        }
+        if let Some(w) = self.settings_ui() {
+            w.update_changed();
+        }
+    }
+
+    pub fn install_update(&self, asked: bool) {
+        self.core.updates.install(&self.core, asked);
+    }
+
+    /// The button on the About page.
+    pub fn update_action(&self) {
+        match self.core.updates.view().found {
+            Found::Ready { .. } => self.install_update(true),
+            _ => self.core.updates.look(&self.core, true),
         }
     }
 
@@ -951,6 +1013,10 @@ async fn attach(app: Weak<App>) -> Result<(), slint::PlatformError> {
     READY.store(true, Relaxed);
     let args: Vec<String> = std::env::args().skip(1).collect();
     app.arguments(&args);
+    if args.first().is_some_and(|a| a == "--updated") {
+        let title = format!("Fynder {} is installed", env!("CARGO_PKG_VERSION"));
+        app.core.tell(&title, "It waits here, as before.");
+    }
     Ok(())
 }
 

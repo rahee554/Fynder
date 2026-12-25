@@ -9,10 +9,10 @@ use windows::Win32::UI::Shell::{
     NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, FindWindowW, LoadImageW, PostMessageW,
-    SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenuEx, HICON, IMAGE_ICON, LR_DEFAULTCOLOR,
-    MF_SEPARATOR, MF_STRING, SM_CXSMICON, TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyIcon, DestroyMenu, FindWindowW, InsertMenuW, LoadImageW,
+    PostMessageW, SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenuEx, HICON, IMAGE_ICON,
+    LR_DEFAULTCOLOR, MF_BYPOSITION, MF_SEPARATOR, MF_STRING, SM_CXSMICON, TPM_BOTTOMALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_NULL,
 };
 
 use crate::events::TrayCommand;
@@ -28,6 +28,9 @@ pub enum TrayStatus {
     Busy,
     Paused,
 }
+
+/// Menu id of the update entry, apart from the fixed entries so that "Open" stays the default.
+const UPDATE_ID: usize = 100;
 
 /// What the taskbar sends when the icon is clicked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +52,10 @@ pub(super) struct Tray {
     pub status: TrayStatus,
     pub visible: bool,
     pub messages: Messages,
+    /// The menu entry that installs a ready update.
+    pub update: Option<String>,
+    /// The last message was the one about that update, so a click on it installs.
+    pub update_told: bool,
 }
 
 impl Tray {
@@ -61,6 +68,8 @@ impl Tray {
             status: TrayStatus::Idle,
             visible: false,
             messages: Messages::Plain,
+            update: None,
+            update_told: false,
         }
     }
 
@@ -120,10 +129,12 @@ impl Tray {
         let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &self.filled()) };
     }
 
-    pub fn notify(&self, title: &str, text: &str) {
+    /// `update`: a click on the message installs the update.
+    pub fn notify(&mut self, title: &str, text: &str, update: bool) {
         if !self.visible {
             return;
         }
+        self.update_told = update;
         let mut data = self.data();
         data.uFlags = NIF_INFO;
         data.dwInfoFlags = NIIF_INFO;
@@ -189,7 +200,13 @@ fn copy(target: &mut [u16], text: &str) {
 
 /// Shows the menu at the given screen point and returns the chosen command. Pumps messages while
 /// open, so the caller must hold no borrows.
-pub(super) fn show_menu(window: HWND, x: i32, y: i32, status: TrayStatus) -> Option<TrayCommand> {
+pub(super) fn show_menu(
+    window: HWND,
+    x: i32,
+    y: i32,
+    status: TrayStatus,
+    update: Option<&str>,
+) -> Option<TrayCommand> {
     let pause = if status == TrayStatus::Paused {
         (w!("&Resume indexing"), TrayCommand::ResumeIndexing)
     } else {
@@ -216,6 +233,14 @@ pub(super) fn show_menu(window: HWND, x: i32, y: i32, status: TrayStatus) -> Opt
             }
         };
     }
+    if let Some(label) = update {
+        let label = super::wide(label);
+        // SAFETY: the menu copies the label during the call.
+        unsafe {
+            let _ = InsertMenuW(menu, 0, MF_BYPOSITION | MF_STRING, UPDATE_ID, PCWSTR(label.as_ptr()));
+            let _ = InsertMenuW(menu, 1, MF_BYPOSITION | MF_SEPARATOR, 0, PCWSTR::null());
+        }
+    }
     // SAFETY: the window is ours and the menu valid. Foreground before and WM_NULL after are
     // needed for the menu to close on an outside click.
     let chosen = unsafe {
@@ -228,6 +253,9 @@ pub(super) fn show_menu(window: HWND, x: i32, y: i32, status: TrayStatus) -> Opt
         chosen.0
     };
     let index = usize::try_from(chosen).ok()?.checked_sub(1)?;
+    if index + 1 == UPDATE_ID {
+        return Some(TrayCommand::Update);
+    }
     items.get(index)?.map(|(_, command)| command)
 }
 

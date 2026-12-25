@@ -13,6 +13,7 @@ use std::sync::Arc;
 use windows_platform::input::window;
 use windows_platform::shell::actions::{execute, Action, Target};
 use windows_platform::shell::{commands, pick};
+use windows_platform::update::Installation;
 
 use crate::app::{on_ui, App, Look, ACCENTS};
 use crate::core::{Core, Mounted};
@@ -246,6 +247,8 @@ impl SettingsUi {
             later(move |app, ui| ui.change(app, |s| model::remove_filter(s, i as usize)))
         });
 
+        w.on_update_action(|| later(|app, _| app.update_action()));
+
         w.on_clear_history(|| {
             later(|_, ui| {
                 let core = ui.core.clone();
@@ -342,6 +345,25 @@ impl SettingsUi {
         self.fill_keywords(&s);
         fill(&self.filters, model::filter_rows(&s));
         self.fill_volumes();
+        self.fill_update();
+    }
+
+    /// State of the looking for and installing of a new version.
+    pub fn update_changed(&self) {
+        if self.is_open() {
+            self.fill_update();
+        }
+    }
+
+    fn fill_update(&self) {
+        let view = self.core.updates.view();
+        let (status, detail, button, enabled) = view.about();
+        let w = &self.window;
+        w.set_update_status(status.into());
+        w.set_update_detail(detail.into());
+        w.set_update_button(button.into());
+        w.set_update_enabled(enabled);
+        w.set_updates_itself(view.kind != Installation::Other);
     }
 
     fn fill_keywords(&self, s: &Settings) {

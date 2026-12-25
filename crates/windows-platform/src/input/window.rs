@@ -3,6 +3,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicIsize, Ordering};
+use std::time::Duration;
 
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HWND, POINT, RECT};
@@ -20,12 +21,15 @@ use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegGetValueW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
     KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
 };
+use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId,
 };
 use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, SetFocus, INPUT, INPUT_MOUSE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetLastInputInfo, SendInput, SetFocus, INPUT, INPUT_MOUSE, LASTINPUTINFO,
+};
 use windows::Win32::UI::Shell::{
     SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
@@ -293,6 +297,18 @@ pub fn is_own(hwnd: RawHwnd) -> bool {
     // SAFETY: a stale handle gives 0.
     unsafe { GetWindowThreadProcessId(raw(hwnd), Some(&mut process)) };
     process == 0 || process == std::process::id()
+}
+
+/// How long no key was pressed and the mouse not moved, in this session.
+pub fn input_idle() -> Duration {
+    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: `last` is sized as required.
+    if !unsafe { GetLastInputInfo(&mut last) }.as_bool() {
+        return Duration::ZERO;
+    }
+    // Both count milliseconds since the start of Windows and wrap together.
+    // SAFETY: plain query.
+    Duration::from_millis(u64::from(unsafe { GetTickCount() }.wrapping_sub(last.dwTime)))
 }
 
 /// A full-screen game, video or presentation is in front.

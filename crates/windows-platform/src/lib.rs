@@ -8,3 +8,4 @@ pub mod input;
 pub mod ntfs;
 pub mod shell;
 pub mod sys;
+pub mod update;

@@ -106,6 +106,7 @@ pub struct Settings {
     pub appearance: Appearance,
     pub privacy: Privacy,
     pub widget: Widget,
+    pub updates: Updates,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -243,6 +244,13 @@ pub struct Privacy {
     pub history_enabled: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Updates {
+    /// Look for a new version once a day and install it (docs/UPDATE.md).
+    pub automatic: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Widget {
@@ -265,6 +273,7 @@ impl Default for Settings {
             appearance: Appearance::default(),
             privacy: Privacy::default(),
             widget: Widget::default(),
+            updates: Updates::default(),
         }
     }
 }
@@ -376,6 +385,12 @@ impl Default for Appearance {
 impl Default for Privacy {
     fn default() -> Self {
         Privacy { history_enabled: true }
+    }
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Updates { automatic: true }
     }
 }
 
@@ -733,6 +748,7 @@ mod tests {
         assert_eq!(s.appearance.theme, Theme::System);
         assert!(s.privacy.history_enabled);
         assert!(!s.widget.enabled);
+        assert!(s.updates.automatic);
         assert!(s.actions.is_empty());
     }
 

@@ -22,7 +22,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetLastInputInfo, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, LASTINPUTINFO, MOD_ALT,
     MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN,
 };
-use windows::Win32::UI::Shell::{NINF_KEY, NIN_SELECT};
+use windows::Win32::UI::Shell::{NINF_KEY, NIN_BALLOONUSERCLICK, NIN_SELECT};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EnumChildWindows, GetForegroundWindow,
     GetMessageW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetTimer,
@@ -64,6 +64,8 @@ enum Command {
     TrayVisible(bool),
     TrayStatus(String, TrayStatus),
     Notify(String, String),
+    Update(Option<String>),
+    NotifyUpdate(String, String),
     Shutdown,
 }
 
@@ -106,6 +108,16 @@ impl Controller {
 
     pub fn notify(&self, title: &str, text: &str) {
         self.command(Command::Notify(title.into(), text.into()));
+    }
+
+    /// The first entry of the tray menu while an update is ready, `None` to remove it.
+    pub fn set_tray_update(&self, label: Option<String>) {
+        self.command(Command::Update(label));
+    }
+
+    /// The message about a ready update: a click on it is `TrayCommand::Update`.
+    pub fn notify_update(&self, title: &str, text: &str) {
+        self.command(Command::NotifyUpdate(title.into(), text.into()));
     }
 
     /// Removes hooks, hotkeys and icon and waits for the thread. Also done on drop.
@@ -451,7 +463,7 @@ fn run_commands(window: HWND) {
                 });
                 if let Err(_error) = sync_keyboard_hook(false) {
                     with_service(|s| {
-                        s.tray.notify("Fynder", "Keyboard shortcuts could not be enabled.");
+                        s.tray.notify("Fynder", "Keyboard shortcuts could not be enabled.", false);
                     });
                 }
                 with_service(|s| {
@@ -467,7 +479,13 @@ fn run_commands(window: HWND) {
                 with_service(|s| s.tray.set_status(tooltip, status));
             }
             Command::Notify(title, text) => {
-                with_service(|s| s.tray.notify(&title, &text));
+                with_service(|s| s.tray.notify(&title, &text, false));
+            }
+            Command::Update(label) => {
+                with_service(|s| s.tray.update = label);
+            }
+            Command::NotifyUpdate(title, text) => {
+                with_service(|s| s.tray.notify(&title, &text, true));
             }
             Command::Shutdown => {
                 // SAFETY: ends this thread's loop.
@@ -690,6 +708,12 @@ fn tray_message(window: HWND, wparam: WPARAM, lparam: LPARAM) {
             }
             _ => {}
         },
+        NIN_BALLOONUSERCLICK => {
+            let update = with_service(|s| std::mem::take(&mut s.tray.update_told) && s.tray.update.is_some());
+            if update == Some(true) {
+                emit(PlatformEvent::Tray(TrayCommand::Update));
+            }
+        }
         _ => {}
     }
 }
@@ -713,7 +737,8 @@ fn tray_click(window: HWND, menu: bool, at: Option<(i32, i32)>) {
         return emit(PlatformEvent::Tray(TrayCommand::Open));
     }
     let (Some((x, y)), Some(status)) = (at, with_service(|s| s.tray.status)) else { return };
-    if let Some(command) = tray::show_menu(window, x, y, status) {
+    let update = with_service(|s| s.tray.update.clone()).flatten();
+    if let Some(command) = tray::show_menu(window, x, y, status, update.as_deref()) {
         emit(PlatformEvent::Tray(command));
     }
 }

@@ -63,6 +63,7 @@ pub fn to_ui(s: &Settings) -> SettingsData {
         accent: accent_index(s.appearance.accent),
         text_size: text_size(s.appearance.font_scale),
         remember_history: s.privacy.history_enabled,
+        update_automatically: s.updates.automatic,
     }
 }
 
@@ -87,6 +88,7 @@ pub fn from_ui(d: &SettingsData, s: &mut Settings) {
     s.explorer.enter_on_file = if d.enter_selects { EnterOnFile::Select } else { EnterOnFile::Open };
     s.index.removable_allowed = d.index_removable;
     s.privacy.history_enabled = d.remember_history;
+    s.updates.automatic = d.update_automatically;
     s.appearance.theme = match d.theme {
         1 => Theme::Light,
         2 => Theme::Dark,
@@ -246,6 +248,12 @@ pub fn adopt(current: &Settings, mut new: Settings) -> (Settings, String) {
     if new.general.start_with_windows != current.general.start_with_windows {
         new.general.start_with_windows = current.general.start_with_windows;
         notes.push("Start with Windows was not changed.".to_string());
+    }
+
+    // An import can turn automatic updates off, never on.
+    if new.updates.automatic && !current.updates.automatic {
+        new.updates.automatic = false;
+        notes.push("Automatic updates stay off.".to_string());
     }
 
     let mut waiting = 0;
@@ -607,6 +615,17 @@ mod tests {
     }
 
     #[test]
+    fn an_import_turns_automatic_updates_off_but_never_on() {
+        let on = Settings::default();
+        let mut off = Settings::default();
+        off.updates.automatic = false;
+        let (new, notes) = adopt(&off, on.clone());
+        assert!(!new.updates.automatic && notes.contains("Automatic updates stay off"), "{notes}");
+        let (new, notes) = adopt(&on, off.clone());
+        assert!(!new.updates.automatic && !notes.contains("updates"), "{notes}");
+    }
+
+    #[test]
     fn every_field_maps() {
         let d = to_ui(&Settings::default());
         let changed = SettingsData {
@@ -633,6 +652,7 @@ mod tests {
             accent: 3,
             text_size: 3,
             remember_history: !d.remember_history,
+            update_automatically: !d.update_automatically,
         };
         let mut s = Settings::default();
         from_ui(&changed, &mut s);

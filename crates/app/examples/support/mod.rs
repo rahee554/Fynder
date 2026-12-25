@@ -504,6 +504,7 @@ pub fn fill_settings(w: &SettingsWindow) {
         bar_rows: 1,
         text_size: 1,
         remember_history: true,
+        update_automatically: true,
         ..Default::default()
     });
     let v = |name: &str, detail: &str, state, progress| VolumeRow {

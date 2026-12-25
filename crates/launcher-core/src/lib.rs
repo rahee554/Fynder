@@ -9,6 +9,7 @@ pub mod commands;
 pub mod compose;
 pub mod history;
 pub mod settings;
+pub mod update;
 pub mod web;
 
 mod clean;

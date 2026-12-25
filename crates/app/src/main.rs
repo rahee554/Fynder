@@ -13,6 +13,7 @@ mod places;
 mod preview;
 mod search;
 mod settings_ui;
+mod update;
 mod volumes;
 mod widget;
 
@@ -49,7 +50,8 @@ impl CustomApplicationHandler for NoRawInput {
     }
 }
 
-fn run() -> Result<(), Box<dyn std::error::Error>> {
+/// `Some`: the program to start once this one is all but gone, after a portable update.
+fn run() -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // A second data folder is a second, independent instance.
     let own_data = own_data_folder();
@@ -59,9 +61,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let _guard = match instance::acquire(&args)? {
         // Nothing to quit. Setup and the uninstaller ask as administrator: nothing of the user, such as
         // the data folder, may be touched with those rights.
-        instance::Instance::Primary(_) if args.first().is_some_and(|a| a == "--quit") => return Ok(()),
+        instance::Instance::Primary(_) if args.first().is_some_and(|a| a == "--quit") => return Ok(None),
         instance::Instance::Primary(guard) => guard,
-        instance::Instance::Forwarded => return Ok(()),
+        instance::Instance::Forwarded => return Ok(None),
     };
     slint::BackendSelector::new()
         .backend_name("winit".into())
@@ -85,12 +87,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     drop(app);
     App::forget();
     core.shutdown();
-    Ok(result?)
+    result?;
+    Ok(core.updates.restart_into())
 }
 
 /// Not for the starts that nobody is watching.
 fn shows_errors(args: &[String]) -> bool {
-    !args.first().is_some_and(|a| matches!(a.as_str(), "--background" | "--quit" | "--start-with-windows"))
+    !args.first().is_some_and(|a| {
+        matches!(a.as_str(), "--background" | "--quit" | "--start-with-windows" | "--updated")
+    })
 }
 
 fn main() -> ExitCode {
@@ -100,6 +105,10 @@ fn main() -> ExitCode {
         let code = elevated::helper_main(&args[1..]);
         return ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
+    // Looking for a new version: also short-lived and invisible, and no second instance.
+    if args.first().is_some_and(|a| a == update::LOOK_ARG) {
+        return update::look_main(&args[1..]);
+    }
     // The installer runs this as the user who installs, so that the entry is written in one place.
     if args.first().is_some_and(|a| a == "--start-with-windows") {
         return match window::set_autostart(true) {
@@ -108,7 +117,18 @@ fn main() -> ExitCode {
         };
     }
     match run() {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(restart) => {
+            // The last act: the instance guard is gone, so the new program is the instance.
+            if let Some(exe) = restart {
+                let folder = exe.parent().map(PathBuf::from).unwrap_or_default();
+                if let Err(e) = std::process::Command::new(&exe).arg("--updated").current_dir(folder).spawn()
+                {
+                    window::error_box("Fynder", &format!("The new version could not be started: {e}"));
+                    return ExitCode::FAILURE;
+                }
+            }
+            ExitCode::SUCCESS
+        }
         Err(e) => {
             let message = format!("Fynder could not start: {e}");
             eprintln!("{message}");
@@ -129,5 +149,6 @@ mod tests {
         let shows = |a: &str| shows_errors(&[a.to_string()]);
         assert!(shows_errors(&[]) && shows("--settings"));
         assert!(!shows("--background") && !shows("--quit") && !shows("--start-with-windows"));
+        assert!(!shows("--updated"));
     }
 }

@@ -186,6 +186,13 @@ export component SettingsWindow inherits Window {
     in property <bool> turbo-available: true;
     in property <string> version;
     in property <string> data-folder;
+    /// About updates: what there is, more about it, and the button (`Check now` or `Update now`).
+    in property <string> update-status: "Not checked yet";
+    in property <string> update-detail;
+    in property <string> update-button: "Check now";
+    in property <bool> update-enabled: true;
+    /// False for a copy that never looks by itself.
+    in property <bool> updates-itself: true;
     /// Result of the last action (`Exported to ...`, `This keyword is taken`). Empty: nothing.
     in property <string> message;
 
@@ -223,6 +230,8 @@ export component SettingsWindow inherits Window {
     callback open-data-folder();
     callback open-licenses();
     callback open-website();
+    /// The button of the line about updates.
+    callback update-action();
     callback dismissed();
 
     title: "Fynder settings";
@@ -476,7 +485,7 @@ export component SettingsWindow inherits Window {
                         title: "Turbo scan";
                         detail: root.turbo-available
                             ? "Reads the file tables of NTFS drives instead of every folder. Windows asks for permission each time."
-                            : "Needs Fynder installed for all users.";
+                            : "Not available in this installation; the normal scan finds the same files. For the turbo scan, run Setup again and choose \"for all users\".";
                         Button { text: "Scan now"; icon: IconName.shield; enabled: root.turbo-available; clicked => { root.turbo-scan(); } }
                     }
                     Section {
@@ -665,6 +674,31 @@ export component SettingsWindow inherits Window {
                         alignment: start;
                         Button { text: "Website"; icon: IconName.open; clicked => { root.open-website(); } }
                         Button { text: "Licenses"; clicked => { root.open-licenses(); } }
+                    }
+                    Section {
+                        title: "Updates";
+                        spacing: 0px;
+                        SwitchRow {
+                            title: "Update automatically";
+                            detail: root.updates-itself
+                                ? "Once a day Fynder asks its website for a new version and downloads it from GitHub. Nothing about you or this PC is sent."
+                                : "This copy was not installed by Setup, so it never looks by itself.";
+                            enabled: root.updates-itself;
+                            on <=> root.settings.update-automatically;
+                            changed => { root.changed(); }
+                        }
+                        Setting {
+                            title: root.update-status;
+                            detail: root.update-detail;
+                            Rectangle {
+                                width: 1px;
+                                height: 0px;
+                                accessible-role: text;
+                                accessible-live-region: polite;
+                                accessible-label: root.update-status;
+                            }
+                            Button { text: root.update-button; enabled: root.update-enabled; clicked => { root.update-action(); } }
+                        }
                     }
                     HorizontalLayout {
                         alignment: start;

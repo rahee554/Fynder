@@ -471,6 +471,7 @@ fn settings_states(dir: &Path) {
         }
     }
     filter_states(dir);
+    update_states(dir);
     let mut w = Stage::new(WidgetWindow::new(), 2.0);
     w.resize(240.0, 40.0);
     w.save(dir, "widget-light@2");
@@ -523,6 +524,54 @@ fn filter_states(dir: &Path) {
     }
 }
 
+/// The updates on the About page, and the line of the launcher while a version is ready.
+fn update_states(dir: &Path) {
+    let states = [
+        ("ready", "Fynder 0.2.0 is ready", "Windows asks for permission.", "Update now", true, true),
+        ("checking", "Checking for a new version", "", "Check now", false, true),
+        (
+            "other",
+            "Fynder 0.2.0 is available",
+            "This copy was not installed by Setup. Get the new version from its page.",
+            "Check now",
+            true,
+            false,
+        ),
+        ("failed", "The update check failed", "no connection to the server.", "Check now", true, true),
+    ];
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        for (state, status, detail, button, enabled, itself) in states {
+            let mut s = Stage::new(SettingsWindow::new(), 1.0);
+            theme(&s.ui, dark);
+            fill_settings(&s.ui);
+            s.ui.set_version("0.1.0".into());
+            s.ui.set_update_status(status.into());
+            s.ui.set_update_detail(detail.into());
+            s.ui.set_update_button(button.into());
+            s.ui.set_update_enabled(enabled);
+            s.ui.set_updates_itself(itself);
+            s.ui.set_page(8);
+            slint::platform::update_timers_and_animations();
+            s.resize(820.0, 600.0);
+            s.save(dir, &format!("about-{state}-{name}"));
+        }
+        for scale in [1.0, 2.0] {
+            let mut s = launcher(dark, scale, "report");
+            s.ui.set_update("Update now to 0.2.0".into());
+            set_rows(&mut s, files("report", None, 4));
+            s.save(dir, &format!("launcher-update-{name}@{scale}"));
+        }
+        // Nothing typed, and while Ctrl shows what it can do.
+        let mut s = launcher(dark, 1.0, "");
+        s.ui.set_update("Update now to 0.2.0".into());
+        set_rows(&mut s, files("", None, 8));
+        s.save(dir, &format!("launcher-update-empty-{name}"));
+        s.hold_ctrl();
+        fit(&mut s);
+        s.save(dir, &format!("launcher-update-ctrl-{name}"));
+    }
+}
+
 type Log = Rc<RefCell<Vec<String>>>;
 
 fn keyboard_checks() {
@@ -532,6 +581,17 @@ fn keyboard_checks() {
         move |s: String| events.borrow_mut().push(s)
     };
     let take = || std::mem::take(&mut *events.borrow_mut()).join(" ");
+
+    // Ctrl+U takes the line about a ready update, and nothing without one.
+    let mut s = launcher(false, 1.0, "");
+    set_rows(&mut s, files("", None, 3));
+    let e = log();
+    s.ui.on_update_chosen(move || e("update".into()));
+    s.chord(Key::Control, "u");
+    assert_eq!(take(), "");
+    s.ui.set_update("Update now to 0.2.0".into());
+    s.chord(Key::Control, "u");
+    assert_eq!(take(), "update");
 
     let mut s = launcher(false, 1.0, "");
     set_rows(&mut s, files("", None, 12));

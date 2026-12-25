@@ -25,6 +25,7 @@ use windows_platform::{fs, sys};
 use crate::format;
 use crate::item::{app_id, Item};
 use crate::places;
+use crate::update::Updates;
 use crate::volumes;
 
 /// Something the windows may want to redraw for. Sent from worker threads.
@@ -37,6 +38,8 @@ pub enum Notice {
     Icon(IconKey),
     /// The list of drives and folders.
     Volumes,
+    /// Something about a new version.
+    Update,
 }
 
 pub struct App {
@@ -77,6 +80,7 @@ pub struct Core {
     pub engine: Engine,
     pub explorer: ExplorerService,
     pub icons: IconCache,
+    pub updates: Updates,
     /// Set once the input thread runs. Absent in tests.
     pub input: OnceLock<Controller>,
     settings: RwLock<Arc<Settings>>,
@@ -129,6 +133,7 @@ fn load_settings(path: &Path) -> (Settings, LoadNote) {
     let (mut settings, note) = retrying(|| Settings::load(path));
     if matches!(note, LoadNote::Unreadable { .. } | LoadNote::Corrupt { .. }) {
         settings.privacy.history_enabled = false;
+        settings.updates.automatic = false;
     }
     (settings, note)
 }
@@ -180,6 +185,7 @@ impl Core {
         })?;
         let ready = notify.clone();
         Ok(Arc::new(Core {
+            updates: Updates::new(data.join("update")),
             data,
             engine,
             explorer: ExplorerService::start()?,
@@ -308,6 +314,11 @@ impl Core {
         started.is_ok()
     }
 
+    /// Tells the windows that something changed.
+    pub fn announce(&self, notice: Notice) {
+        (self.notify)(notice)
+    }
+
     /// A message for the user when no window is there to show it.
     pub fn tell(&self, title: &str, text: &str) {
         if let Some(input) = self.input.get() {
@@ -321,7 +332,7 @@ impl Core {
         self.run("maintenance", move || core.maintain());
     }
 
-    fn maintain(&self) {
+    fn maintain(self: &Arc<Self>) {
         if let Some(why) = self.start_problem {
             self.tell("The settings could not be read", why);
         }
@@ -340,6 +351,7 @@ impl Core {
         self.note_opened_files();
         while !self.stopping.load(Relaxed) {
             std::thread::park_timeout(Duration::from_secs(2));
+            self.updates.tick(self);
             self.note_folder(&mut visit);
             let mask = sys::drive_mask();
             if mask != drives || (looked.elapsed() > Duration::from_secs(60) && self.missing_folders()) {
@@ -417,6 +429,7 @@ impl Core {
         if self.stopping.swap(true, Relaxed) {
             return;
         }
+        self.updates.stop();
         if let Some(input) = self.input.get() {
             input.shutdown();
         }
@@ -617,7 +630,10 @@ impl Core {
     /// click on the button. What this user may not list is left out before it reaches the index.
     pub fn turbo_scan(self: &Arc<Self>) {
         if !self.can_turbo() {
-            return self.tell("The turbo scan is not available", "Install Fynder for all users to use it.");
+            return self.tell(
+                "The turbo scan is not available",
+                "Not in this installation; the normal scan works. Run Setup again and choose \"for all users\".",
+            );
         }
         let core = self.clone();
         self.run("turbo", move || {
@@ -966,6 +982,20 @@ mod tests {
         let (history, note) = retrying(|| history::load_history(&path, true));
         release.join().expect("released");
         assert!(matches!(note, LoadNote::Loaded { .. }) && !history.unread);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn automatic_updates_are_off_when_the_settings_can_not_be_trusted() {
+        let dir = folder("updates");
+        let path = dir.join("settings.json");
+        assert!(load_settings(&path).0.updates.automatic, "no file yet");
+        std::fs::write(&path, "{}").expect("written");
+        let held = lock(&path);
+        assert!(!load_settings(&path).0.updates.automatic, "held by another program");
+        drop(held);
+        std::fs::write(&path, "{ damaged").expect("written");
+        assert!(!load_settings(&path).0.updates.automatic, "set aside");
         let _ = std::fs::remove_dir_all(dir);
     }
 

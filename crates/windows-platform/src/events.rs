@@ -32,6 +32,8 @@ pub enum TrayCommand {
     ResumeIndexing,
     ToggleWidget,
     Settings,
+    /// "Update now": the first entry of the menu, or a click on the message about it.
+    Update,
     Exit,
 }
 
