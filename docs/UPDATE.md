@@ -11,12 +11,16 @@ Fynder looks for a new version one minute after it starts and then once a day. I
 ## Which copies can do what
 | Copy | How it is recognised | What happens |
 |---|---|---|
-| For all users (`C:\Program Files\Fynder`) | the entry of our `AppId` under `HKLM\...\Uninstall` names the folder of the running program | Downloaded and checked by itself. A message in the tray then offers "Update to 0.2.0"; one click, and Windows asks for permission |
-| For one user (`/CURRENTUSER`) | the same entry under `HKCU` | Everything by itself, while the computer is idle |
+| For one user, the normal installation (`%LOCALAPPDATA%\Programs\Fynder`) | the entry of our `AppId` under `HKCU\...\Uninstall` names the folder of the running program | Everything by itself, while the computer is idle. Windows never asks |
+| For all users (`C:\Program Files\Fynder`) | the same entry under `HKLM` | Downloaded and checked by itself. Then Fynder offers "Update now"; one click, and Windows asks for permission |
 | Portable (folder `fynder-data` next to the program) | that folder | Everything by itself, while the computer is idle |
 | Any other, such as a build of your own | none of the above | Never looks by itself. "Check now" names the new version and opens its page |
 
 "Idle" is: no window of Fynder open, no key or mouse for a minute, no full-screen program, no scan running.
+
+**"Update now"** shows in three places as long as a version is ready: a message in the tray, once per version and start; the first entry of the tray menu; and one short line at the bottom of the launcher, which a click or Ctrl+U takes. It never opens a window by itself and never takes the keyboard.
+
+**Where Setup installs (owner, 2026-12-25).** Until 0.1.0 Setup installed to `C:\Program Files` with an administrator prompt. From the next version it installs for the user, without any prompt, so that updates need none either. Its first page still offers "for all users", which the turbo scan needs, because that asks for administrator rights only from a folder that other programs can not write to. An existing installation in `C:\Program Files` stays there. `C:\ProgramData` is no place for a program: every account may add files there.
 
 ## What is online
 | Address | Made by |
@@ -36,13 +40,15 @@ The program puts the second address together itself, from the version. The file 
 3. It downloads into `<folder>\<version>\`, at most the size that was named and never more than 64 MiB, and compares size and SHA-256. A file that is already there and right is used again. Nothing else may be in that folder.
 4. It writes one line of JSON to its standard output and ends: `{"state":"current"}`, `{"state":"newer","version":"0.2.0"}` (kind `none`), `{"state":"ready","version":"0.2.0","file":"C:\\...","sha256":"..."}` or `{"state":"failed","why":"..."}`.
 5. To install, Fynder opens the file so that nobody can change, replace or delete it, compares the SHA-256 once more through that handle, and keeps the handle until it ends.
-   - Setup: starts `Fynder-Setup.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE=1`, for one user with `/VERYSILENT` and `/CURRENTUSER`. Not with `runas`: Setup asks for the rights itself and so still knows who the user is. If Setup ends while Fynder still runs, nothing was installed: Fynder says so when the user had asked, and offers it again.
+   - Setup: starts `Fynder-Setup.exe /SILENT /SUPPRESSMSGBOXES /NORESTART /UPDATE=1`, for one user with `/VERYSILENT` and `/CURRENTUSER`, for all users with `/ALLUSERS`. Not with `runas`: Setup asks for the rights itself and so still knows who the user is. If Setup ends while Fynder still runs, nothing was installed: Fynder says so when the user had asked, and offers it again.
    - Portable: unpacks with `%SystemRoot%\System32\tar.exe` into `<folder>`, renames `fynder.exe` to `fynder-old.exe`, moves the new files in, ends, and starts the new program as its last act. If anything fails the old name comes back. The next start deletes `fynder-old.exe`.
 6. A version is installed by itself once. `<folder>\tried.txt` holds the last one; if the program is still older afterwards, only the user can start that update again. Without this a faulty release would go round in circles.
 
 `<folder>` is `update` in the data folder. It is emptied when its version is not newer than the program.
 
 ## Setup
+`PrivilegesRequired=lowest`, `PrivilegesRequiredOverridesAllowed=dialog`, `UsePreviousPrivileges=yes`: for one user by default, for all users on request (`/ALLUSERS` when silent), and an upgrade stays what it was.
+
 With `/UPDATE=1` Setup always starts Fynder again as the original user, whether it succeeded or not: with `--updated` when the new version is in place, else with `--background`. `--updated` is a start in the background that then says "Fynder 0.2.0 is installed" in the tray. Setup without that switch behaves as before.
 
 ## Settings
