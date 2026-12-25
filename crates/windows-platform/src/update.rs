@@ -24,6 +24,7 @@ use windows::Win32::Security::Cryptography::{
     BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash, BCryptHashData, BCRYPT_HASH_HANDLE,
     BCRYPT_SHA256_ALG_HANDLE,
 };
+use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::System::Registry::{
     RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
 };
@@ -36,6 +37,12 @@ const USER_AGENT: PCWSTR = w!("Fynder");
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const FILE_SHARE_READ: u32 = 1;
+
+/// Takes the program folder out of the search for the DLLs that this process loads from now on.
+pub fn system_dlls_only() -> io::Result<()> {
+    // SAFETY: only changes where later loads look.
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }.map_err(io::Error::other)
+}
 
 /// How the running program got onto this PC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

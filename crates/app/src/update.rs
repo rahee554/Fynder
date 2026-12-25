@@ -40,6 +40,10 @@ fn test_server() -> Option<String> {
 /// Entry point of the looking process; `args` is everything after [`LOOK_ARG`]. It shows nothing and
 /// writes one line.
 pub fn look_main(args: &[String]) -> ExitCode {
+    // Before the network code is loaded: it must not come from the folder of the program.
+    if windows::system_dlls_only().is_err() {
+        return ExitCode::FAILURE;
+    }
     let [kind, folder] = args else { return ExitCode::FAILURE };
     let Some(kind) = Kind::from_name(kind) else { return ExitCode::FAILURE };
     // Also if the program that started this one is gone.

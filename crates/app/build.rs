@@ -36,6 +36,9 @@ fn main() {
         // DLLs that the program names itself come from System32 only, never from its own folder.
         if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
             println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+            // Only the process that looks for a new version loads the network code (docs/UPDATE.md).
+            println!("cargo:rustc-link-arg-bins=/DELAYLOAD:winhttp.dll");
+            println!("cargo:rustc-link-arg-bins=delayimp.lib");
         }
         // The version numbers come from the package. The icon gets resource id 1.
         winresource::WindowsResource::new()

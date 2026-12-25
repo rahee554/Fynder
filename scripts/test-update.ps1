@@ -208,6 +208,8 @@ function Assert-Quiet {
     Assert 'the new Fynder keeps running' (@($p).Count -eq 1)
     $windows = [Desktop]::OnScreen($p.ProcessId)
     Assert "shows no window $windows" ($windows.Count -eq 0)
+    $modules = @((Get-Process -Id $p.ProcessId).Modules.ModuleName)
+    Assert "has loaded no network code ($($modules.Count) modules)" ($modules.Count -gt 5 -and $modules -notcontains 'winhttp.dll')
 }
 # The version did not get newer, so the program sees 0.9.0 again. It must leave it alone.
 function Assert-OnlyOnce([int]$Looks, [int]$Installed) {
