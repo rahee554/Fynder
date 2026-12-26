@@ -1,20 +1,31 @@
 //! What can be done with the selected rows: open, reveal, the Windows menu, clipboard, Recycle Bin,
 //! rename and saving the search.
+use search_core::text;
 use slint::winit_030::WinitWindowAccessor;
 use slint::ComponentHandle;
+use slint::{ModelRc, VecModel};
+use std::path::PathBuf;
 use std::rc::Rc;
 use windows_platform::input::window;
-use windows_platform::shell::actions::{execute, Action, Target};
+use windows_platform::shell::actions::{execute, Action};
 use windows_platform::shell::context_menu::{self, MenuOutcome};
+use windows_platform::shell::pick;
 
 use super::{query, Deep};
-use crate::app::on_ui;
+use crate::app::{on_ui, App};
 use crate::exec::{self, Context, Open};
 use crate::item::Item;
+use crate::ticks::let_go;
+use crate::transfer::{self, targets, CHOOSE};
 use crate::{format, Modifiers, Prompt};
 
 /// Opening more than this asks first.
 const ASK_ABOVE: usize = 10;
+/// Tags are looked at one item after the other.
+const TAG_MAX: usize = 1_000;
+/// Tags in the list to choose from; the others are typed, `tag:name`.
+const TAG_ROWS: usize = 14;
+const ANY_TAG: &str = "Any tag";
 const OPEN_MAX: usize = 100;
 const ACT_MAX: usize = 10_000;
 /// Items the Windows menu is asked for at most.
@@ -24,13 +35,13 @@ pub enum Ask {
     Open(Vec<Item>, Open),
     Delete(Vec<Item>),
     Rename(Box<Item>),
+    /// Copy or move (true) to this folder.
+    Transfer(Vec<Item>, bool, PathBuf),
+    /// Give tags. The names are those that all of the items have now.
+    Tag(Vec<Item>, Vec<String>),
     Save,
     /// Remove the saved search of this name.
     Forget(String),
-}
-
-fn targets(items: &[Item]) -> Vec<Target> {
-    items.iter().filter_map(Item::target).collect()
 }
 
 /// `report.final.pdf` selects `report.final`; folders and dot files select everything.
@@ -80,7 +91,7 @@ impl Deep {
         let Some(items) = self.gather(row, OPEN_MAX) else { return };
         let how = match (mods.ctrl, mods.shift) {
             (true, true) => Open::Admin,
-            (true, false) => Open::Reveal,
+            (false, true) => Open::Reveal,
             _ => Open::Default,
         };
         let confirm = items.iter().find_map(exec::needs_confirmation);
@@ -129,6 +140,7 @@ impl Deep {
                 return;
             }
             "delete" => return self.start_delete(row),
+            "tag" => return self.start_tags(row),
             _ => return,
         };
         let Some(items) = self.gather(row, ACT_MAX) else { return };
@@ -162,6 +174,116 @@ impl Deep {
             input: false,
         };
         self.ask(prompt, "", 0, Ask::Delete(items));
+    }
+
+    fn current_row(&self) -> usize {
+        self.window.get_current().max(0) as usize
+    }
+
+    /// The list of tags, or of the folders that were used before.
+    pub(super) fn menu_wanted(self: &Rc<Self>, id: &str) {
+        let (entries, on) = if id == "tags" {
+            let mut tags = self.core.with_history(|h| h.usage.tags());
+            // The most used ones, then by name.
+            tags.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+            tags.truncate(TAG_ROWS);
+            tags.sort_by_key(|(name, _)| text::fold(name));
+            let names: Vec<String> =
+                std::iter::once(ANY_TAG.to_string()).chain(tags.into_iter().map(|t| t.0)).collect();
+            let tag = self.state.borrow().tag.clone();
+            let on = tag.map_or(Some(0), |tag| names.iter().position(|n| *n == tag));
+            (names, on)
+        } else {
+            let known = self.core.with_history(|h| h.destinations.clone());
+            if known.is_empty() {
+                return self.choose_folder(id == "move-to");
+            }
+            (known.into_iter().chain([CHOOSE.to_string()]).collect(), None)
+        };
+        let shown: Vec<slint::SharedString> = entries.iter().map(|e| e.as_str().into()).collect();
+        self.state.borrow_mut().menu = entries;
+        self.window.set_menu_items(ModelRc::new(VecModel::from(shown)));
+        self.window.invoke_open_menu(id.into(), on.map_or(-1, |i| i as i32));
+    }
+
+    pub(super) fn menu_chosen(self: &Rc<Self>, id: &str, index: usize) {
+        let Some(entry) = self.state.borrow().menu.get(index).cloned() else { return };
+        match id {
+            "tags" => {
+                self.state.borrow_mut().tag = (index > 0).then_some(entry);
+                self.show_tags();
+                self.submit(false);
+            }
+            _ if entry == CHOOSE => self.choose_folder(id == "move-to"),
+            _ => self.start_transfer(id == "move-to", entry.into()),
+        }
+    }
+
+    fn choose_folder(self: &Rc<Self>, moving: bool) {
+        // Taken now: the list may be made again while the dialog is open.
+        let Some(items) = self.gather(self.current_row(), ACT_MAX) else { return };
+        let owner = self.hwnd();
+        let core = self.core.clone();
+        self.core.run_user_job("choose folder", move || match pick::folder(owner) {
+            Ok(Some(dir)) => on_ui(move |app| {
+                if let Some(d) = app.deep_ui() {
+                    window::activate(owner);
+                    d.transfer(items, moving, dir);
+                }
+            }),
+            Ok(None) => {}
+            Err(e) => core.tell("The folder could not be chosen", &e.message()),
+        });
+    }
+
+    /// To a folder of the list. One wrong key could send files there, so it asks first.
+    fn start_transfer(&self, moving: bool, dir: PathBuf) {
+        let Some(items) = self.gather(self.current_row(), ACT_MAX) else { return };
+        let (verb, what) = (if moving { "Move" } else { "Copy" }, transfer::title(&items));
+        let prompt = Prompt {
+            title: format!("{verb} {what} to this folder?").into(),
+            detail: dir.to_string_lossy().as_ref().into(),
+            confirm: verb.into(),
+            ..Default::default()
+        };
+        self.ask(prompt, "", 0, Ask::Transfer(items, moving, dir));
+    }
+
+    fn transfer(&self, items: Vec<Item>, moving: bool, dir: PathBuf) {
+        if !transfer::start(&self.core, items, moving, dir) {
+            self.warn("Nothing to move", "Everything selected is already in that folder.");
+        }
+    }
+
+    /// The selection is dragged with the mouse, into any program.
+    pub(super) fn drag(&self, row: usize) {
+        let Some(items) = self.gather(row, transfer::DRAG_MAX) else { return };
+        let before = |app: &App| {
+            if let Some(d) = app.deep_ui() {
+                let_go(d.window.window());
+            }
+        };
+        transfer::drag_out(&self.core, items, self.hwnd(), false, before, |_, _| {});
+    }
+
+    fn start_tags(&self, row: usize) {
+        let Some(items) = self.gather(row, TAG_MAX) else { return };
+        let common = transfer::common_tags(&self.core, &items);
+        let known = self.core.with_history(|h| h.usage.tags());
+        let mut detail = "Separate several with a comma. Then tag: and a name finds them again.".to_string();
+        if !known.is_empty() {
+            let names: Vec<&str> = known.iter().take(12).map(|(name, _)| name.as_str()).collect();
+            detail = format!("Separate several with a comma. In use: {}", names.join(", "));
+        }
+        let prompt = Prompt {
+            title: format!("Tags of {}", transfer::title(&items)).into(),
+            detail: detail.into(),
+            confirm: "Save".into(),
+            input: true,
+            danger: false,
+        };
+        let entry = transfer::tags_entry(&common);
+        self.ask(prompt, &entry, 0, Ask::Tag(items, common));
     }
 
     fn start_rename(&self, item: Item) {
@@ -244,6 +366,18 @@ impl Deep {
                 });
             }
             Ask::Rename(item) => self.finish_rename(item, text),
+            Ask::Transfer(items, moving, dir) => {
+                self.window.invoke_close_prompt();
+                self.transfer(items, moving, dir);
+            }
+            Ask::Tag(items, before) => {
+                self.window.invoke_close_prompt();
+                if transfer::save_tags(&self.core, &items, &before, text) {
+                    self.show_tags();
+                    self.show_selection();
+                    self.index_changed();
+                }
+            }
             Ask::Forget(name) => {
                 self.window.invoke_close_prompt();
                 self.change_saved(|list, _| list.retain(|s| s.name != name));

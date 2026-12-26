@@ -3,7 +3,7 @@
 export enum IconName {
     none, search, file, folder, app, globe, calculator, terminal, star, clock, gear, keyboard, drive,
     palette, shield, info, warning, close, check, plus, chevron-left, chevron-right, chevron-up,
-    chevron-down, copy, cut, trash, eye, open, pause, play, refresh, save, grip,
+    chevron-down, copy, cut, trash, eye, open, pause, play, refresh, save, grip, tag,
 }
 
 /// `add`: adds a folder to the favorites.
@@ -35,6 +35,9 @@ export struct ResultRow {
     section: string,
     /// Number of headings at or above this row (0 when the list has none).
     sections-above: int,
+    /// Has a box to tick, and is ticked.
+    tickable: bool,
+    ticked: bool,
 }
 
 export struct ActionItem {

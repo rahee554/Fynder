@@ -206,8 +206,11 @@ pub fn may_install_by_itself(tried: Option<&str>, version: Version) -> bool {
 
 const FIRST_LOOK: Duration = Duration::from_secs(60);
 const TEST_FIRST_LOOK: Duration = Duration::from_secs(2);
-const DAILY: Duration = Duration::from_secs(24 * 60 * 60);
-const AFTER_FAILURE: Duration = Duration::from_secs(4 * 60 * 60);
+const AGAIN: Duration = Duration::from_secs(4 * 60 * 60);
+/// Mostly a computer that has no network yet.
+const AFTER_FAILURE: Duration = Duration::from_secs(15 * 60);
+/// When the user opens Fynder, a look that is older than this is made again.
+const WHEN_USED: Duration = Duration::from_secs(60 * 60);
 
 /// When the next look is due. Counts running time, so a clock that is set does not matter.
 #[derive(Clone, Copy, Debug)]
@@ -230,8 +233,13 @@ impl Schedule {
         now.saturating_duration_since(self.from) >= self.wait
     }
 
+    /// The user opened Fynder.
+    pub fn used(&mut self) {
+        self.wait = self.wait.min(WHEN_USED);
+    }
+
     pub fn looked(&mut self, now: Instant, ok: bool) {
-        *self = Schedule { from: now, wait: if ok { DAILY } else { AFTER_FAILURE } };
+        *self = Schedule { from: now, wait: if ok { AGAIN } else { AFTER_FAILURE } };
     }
 }
 
@@ -518,9 +526,12 @@ mod tests {
         let mut schedule = Schedule::new(start, false);
         assert!(!schedule.is_due(at(59)) && schedule.is_due(at(60)));
         schedule.looked(at(100), true);
-        assert!(!schedule.is_due(at(100 + 86_399)) && schedule.is_due(at(100 + 86_400)));
+        assert!(!schedule.is_due(at(100 + 14_399)) && schedule.is_due(at(100 + 14_400)));
         schedule.looked(at(200), false);
-        assert!(!schedule.is_due(at(200 + 14_399)) && schedule.is_due(at(200 + 14_400)));
+        assert!(!schedule.is_due(at(200 + 899)) && schedule.is_due(at(200 + 900)));
+        schedule.looked(at(300), true);
+        schedule.used();
+        assert!(!schedule.is_due(at(300 + 3_599)) && schedule.is_due(at(300 + 3_600)));
         // A time before the last look is not due.
         assert!(!schedule.is_due(start));
         assert!(Schedule::new(start, true).is_due(at(2)));

@@ -27,7 +27,7 @@
 ## 2026-12-24: integration (SF-13)
 - **Explorer bar order (owner decision):** in a folder or drive, results come in the order this folder, this drive, other drives, with at least two rows for every section that has something. On the desktop, in This PC and in Home all drives are searched alike. A place typed into the query (`D: report`) wins over the place on screen.
 - **Visited folders (owner decision):** Fynder remembers the folder in the front Explorer window once it has been there for about two seconds, and takes over the "recently used" list that Windows keeps. Both only for items that are in the index, stored on this PC, and off when the history switch is off. A visit counts 0.3 of an open; items directly inside a visited folder get up to 300 points. No extra hook: the existing 2-second maintenance tick compares the front window's title.
-- **Ctrl+Enter (owner decision):** always shows the location of the selected row, also when Enter is set to select instead of open.
+- **Shift+Enter (owner decision; Ctrl+Enter until 0.3.0):** always shows the location of the selected row, also when Enter is set to select instead of open. Ctrl+Enter opens a folder in a new window, and a file always opens with it.
 - **Tab:** goes into a folder (the scope becomes that folder) or completes the text; Right or Ctrl+O opens the actions.
 - **Dangerous actions** (recycle, run as administrator from a custom action, shut down, restart, sign out) ask first. "Cancel" is preselected, so a second Enter by accident does nothing.
 - **Quick Switch (Ctrl+G)** is only registered while a file dialog is in front, so other programs keep the shortcut.
@@ -72,7 +72,7 @@
 - **Drives are no favorites:** they are always in the list, and the favorites store only holds what the index knows.
 
 ## 2026-12-25: updates (SF-29)
-- **Updates by themselves (owner).** Fynder looks a minute after it starts and then once a day, and installs what it finds. One switch turns it off. It is the only thing that goes online by itself.
+- **Updates by themselves (owner).** Fynder looks a minute after it starts and then once a day (since SF-38 every four hours), and installs what it finds. One switch turns it off. It is the only thing that goes online by itself.
 - **Install for the user by default (owner).** This replaces the installer decision of the same day (Program Files with one administrator prompt). The reason is updates without any question. The price: the turbo scan needs the installation for all users, and the program in the user's folder can be replaced by other programs of that user. An existing copy in Program Files stays there, and Setup never makes a second copy of the other kind.
 - **Not `C:\ProgramData`:** every account may create files there (`icacls`: `BUILTIN\Users:(CI)(WD,AD)`), so it is no place for a program.
 - **No service with full rights.** A service that installs without asking would have to run all the time with the highest rights and take a file from a user's process. That is a way to take over the computer, and Fynder has no service at all.
@@ -102,3 +102,13 @@
 - **Weak matches do not stop the search for typing errors.** On a real index `rsut projects` matched nine names such as `usersUtils` below a folder "... Projects". Such hits, and abbreviations alone, now let the second pass run.
 - **An index built with other rules, or in format 3, stays in use until the new scan is done.** A full scan can take more than an hour on a hard disk. The price: what was excluded while Fynder did not run stays findable until then.
 - **Index files of a drive that is off are deleted**, also when they come from an earlier version, but never when the settings file was damaged.
+
+## 2026-12-26: selecting, tags, dragging, update message (SF-38)
+- **Shift+Enter opens the folder (owner).** Ctrl+Enter, which did it, took over "open in new window".
+- **Selection as in Explorer (owner):** Shift and Ctrl with the arrow keys, Ctrl+Space, and Ctrl or Shift with a click, in every list. In the small windows this replaces what Ctrl+click and Shift+click opened.
+- **Another text clears the ticks in the small windows.** Nothing that is out of sight may be copied, moved or deleted. A selection that survives several searches needs a place where it can be seen; that is in the features plan.
+- **A folder from the list asks once,** with its whole path. One wrong key could otherwise send many files to the wrong place. A folder chosen in the Windows dialog does not ask again.
+- **Tags are kept by Fynder,** in the usage history file, not in the files: writing into them would change their date and does not work for every type. The price: other programs do not see them. Clearing the history keeps them, as it keeps favorites.
+- **Own drag source.** Slint can not offer files to other programs, so `shell/drag.rs` runs the drag of Windows with the data object of the shell. The shell leaves out the plain list of paths when the files are in different folders; Fynder adds it, because browsers and mail programs read only that. Moving is left to the target, and Fynder deletes nothing itself.
+- **The update message does not take the keyboard** and waits for a full-screen program to end. A message that takes the focus would catch keys meant for something else. "Later" lasts a day, in memory only.
+- **A look every four hours** and when Fynder is used after an hour, because a new version was only seen after "Check now" (owner). It is one small file, and still nothing about the user is sent.

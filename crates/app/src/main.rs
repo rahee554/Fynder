@@ -13,11 +13,15 @@ mod places;
 mod preview;
 mod search;
 mod settings_ui;
+mod ticks;
+mod transfer;
 mod update;
+mod update_ui;
 mod volumes;
 mod widget;
 
 use slint::winit_030::winit::event_loop::{ActiveEventLoop, DeviceEvents};
+use slint::winit_030::winit::platform::windows::WindowAttributesExtWindows;
 use slint::winit_030::{CustomApplicationHandler, EventResult};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -69,7 +73,8 @@ fn run() -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
         .backend_name("winit".into())
         .renderer_name("software".into())
         // Overlays are created invisible in the background and must never take the focus by that.
-        .with_winit_window_attributes_hook(|attributes| attributes.with_active(false))
+        // Nothing can be dropped on them, and the cursor says so when a drag begins here.
+        .with_winit_window_attributes_hook(|a| a.with_active(false).with_drag_and_drop(false))
         .with_winit_custom_application_handler(NoRawInput)
         .select()?;
     let data = own_data

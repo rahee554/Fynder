@@ -62,6 +62,11 @@ export component LauncherWindow inherits Window {
     /// Draw our own 1 px border: Windows 10, where DWM gives frameless windows none.
     in property <bool> square-border;
 
+    /// Number of ticked rows.
+    in property <int> ticked;
+    /// Files and folders have a box.
+    in property <bool> boxes: true;
+
     // View state --------------------------------------------------------------------------------
     in-out property <string> query <=> field.text;
     in-out property <int> selected <=> list.selected;
@@ -70,9 +75,19 @@ export component LauncherWindow inherits Window {
 
     // Events ------------------------------------------------------------------------------------
     callback query-changed(text: string);
-    /// Enter, a click or Ctrl+1..9. Enter: no modifier; Ctrl+Enter: show in folder; Shift+Enter: free.
+    /// Enter, a click or Ctrl+1..9. Enter: no modifier; Shift+Enter: show in folder; Ctrl+Enter: a folder in a new window.
     callback activate(index: int, mods: Modifiers);
     callback selection-changed(index: int);
+    /// `toggle`, `extend` (from the anchor to here), `anchor`, `all`, `none`. Rust answers with `ticked`.
+    callback tick(index: int, how: string);
+    /// For the ticked rows, or for this one: `copy-to`, `move-to`, `tags`, `copy-path`.
+    callback many(index: int, id: string);
+    callback activate-ticked(mods: Modifiers);
+    /// The field holds a new name or tags, not a search. Esc then goes back to the list.
+    in property <bool> prompting;
+    callback prompt-left();
+    /// The row is dragged with the mouse, and all ticked ones with it if it is one of them.
+    callback drag(index: int);
     callback actions-requested(index: int);
     callback action-chosen(index: int, id: string);
     callback preview-requested(index: int);
@@ -119,7 +134,7 @@ export component LauncherWindow inherits Window {
     /// Ctrl+D does something for this row.
     property <bool> can-star: rows.length > 0 && (kind == RowKind.file || kind == RowKind.folder || kind == RowKind.app || kind == RowKind.add);
     /// The footer says what Ctrl can do while it is held.
-    property <bool> ctrl-hints: field.ctrl-held && !root.actions-open;
+    property <bool> ctrl-hints: field.ctrl-held && !root.actions-open && root.ticked == 0;
     property <length> body-h: rows.length > 0 ? list.wanted-height : notice.title != "" ? 132px * Theme.font-scale : 0px;
 
     function open-actions(index: int) {
@@ -132,10 +147,42 @@ export component LauncherWindow inherits Window {
             root.actions-open = true;
         }
     }
-    function select-by(delta: int) {
-        list.step(delta);
+    function select-by(e: KeyEvent, delta: int) {
+        root.walk(e, delta);
         root.selection-changed(list.selected);
         if (root.preview-open) { root.preview-requested(list.selected); }
+    }
+    /// Moves the cursor. Shift selects the rows on the way, Ctrl leaves the ticks as they are.
+    function walk(e: KeyEvent, delta: int) {
+        if (root.boxes && e.modifiers.shift) {
+            root.tick(list.selected, "anchor");
+            list.select(list.selected + delta);
+            root.tick(list.selected, "extend");
+        } else {
+            list.step(delta);
+            if (root.ticked > 0 && !(e.modifiers.control && e.text != "p" && e.text != "n")) { root.tick(list.selected, "none"); }
+        }
+    }
+    function handle-ticks(e: KeyEvent) -> bool {
+        if (rows.length == 0) { return false; }
+        if (e.text == Key.Space && e.modifiers.control) { root.tick(list.selected, "toggle"); return true; }
+        if (e.modifiers.alt && !e.modifiers.control) {
+            if (e.text.to-lowercase() == "c") { root.many(list.selected, "copy-to"); return true; }
+            if (e.text.to-lowercase() == "m") { root.many(list.selected, "move-to"); return true; }
+            if (e.text.to-lowercase() == "t") { root.many(list.selected, "tags"); return true; }
+        }
+        if (root.ticked == 0) { return false; }
+        if (e.text == Key.Escape) { root.tick(list.selected, "none"); return true; }
+        if (e.text == Key.Return) {
+            root.activate-ticked({ ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt });
+            return true;
+        }
+        if (Nav.ctrl(e, "a")) { root.tick(list.selected, "all"); return true; }
+        if (e.modifiers.control && e.modifiers.shift && !e.modifiers.alt && e.text.to-lowercase() == "c") {
+            root.many(list.selected, "copy-path");
+            return true;
+        }
+        false
     }
     function handle(e: KeyEvent) -> EventResult {
         if (root.actions-open) {
@@ -145,6 +192,11 @@ export component LauncherWindow inherits Window {
             if (e.text == Key.RightArrow || e.text == Key.Tab || e.text == Key.Backtab) { return accept; }
             return reject;
         }
+        if (root.prompting) {
+            if (e.text == Key.Escape) { root.prompt-left(); return accept; }
+            if (e.text == Key.Backspace && field.text == "") { return accept; }
+        }
+        if (root.boxes && root.handle-ticks(e)) { return accept; }
         if (e.text == Key.Escape) {
             if (root.preview-open) { root.preview-open = false; }
             else if (field.text != "") { field.clear(); }
@@ -169,7 +221,7 @@ export component LauncherWindow inherits Window {
             if (rows.length > 0) { root.shortcut(list.selected, "copy-path"); }
             return accept;
         }
-        if (Nav.step(e, root.max-rows) != 0) { select-by(Nav.step(e, root.max-rows)); return accept; }
+        if (Nav.step(e, root.max-rows) != 0) { select-by(e, Nav.step(e, root.max-rows)); return accept; }
         if (e.text == Key.Return) {
             // Also without rows: Rust keeps an early Enter until the first results are there.
             root.activate(list.selected, { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt });
@@ -262,6 +314,10 @@ export component LauncherWindow inherits Window {
         max-rows: root.max-rows;
         show-keys: field.ctrl-held && !root.actions-open && !root.preview-open;
         quiet: root.actions-open;
+        boxes: root.boxes;
+        picking: root.ticked > 0;
+        tick(i, how) => { root.tick(i, how); field.focus(); }
+        drag(i) => { root.drag(i); }
         clicked(i, m) => { root.activate(i, m); }
         context(i) => { root.open-actions(i); }
     }
@@ -302,8 +358,19 @@ export component LauncherWindow inherits Window {
             spacing: 14px;
             // The ready update takes the place of the item count, so nothing moves; news about the
             // index stays.
-            if root.update == "" || root.status.kind != StatusKind.ready: StatusText { status: root.status; horizontal-stretch: 1; }
-            if root.update != "": UpdateLine {
+            if root.ticked > 0: Label {
+                horizontal-stretch: 1;
+                text: root.ticked + " selected";
+                font-size: Theme.t-caption;
+                font-weight: 600;
+                overflow: elide;
+                accessible-live-region: polite;
+            }
+            if root.ticked > 0 && !root.actions-open: KeyHint { keys: "Alt+C"; label: "Copy to"; }
+            if root.ticked > 0 && !root.actions-open: KeyHint { keys: "Alt+M"; label: "Move to"; }
+            if root.ticked > 0 && !root.actions-open: KeyHint { keys: "→"; label: "Actions"; }
+            if root.ticked == 0 && (root.update == "" || root.status.kind != StatusKind.ready): StatusText { status: root.status; horizontal-stretch: 1; }
+            if root.update != "" && root.ticked == 0: UpdateLine {
                 horizontal-stretch: 1;
                 text: root.update;
                 chosen => { root.update-chosen(); field.focus(); }
@@ -311,9 +378,9 @@ export component LauncherWindow inherits Window {
             if root.ctrl-hints: KeyHint { keys: "Ctrl+B"; label: root.places-open ? "Back" : "Places"; }
             if root.ctrl-hints && root.can-star: KeyHint { keys: "Ctrl+D"; label: "Favorite"; }
             if root.ctrl-hints: KeyHint { keys: "Ctrl+F"; label: "Deep search"; }
-            if !root.ctrl-hints && !root.actions-open && rows.length > 0: KeyHint { keys: "Enter"; label: kind == RowKind.calculator ? "Copy" : kind == RowKind.add ? "Add" : root.goes-there && (kind == RowKind.folder || kind == RowKind.drive) ? "Go" : "Open"; }
-            if !root.ctrl-hints && !root.actions-open && rows.length > 0 && (kind == RowKind.folder || kind == RowKind.drive): KeyHint { keys: "Tab"; label: "Search inside"; }
-            if !root.ctrl-hints && !root.actions-open && rows.length > 0: KeyHint { keys: "→"; label: "Actions"; }
+            if !root.ctrl-hints && !root.actions-open && root.ticked == 0 && rows.length > 0: KeyHint { keys: "Enter"; label: kind == RowKind.calculator ? "Copy" : kind == RowKind.add ? "Add" : root.goes-there && (kind == RowKind.folder || kind == RowKind.drive) ? "Go" : "Open"; }
+            if !root.ctrl-hints && !root.actions-open && root.ticked == 0 && rows.length > 0 && (kind == RowKind.folder || kind == RowKind.drive): KeyHint { keys: "Tab"; label: "Search inside"; }
+            if !root.ctrl-hints && !root.actions-open && root.ticked == 0 && rows.length > 0: KeyHint { keys: "→"; label: "Actions"; }
             if root.actions-open: KeyHint { keys: "Enter"; label: "Run"; }
             if root.actions-open: KeyHint { keys: "←"; label: "Back"; }
             HorizontalLayout {
@@ -332,7 +399,7 @@ export component LauncherWindow inherits Window {
         accessible-live-region: polite;
         accessible-label: rows.length == 0 ? "" : root.actions-open
             ? actions[panel.current].label
-            : rows[list.selected].name + ", " + rows[list.selected].path-head + rows[list.selected].path-tail + (rows[list.selected].favorite ? ", favorite" : "") + (rows[list.selected].group != "" ? ", " + rows[list.selected].group : "") + ", " + (list.selected + 1) + " of " + rows.length;
+            : rows[list.selected].name + ", " + rows[list.selected].path-head + rows[list.selected].path-tail + (rows[list.selected].ticked ? ", selected" : "") + (rows[list.selected].favorite ? ", favorite" : "") + (rows[list.selected].group != "" ? ", " + rows[list.selected].group : "") + ", " + (list.selected + 1) + " of " + rows.length;
     }
     // The chip in front of the text appears without a sound.
     Rectangle {

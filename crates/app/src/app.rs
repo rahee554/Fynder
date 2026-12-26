@@ -14,7 +14,6 @@ use windows_platform::events::{CapturedKey, PlatformEvent, RawHwnd, TrayCommand,
 use windows_platform::explorer::dialogs;
 use windows_platform::input::{window, HotkeySpec, InputConfig, TrayStatus};
 use windows_platform::sys;
-use windows_platform::update::Installation;
 
 use crate::core::{Core, Notice, Summary};
 use crate::deep::{Deep, View};
@@ -25,6 +24,7 @@ use crate::preview;
 use crate::search::{Reply, Searcher, Surface};
 use crate::settings_ui::SettingsUi;
 use crate::update::{self, Found};
+use crate::update_ui;
 use crate::widget::{self, Widget};
 use crate::{ContrastColors, ExplorerBar, LauncherWindow, Theme};
 
@@ -72,6 +72,8 @@ pub struct App {
     pub deep: RefCell<Option<Rc<Deep>>>,
     pub settings: RefCell<Option<Rc<SettingsUi>>>,
     widget: RefCell<Option<Widget>>,
+    /// The message that a new version is ready.
+    update_message: RefCell<Option<update_ui::Message>>,
     events: Receiver<PlatformEvent>,
     number: Cell<u64>,
     summary: RefCell<Summary>,
@@ -216,6 +218,16 @@ macro_rules! callbacks {
         w.on_scope_removed(move || call(&|a| a.leave_scope(&a.$field)));
         let call = with.clone();
         w.on_shortcut(move |i, id| call(&|a| a.shortcut(&a.$field, i.max(0) as usize, &id)));
+        let call = with.clone();
+        w.on_tick(move |i, how| call(&|a| a.tick(&a.$field, i.max(0) as usize, &how)));
+        let call = with.clone();
+        w.on_many(move |i, id| call(&|a| a.many_key(&a.$field, i.max(0) as usize, &id)));
+        let call = with.clone();
+        w.on_activate_ticked(move |m| call(&|a| a.activate_ticked(&a.$field, m.clone())));
+        let call = with.clone();
+        w.on_prompt_left(move || call(&|a| a.leave_prompt(&a.$field)));
+        let call = with.clone();
+        w.on_drag(move |i| call(&|a| a.drag_row(&a.$field, i.max(0) as usize)));
         with
     }};
 }
@@ -240,6 +252,7 @@ impl App {
             deep: RefCell::default(),
             settings: RefCell::default(),
             widget: RefCell::default(),
+            update_message: RefCell::default(),
             events,
             number: Cell::new(0),
             summary: RefCell::default(),
@@ -456,17 +469,45 @@ impl App {
         if let Some(input) = self.core.input.get() {
             let ready = matches!(view.found, Found::Ready { .. });
             input.set_tray_update(ready.then(|| format!("&{offer}")));
-            if let Some(version) = updates.to_tell() {
-                let text = match view.kind {
-                    Installation::AllUsers => "Click here to update now. Windows asks for permission.",
-                    _ => "Click here to update now.",
-                };
-                input.notify_update(&format!("Fynder {version} is ready"), text);
+            if let Some(version) = updates.to_tell().filter(|_| !window::is_fullscreen_foreground()) {
+                updates.told(version);
+                // The settings show it already, and without the switch only they do.
+                let shown = self.settings_ui().is_some_and(|w| w.is_open());
+                if self.core.settings().updates.automatic && !shown {
+                    let look = Look::current(&self.core.settings());
+                    let page = update::page_url(version);
+                    let made =
+                        update_ui::Message::show(&version.to_string(), page, view.kind, by_itself, &look);
+                    match made {
+                        Ok(message) => *self.update_message.borrow_mut() = Some(message),
+                        Err(_) => {
+                            let text = "Click here to update now.";
+                            input.notify_update(&format!("Fynder {version} is ready"), text);
+                        }
+                    }
+                }
             }
+        }
+        if !matches!(view.found, Found::Ready { .. }) {
+            self.close_update_message();
         }
         if let Some(w) = self.settings_ui() {
             w.update_changed();
         }
+    }
+
+    /// "Later": the day counts from now.
+    pub fn put_off_update(&self) {
+        if let Found::Ready { version, .. } = self.core.updates.view().found {
+            self.core.updates.told(version);
+        }
+        self.close_update_message();
+    }
+
+    pub fn close_update_message(&self) {
+        // Taken out first: closing the window may lead back here.
+        let message = self.update_message.borrow_mut().take();
+        drop(message);
     }
 
     pub fn install_update(&self, asked: bool) {
@@ -607,6 +648,9 @@ impl App {
         if let Some(w) = self.widget.borrow().as_ref() {
             w.restyle(&look);
         }
+        if let Some(w) = self.update_message.borrow().as_ref() {
+            w.restyle(&look);
+        }
     }
 
     pub fn enter_selects(&self, item: &Item) -> bool {
@@ -621,6 +665,7 @@ impl App {
         if o.hwnd() == 0 {
             return;
         }
+        self.core.updates.used();
         self.dismiss(&self.bar, false);
         let front = window::foreground();
         let behind = match window::explorer_in_front() {
@@ -706,7 +751,7 @@ impl App {
             let text = match (&s.mode, &s.places) {
                 (Mode::Search, None) => self.launcher.window.text(),
                 (Mode::Search, Some(before)) => before.into(),
-                (Mode::Rename { .. }, _) => Default::default(),
+                (Mode::Rename { .. } | Mode::Tags { .. }, _) => Default::default(),
             };
             (text, s.scope.clone())
         };

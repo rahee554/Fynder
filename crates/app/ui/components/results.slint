@@ -2,6 +2,7 @@ import { Theme } from "../theme.slint";
 import { ResultRow, RowKind, IconName, ActionItem, Modifiers, Preview } from "../types.slint";
 import { Icon } from "icon.slint";
 import { Label, HitText, PathText, ScrollBar } from "basics.slint";
+import { CheckBox } from "controls.slint";
 
 /// The shell icon, or a drawn stand-in until Rust has loaded it.
 export component RowIcon inherits Rectangle {
@@ -37,6 +38,10 @@ component RowView inherits Rectangle {
     in property <int> index;
     in property <bool> selected;
     in property <bool> compact;
+    /// Width of the column with the boxes.
+    in property <length> box-w;
+    /// Rows are ticked: those are marked, not the one with the cursor.
+    in property <bool> picking;
     in property <length> section-height;
     /// Show `Ctrl+N`.
     in property <bool> keys;
@@ -44,13 +49,16 @@ component RowView inherits Rectangle {
     in property <bool> quiet;
     callback clicked(mods: Modifiers);
     callback context();
+    callback toggled();
+    callback dragged();
 
+    property <bool> lit: picking ? item.ticked : selected;
     property <bool> has-section: item.section != "";
-    property <color> back: selected ? Theme.selection : ta.has-hover ? Theme.hover : Theme.surface;
-    property <color> fg: selected ? Theme.selection-text : Theme.text;
-    property <color> dim: selected ? Theme.selection-text-dim : Theme.text-dim;
+    property <color> back: lit ? Theme.selection : ta.has-hover ? Theme.hover : Theme.surface;
+    property <color> fg: lit ? Theme.selection-text : Theme.text;
+    property <color> dim: lit ? Theme.selection-text-dim : Theme.text-dim;
     property <length> icon-size: compact ? 16px * Theme.font-scale : 32px * Theme.font-scale;
-    property <length> text-x: self.icon-size + (compact ? 28px : 32px);
+    property <length> text-x: self.box-w + self.icon-size + (compact ? 28px : 32px);
     property <length> key-w: key.visible ? key.preferred-width + 12px : 0px;
     property <length> star-w: item.favorite ? star.width + 12px : 0px;
     property <length> right: 18px + key-w + star-w + (tag.visible ? tag.preferred-width + 12px : 0px);
@@ -59,7 +67,7 @@ component RowView inherits Rectangle {
     accessible-label: item.name;
     accessible-description: item.path-head + item.path-tail + (item.favorite ? ", favorite" : "");
     accessible-item-selectable: true;
-    accessible-item-selected: selected;
+    accessible-item-selected: lit;
     accessible-item-index: index;
     accessible-action-default => { root.clicked({ ctrl: false, shift: false, alt: false }); }
 
@@ -89,10 +97,11 @@ component RowView inherits Rectangle {
         width: 3px;
         height: root.compact ? 14px : 20px;
         border-radius: 1.5px;
-        background: Theme.high-contrast ? Theme.selection-text : Theme.fill;
+        background: Theme.high-contrast && lit ? Theme.selection-text : Theme.fill;
     }
+    if box-w > 0 && item.tickable: CheckBox { x: 16px; checked: item.ticked; ink: root.dim; pointed: tick.has-hover; }
     RowIcon {
-        x: 16px;
+        x: 16px + root.box-w;
         size: root.icon-size;
         source: item.icon;
         kind: item.kind;
@@ -170,15 +179,28 @@ component RowView inherits Rectangle {
     // On top: StyledText takes the presses that hit it.
     ta := TouchArea {
         property <Modifiers> mods;
+        property <bool> dragging;
+        moved => {
+            if (!self.dragging && item.tickable && (abs((self.mouse-x - self.pressed-x) / 1px) > 6 || abs((self.mouse-y - self.pressed-y) / 1px) > 6)) {
+                self.dragging = true;
+                root.dragged();
+            }
+        }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) {
+                self.dragging = false;
                 self.mods = { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt };
             } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
                 root.context();
             }
         }
         // Not fired when the button is released outside.
-        clicked => { root.clicked(self.mods); }
+        clicked => { if (!self.dragging) { root.clicked(self.mods); } }
+    }
+    tick := TouchArea {
+        x: 0;
+        width: root.box-w > 0 && item.tickable ? root.box-w + 14px : 0px;
+        clicked => { root.toggled(); }
     }
 }
 
@@ -194,6 +216,11 @@ export component ResultList inherits Rectangle {
     in property <bool> quiet;
     callback clicked(index: int, mods: Modifiers);
     callback context(index: int);
+    /// The box, or a click with Ctrl (`toggle`) or Shift (`extend`).
+    callback tick(index: int, how: string);
+    callback drag(index: int);
+    in property <bool> boxes;
+    in property <bool> picking;
 
     property <length> row-h: compact ? Theme.row-compact : Theme.row;
     property <length> section-h: Theme.section;
@@ -262,8 +289,27 @@ export component ResultList inherits Rectangle {
             section-height: root.section-h;
             keys: root.show-keys;
             quiet: root.quiet;
-            clicked(m) => { root.selected = self.i; root.clicked(self.i, m); }
-            context => { root.selected = self.i; root.context(self.i); }
+            box-w: root.boxes ? 24px * Theme.font-scale : 0px;
+            picking: root.picking;
+            toggled => { root.selected = self.i; root.tick(self.i, "toggle"); }
+            dragged => { root.drag(self.i); }
+            clicked(m) => {
+                // As in Explorer: Ctrl and Shift select.
+                if (root.boxes && self.item.tickable && (m.ctrl || m.shift) && !m.alt) {
+                    if (m.shift) { root.tick(root.selected, "anchor"); }
+                    root.selected = self.i;
+                    root.tick(self.i, m.shift ? "extend" : "toggle");
+                } else {
+                    root.selected = self.i;
+                    root.clicked(self.i, m);
+                }
+            }
+            context => {
+                root.selected = self.i;
+                // As in Explorer: the actions are for the row under the mouse, not for ticks elsewhere.
+                if (root.picking && !self.item.ticked) { root.tick(self.i, "none"); }
+                root.context(self.i);
+            }
         }
     }
     ScrollBar {

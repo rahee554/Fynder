@@ -107,6 +107,19 @@ A compact choice in the query row, left of the three buttons: **Any time**, **La
 - Ctrl+M opens the list, Up and Down move, Enter or Space chooses, Esc or Ctrl+M closes. Any other key closes it and acts as usual. A press beside the list only closes it. The focus stays in the text field.
 - A newly opened search starts with "Any time". A saved search does not contain the choice.
 
+### Selection, copy, move, tags and dragging
+- **Where:** every list of files. The first four points are about deep search; the small windows follow below.
+- **A box in every row and one above the names.** A press on it toggles the row and leaves the others; a press elsewhere in the row selects only that row, as in Explorer. The box above selects all, or nothing when all are selected; a line in it means some.
+- **The footer** shows "Copy to…", "Move to…", "Tags…" and a cross as soon as something is selected, with their keys. Without a selection the keys act on the current row.
+- **Copy to and Move to** open a list of the last six folders and "Choose a folder…", or the dialog at once when no folder is known. A folder from the list asks once more, because one wrong key could send files there. Windows shows the progress and the conflicts.
+- **Tags** are edited as text with commas. Several items show the tags they have in common; taking one away takes it from all.
+- **Launcher and Explorer bar** have a box on files and folders, not on drives, apps or commands, and none in file dialogs, which take one name. The ticked rows carry the selection colour; the row with the cursor then only has its bar. The footer (bar: the line on top) says how many are selected and shows Alt+C, Alt+M and →. Enter opens all, and asks above ten. Esc takes the ticks away first; another text clears them, so nothing out of sight is ever copied or deleted.
+- **Dragging** starts six pixels from the press and takes the row, or all ticked rows if it is one of them. The small windows hide once the mouse has left them, so that the target is visible, and close after a drop elsewhere.
+- **The "Tag" choice** left of "Modified" appears once something has a tag. Its list and those of the footer behave like the list of "Modified".
+
+### Update message
+A small window in the bottom right corner of the screen with the mouse (`update-message.slint`), always on top, never activated, not in the taskbar. It stays until a button is pressed. When it is shown is in [UPDATE.md](UPDATE.md).
+
 ### About page
 From top to bottom: identity (mark, name, version, one line), the buttons "Website", "What's new" (the changelog page) and "Licenses", the section "Updates", the section "On this PC", the section "Credits".
 
@@ -131,7 +144,12 @@ Focus stays in the text field. Keys go through its `key-pressed`, so typing, IME
 
 | Key | Launcher and Explorer bar | Deep search |
 |---|---|---|
-| Up, Down, Ctrl+P, Ctrl+N | move, wraps | move, no wrap; Shift extends |
+| Up, Down, Ctrl+P, Ctrl+N | move, wraps; Shift extends, Ctrl with an arrow keeps the ticks | move, no wrap; Shift extends, Ctrl with an arrow keeps the selection |
+| Ctrl+Space | tick or untick the row | tick or untick the row |
+| Alt+C, Alt+M | copy to, move to a folder | copy to, move to a folder |
+| Alt+T | tags of the selection | the same |
+| Alt+G | | list of tags |
+| Ctrl+click, Shift+click | tick, tick up to there | the same |
 | PgUp, PgDn | one page | one page |
 | Enter, Ctrl+Enter, Shift+Enter | `activate` with modifiers | the same, for the whole selection |
 | Ctrl+1..9 | activate that row | choose that filter |
@@ -143,11 +161,11 @@ Focus stays in the text field. Keys go through its `key-pressed`, so typing, IME
 | Alt+Up, Alt+Down | move a favorite | |
 | Alt+P | preview (launcher only) | preview pane |
 | Ctrl+M | | "Modified" list |
-| Ctrl+A, C, X, Delete, Home, End | edit the text | the list after an arrow key or click, the text after typing |
-| Ctrl+Shift+C, F2, Ctrl+S | | copy path, rename, save search |
+| Ctrl+A, C, X, Delete, Home, End | edit the text; Ctrl+A ticks all once something is ticked | the list after an arrow key or click, the text after typing |
+| Ctrl+Shift+C, F2, Ctrl+S | copy path, rename | copy path, rename, save search |
 | Ctrl+F, Ctrl+, | deep search, settings (launcher) | settings |
 | Backspace in an empty field | remove the scope; bar: close | remove the scope |
-| Esc | menu, preview, query, then close. Bar: menu, then close | preview, query, close |
+| Esc | menu, name or tags being typed, ticks, preview, query, then close. Bar: menu, ticks, then close | preview, query, close |
 
 In the Explorer bar Esc closes at once, because the user typed into a file list and expects to be back there.
 

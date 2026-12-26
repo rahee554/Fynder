@@ -44,6 +44,7 @@ public static class Desktop {
     [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int process);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
     public static string[] OnScreen(int process) {
@@ -55,7 +56,10 @@ public static class Desktop {
             if (DwmGetWindowAttribute(window, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
             var name = new StringBuilder(128);
             GetClassName(window, name, name.Capacity);
-            if (name.ToString() != "Winit Thread Event Target") found.Add(name.ToString());
+            var title = new StringBuilder(128);
+            GetWindowText(window, title, title.Capacity);
+            // The message about a new version comes by itself.
+            if (name.ToString() != "Winit Thread Event Target" && title.ToString() != "Fynder update") found.Add(name.ToString());
             return true;
         }, IntPtr.Zero);
         return found.ToArray();

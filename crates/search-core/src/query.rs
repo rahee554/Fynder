@@ -48,6 +48,8 @@ pub struct Filters {
     pub recent: bool,
     /// `fav:`: only favorites.
     pub favorite: bool,
+    /// `tag:work`: only items with all these tags, folded. Empty: with any tag.
+    pub tags: Option<Vec<String>>,
     /// `app:`: only launchable applications.
     pub app: bool,
     /// `hidden:`: only hidden items and what is inside hidden folders.

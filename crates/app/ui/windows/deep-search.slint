@@ -5,7 +5,7 @@ import { Label, HitText, PathText, Edge, KeyHint, StatusText, ProgressLine, Noti
 import { QueryField, ScopeChip, Nav } from "../components/query.slint";
 import { RowIcon, PreviewPane } from "../components/results.slint";
 import { PromptOverlay } from "../components/prompt.slint";
-import { IconButton } from "../components/controls.slint";
+import { IconButton, CheckBox, Button } from "../components/controls.slint";
 
 component FilterChip inherits Rectangle {
     in property <string> text;
@@ -37,6 +37,8 @@ component FilterChip inherits Rectangle {
 
 /// The choice of "Modified" in the query row: quiet until a time is chosen.
 component DateChip inherits Rectangle {
+    in property <string> title: "Modified";
+    in property <string> keys: "Ctrl+M";
     in property <string> text;
     in property <bool> on;
     in property <bool> open;
@@ -48,7 +50,7 @@ component DateChip inherits Rectangle {
     border-width: Theme.high-contrast && !on ? 1px : 0px;
     border-color: Theme.outline;
     accessible-role: button;
-    accessible-label: "Modified: " + root.text + " (Ctrl+M)";
+    accessible-label: root.title + ": " + root.text + " (" + root.keys + ")";
     accessible-expandable: true;
     accessible-expanded: root.open;
     accessible-action-default => { ta.clicked(); }
@@ -58,7 +60,7 @@ component DateChip inherits Rectangle {
         padding-right: 8px;
         spacing: 6px;
         Label {
-            text: "Modified";
+            text: root.title;
             color: root.on ? Theme.selection-text-dim : Theme.text-dim;
             font-size: Theme.t-caption;
             accessible-role: none;
@@ -108,6 +110,33 @@ component DateItem inherits Rectangle {
         accessible-role: none;
     }
     if on: Icon { x: parent.width - 22px; name: IconName.check; size: 14px; color: root.cursor ? Theme.selection-text : Theme.text-accent; }
+}
+
+/// An action for the selected rows, with its keys.
+component FootButton inherits Rectangle {
+    in property <string> text;
+    in property <string> keys;
+    in property <IconName> icon;
+    in property <bool> on;
+    callback clicked <=> ta.clicked;
+    height: 30px * Theme.font-scale;
+    horizontal-stretch: 0;
+    border-radius: Theme.r-small;
+    background: on || ta.has-hover ? Theme.control-hover : Theme.control;
+    border-width: Theme.high-contrast ? 1px : 0px;
+    border-color: Theme.outline;
+    accessible-role: button;
+    accessible-label: root.text + " (" + root.keys + ")";
+    accessible-action-default => { ta.clicked(); }
+    ta := TouchArea { }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 7px;
+        VerticalLayout { alignment: center; Icon { name: root.icon; size: 14px * Theme.font-scale; color: Theme.text-dim; } }
+        Label { text: root.text; font-size: Theme.t-caption; accessible-role: none; }
+        Label { text: root.keys; color: Theme.text-dim; font-size: Theme.t-micro; accessible-role: none; }
+    }
 }
 
 component HeaderCell inherits Rectangle {
@@ -165,12 +194,22 @@ export component DeepSearchWindow inherits Window {
     property <[string]> dates: ["Any time", "Last 24 hours", "Last 7 days", "Last 30 days", "Last year"];
     out property <bool> date-open;
     property <int> date-cursor;
+    /// The chosen tag, empty for any. The choice is there only once something has a tag.
+    in property <string> tag;
+    in property <bool> has-tags;
+    /// The entries of the list that `open-menu` opens.
+    in property <[string]> menu-items;
+    /// `tags`, `copy-to` or `move-to`. Empty: closed.
+    out property <string> menu;
+    property <int> menu-cursor;
+    property <int> menu-on;
     in property <Column> sort-column;
     in property <bool> sort-descending;
     /// `12,408 results in 6 ms`
     in property <string> summary;
     /// `3 selected, 4.2 MB`. Empty: nothing selected.
     in property <string> selection-summary;
+    in property <int> selected-count;
     in property <Status> status;
     in property <Notice> notice;
     in property <Preview> preview;
@@ -201,11 +240,17 @@ export component DeepSearchWindow inherits Window {
     /// Rust answers by updating `selected` in the rows.
     callback select(index: int, ctrl: bool, shift: bool);
     callback select-all();
+    callback select-none();
+    /// The selection is dragged with the mouse.
+    callback drag(index: int);
+    /// `tags`, `copy-to` or `move-to` was asked for. Answer with `open-menu`, or do it at once.
+    callback menu-wanted(id: string);
+    callback menu-chosen(id: string, index: int);
     /// Enter or double click. Acts on the whole selection.
     callback activate(index: int, mods: Modifiers);
     /// Right click (window coordinates) or Ctrl+O and the menu key: native shell menu.
     callback context-menu(index: int, x: length, y: length);
-    /// `copy`, `cut`, `copy-path` (Ctrl+Shift+C), `delete` (recycle bin), `rename` (F2)
+    /// `copy`, `cut`, `copy-path` (Ctrl+Shift+C), `delete` (recycle bin), `rename` (F2), `tag` (Alt+T)
     callback command(id: string);
     callback preview-requested(index: int);
     callback scope-removed();
@@ -224,7 +269,15 @@ export component DeepSearchWindow inherits Window {
     /// Modal. Bytes 0..select-end of `text` are selected (what `str::rfind('.')` returns).
     public function open-prompt(text: string, select-end: int) { ask.show(text, select-end); }
     public function close-prompt() { ask.hide(); field.focus(); }
-    public function prepare() { root.date-open = false; field.focus(); field.select-all(); }
+    /// `on`: the entry with the check mark, -1 for none.
+    public function open-menu(id: string, on: int) {
+        root.date-open = false;
+        root.menu-on = on;
+        root.menu-cursor = max(0, on);
+        root.menu = id;
+        field.focus();
+    }
+    public function prepare() { root.menu = ""; root.date-open = false; field.focus(); field.select-all(); }
 
     /// First visible row.
     in-out property <int> top;
@@ -237,7 +290,9 @@ export component DeepSearchWindow inherits Window {
     property <length> type-w: grid.width - 28px - folder-width - size-width - modified-width - type-width >= 240px ? type-width : 0px;
     property <length> folder-w: min(folder-width, max(80px, grid.width - 28px - size-width - modified-width - type-w - 240px));
     property <length> others: folder-w + size-width + modified-width + type-w;
-    property <length> name-width: max(160px, grid.width - 16px - others - 12px);
+    /// The boxes in front of the names, part of `name-width`.
+    property <length> box-w: 26px * Theme.font-scale;
+    property <length> name-width: max(160px + box-w, grid.width - 16px - others - 12px);
 
     function go(i: int) {
         root.current = clamp(i, 0, max(0, rows.length - 1));
@@ -245,12 +300,13 @@ export component DeepSearchWindow inherits Window {
         else if (root.current >= root.first + root.page) { root.top = root.current - root.page + 1; }
         else { root.top = root.first; }
     }
-    function move-to(i: int, shift: bool) {
+    /// `walk`: Ctrl is held, so the selection stays as it is while the cursor moves.
+    function move-to(i: int, shift: bool, walk: bool) {
         if (rows.length > 0) {
             // The first arrow key after typing enters the list on the current item.
             go(root.list-active ? i : root.current);
             root.list-active = true;
-            root.select(root.current, false, shift);
+            if (!walk) { root.select(root.current, false, shift); }
             if (root.preview-open) { root.preview-requested(root.current); }
         }
     }
@@ -259,6 +315,7 @@ export component DeepSearchWindow inherits Window {
         if (root.preview-open && rows.length > 0) { root.preview-requested(root.current); }
     }
     function toggle-dates() {
+        root.menu = "";
         root.date-cursor = root.date-filter;
         root.date-open = !root.date-open;
         field.focus();
@@ -268,7 +325,29 @@ export component DeepSearchWindow inherits Window {
         field.focus();
         if (i != root.date-filter) { root.date-chosen(i); }
     }
+    function want-menu(id: string) {
+        if (root.menu == id) { root.menu = ""; }
+        else { root.menu = ""; root.menu-wanted(id); }
+        field.focus();
+    }
+    function choose-menu(i: int) {
+        root.menu-done = root.menu;
+        root.menu = "";
+        field.focus();
+        root.menu-chosen(root.menu-done, i);
+    }
+    property <string> menu-done;
     function handle(e: KeyEvent) -> EventResult {
+        if (root.menu != "") {
+            if (e.text == Key.Escape) { root.menu = ""; return accept; }
+            if (Nav.step(e, root.menu-items.length) != 0) {
+                root.menu-cursor = clamp(root.menu-cursor + Nav.step(e, root.menu-items.length), 0, root.menu-items.length - 1);
+                return accept;
+            }
+            if (e.text == Key.Return || e.text == " ") { root.choose-menu(root.menu-cursor); return accept; }
+            if (e.text == Key.Control || e.text == Key.Shift || e.text == Key.Alt) { return reject; }
+            root.menu = "";
+        }
         // The open list takes the keys that move in it; any other key closes it and acts as usual.
         if (root.date-open) {
             if (e.text == Key.Escape) { root.date-open = false; return accept; }
@@ -289,7 +368,9 @@ export component DeepSearchWindow inherits Window {
             return accept;
         }
         if (Nav.step(e, root.page) != 0) {
-            move-to(root.current + Nav.step(e, root.page), e.modifiers.shift);
+            // Ctrl+P and Ctrl+N are arrows, not a walk.
+            move-to(root.current + Nav.step(e, root.page), e.modifiers.shift,
+                e.modifiers.control && !e.modifiers.shift && e.text.to-lowercase() != "p" && e.text.to-lowercase() != "n");
             return accept;
         }
         if (e.text == Key.Return) {
@@ -308,21 +389,32 @@ export component DeepSearchWindow inherits Window {
             }
             return accept;
         }
-        if (e.modifiers.alt && !e.modifiers.control && e.text.to-lowercase() == "p") { toggle-preview(); return accept; }
+        if (e.modifiers.alt && !e.modifiers.control) {
+            if (e.text.to-lowercase() == "p") { toggle-preview(); return accept; }
+            if (e.text.to-lowercase() == "c" && rows.length > 0) { root.want-menu("copy-to"); return accept; }
+            if (e.text.to-lowercase() == "m" && rows.length > 0) { root.want-menu("move-to"); return accept; }
+            if (e.text.to-lowercase() == "t" && rows.length > 0) { root.command("tag"); return accept; }
+            if (e.text.to-lowercase() == "g" && root.has-tags) { root.want-menu("tags"); return accept; }
+        }
         if (e.modifiers.control && e.modifiers.shift && e.text.to-lowercase() == "c") { root.command("copy-path"); return accept; }
         if (Nav.ctrl(e, "s")) { root.save-search(); return accept; }
         if (Nav.ctrl(e, ",")) { root.open-settings(); return accept; }
         if (e.text == Key.F2) { root.command("rename"); return accept; }
         if (e.text == Key.Tab || e.text == Key.Backtab) { return accept; }
         if (e.text == Key.Backspace && field.text == "" && root.scope != "") { root.scope-removed(); return accept; }
+        // As in Explorer: ticks this row and leaves the others as they are.
+        if (e.text == Key.Space && e.modifiers.control && rows.length > 0) {
+            root.list-active = true;
+            root.select(root.current, true, false);
+            return accept;
+        }
         if (root.list-active) {
             if (Nav.ctrl(e, "a")) { root.select-all(); return accept; }
             if (Nav.ctrl(e, "c")) { root.command("copy"); return accept; }
             if (Nav.ctrl(e, "x")) { root.command("cut"); return accept; }
             if (e.text == Key.Delete) { root.command("delete"); return accept; }
-            if (e.text == Key.Home) { move-to(0, e.modifiers.shift); return accept; }
-            if (e.text == Key.End) { move-to(rows.length - 1, e.modifiers.shift); return accept; }
-            if (e.text == Key.Space && e.modifiers.control) { root.select(root.current, true, false); return accept; }
+            if (e.text == Key.Home) { move-to(0, e.modifiers.shift, false); return accept; }
+            if (e.text == Key.End) { move-to(rows.length - 1, e.modifiers.shift, false); return accept; }
         }
         reject
     }
@@ -359,6 +451,17 @@ export component DeepSearchWindow inherits Window {
             label: "Search";
             edited(t) => { root.list-active = false; root.query-changed(t); }
             key(e) => { root.handle(e) }
+        }
+        if root.has-tags: VerticalLayout {
+            alignment: center;
+            DateChip {
+                title: "Tag";
+                keys: "Alt+G";
+                text: root.tag == "" ? "Any" : root.tag;
+                on: root.tag != "";
+                open: root.menu == "tags";
+                clicked => { root.want-menu("tags"); }
+            }
         }
         VerticalLayout {
             alignment: center;
@@ -415,8 +518,27 @@ export component DeepSearchWindow inherits Window {
         clip: true;
         Edge { y: 0; }
         Edge { y: parent.height - 1px; }
+        all-box := CheckBox {
+            x: 14px;
+            checked: root.selected-count > 0 && root.selected-count >= root.rows.length;
+            partly: root.selected-count > 0;
+            pointed: all-ta.has-hover;
+        }
+        all-ta := TouchArea {
+            x: 0;
+            width: 16px + root.box-w;
+            accessible-role: checkbox;
+            accessible-label: "Select all";
+            accessible-checked: all-box.checked;
+            accessible-action-default => { self.clicked(); }
+            clicked => {
+                field.focus();
+                root.list-active = true;
+                if (all-box.checked) { root.select-none(); } else { root.select-all(); }
+            }
+        }
         HeaderCell {
-            x: 16px; width: root.name-width; text: "Name"; resizable: false;
+            x: 16px + root.box-w; width: root.name-width - root.box-w; text: "Name"; resizable: false;
             sorted: root.sort-column == Column.name; descending: root.sort-descending;
             sort => { root.sort-by(Column.name); }
         }
@@ -510,9 +632,10 @@ export component DeepSearchWindow inherits Window {
                     border-radius: 1.5px;
                     background: Theme.high-contrast && item.selected ? Theme.selection-text : Theme.fill;
                 }
-                RowIcon { x: 16px; size: 16px * Theme.font-scale; source: item.icon; kind: item.kind; ink: dim; }
+                CheckBox { x: 14px; checked: item.selected; ink: dim; pointed: tick.has-hover; }
+                RowIcon { x: 16px + root.box-w; size: 16px * Theme.font-scale; source: item.icon; kind: item.kind; ink: dim; }
                 HitText {
-                    x: 24px + 16px * Theme.font-scale;
+                    x: 24px + root.box-w + 16px * Theme.font-scale;
                     width: 16px + root.name-width - self.x - 14px;
                     text: item.title;
                     size: Theme.t-body;
@@ -525,20 +648,52 @@ export component DeepSearchWindow inherits Window {
                 if root.type-w > 0: Label { x: 16px + root.name-width + root.others - root.type-width; width: root.type-width - 10px; text: item.type; color: dim; font-size: Theme.t-caption; overflow: elide; }
                 // On top: StyledText takes the presses that hit it.
                 ta := TouchArea {
+                    /// A press on a selected row may begin a drag of all of them, also with Ctrl or Shift, which
+                    /// then mean copy or move. So it changes the selection only when the button is released.
+                    property <bool> later;
+                    property <bool> dragging;
+                    moved => {
+                        if (!self.dragging && (abs((self.mouse-x - self.pressed-x) / 1px) > 6 || abs((self.mouse-y - self.pressed-y) / 1px) > 6)) {
+                            self.dragging = true;
+                            self.later = false;
+                            root.drag(i);
+                        }
+                    }
                     pointer-event(e) => {
                         if (e.kind == PointerEventKind.down) {
+                            self.dragging = false;
+                            self.later = e.button == PointerEventButton.left && item.selected;
                             field.focus();
                             root.list-active = true;
                             root.current = i;
-                            if (e.button == PointerEventButton.left || !item.selected) {
+                            if (!self.later && (e.button == PointerEventButton.left || !item.selected)) {
                                 root.select(i, e.modifiers.control, e.modifiers.shift);
                             }
                             if (root.preview-open) { root.preview-requested(i); }
+                        } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left && self.later) {
+                            self.later = false;
+                            if (root.selected-count > 1 || e.modifiers.control || e.modifiers.shift) {
+                                root.select(i, e.modifiers.control, e.modifiers.shift);
+                            }
                         } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
                             root.context-menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                         }
                     }
                     double-clicked => { root.activate(i, { ctrl: false, shift: false, alt: false }); }
+                }
+                // Ticks this row and leaves the others as they are.
+                tick := TouchArea {
+                    x: 0;
+                    width: 12px + root.box-w;
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                            field.focus();
+                            root.list-active = true;
+                            root.current = i;
+                            root.select(i, true, e.modifiers.shift);
+                            if (root.preview-open) { root.preview-requested(i); }
+                        }
+                    }
                 }
             }
         }
@@ -564,22 +719,33 @@ export component DeepSearchWindow inherits Window {
     }
     footer := Rectangle {
         y: root.height - self.height;
-        height: 28px * Theme.font-scale;
+        height: 44px * Theme.font-scale;
         background: Theme.base;
         Edge { y: 0; }
         HorizontalLayout {
             padding-left: Theme.s4;
-            padding-right: Theme.s4;
-            spacing: 18px;
-            StatusText { status: root.status; horizontal-stretch: 0; }
+            padding-right: root.selected-count > 0 ? 6px : Theme.s4;
+            spacing: root.selected-count > 0 ? 6px : 18px;
+            if root.selected-count == 0: StatusText { status: root.status; horizontal-stretch: 0; }
             Label {
                 text: root.selection-summary;
                 font-size: Theme.t-caption;
                 horizontal-stretch: 1;
                 overflow: elide;
             }
-            if rows.length > 0: KeyHint { keys: "Enter"; label: "Open"; }
-            if rows.length > 0: KeyHint { keys: "Ctrl+O"; label: "Actions"; }
+            if root.selected-count > 0: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                HorizontalLayout {
+                    spacing: 6px;
+                    FootButton { text: "Copy to…"; keys: "Alt+C"; icon: IconName.copy; on: root.menu == "copy-to"; clicked => { root.want-menu("copy-to"); } }
+                    FootButton { text: "Move to…"; keys: "Alt+M"; icon: IconName.folder; on: root.menu == "move-to"; clicked => { root.want-menu("move-to"); } }
+                    FootButton { text: "Tags…"; keys: "Alt+T"; icon: IconName.tag; clicked => { root.command("tag"); } }
+                    IconButton { size: 30px * Theme.font-scale; icon: IconName.close; label: "Select nothing"; clicked => { root.select-none(); field.focus(); } }
+                }
+            }
+            if root.selected-count == 0 && rows.length > 0: KeyHint { keys: "Enter"; label: "Open"; }
+            if root.selected-count == 0 && rows.length > 0: KeyHint { keys: "Ctrl+O"; label: "Actions"; }
         }
     }
     Rectangle {
@@ -613,6 +779,39 @@ export component DeepSearchWindow inherits Window {
                 on: i == root.date-filter;
                 cursor: i == root.date-cursor;
                 clicked => { root.choose-date(i); }
+            }
+        }
+    }
+    if menu != "": TouchArea {
+        clicked => { root.menu = ""; }
+        scroll-event(e) => { accept }
+    }
+    if menu != "": Rectangle {
+        property <bool> below: root.menu == "tags";
+        x: below ? root.width - 10px - 108px - 180px * Theme.font-scale - self.width : root.width - 12px - self.width;
+        y: below ? 44px * Theme.font-scale : footer.y - self.height - 4px;
+        width: min(root.width - 24px, (below ? 200px : 360px) * Theme.font-scale);
+        height: entries.preferred-height;
+        background: Theme.raised;
+        border-radius: Theme.r-panel;
+        border-width: 1px;
+        border-color: Theme.high-contrast ? Theme.text : Theme.line;
+        accessible-role: list;
+        accessible-label: below ? "Tag" : root.menu == "copy-to" ? "Copy to" : "Move to";
+        entries := VerticalLayout {
+            padding: 4px;
+            if !below: Label {
+                text: root.menu == "copy-to" ? "  Copy to" : "  Move to";
+                height: 26px * Theme.font-scale;
+                color: Theme.text-dim;
+                font-size: Theme.t-caption;
+                font-weight: 600;
+            }
+            for d[i] in root.menu-items: DateItem {
+                text: d;
+                on: i == root.menu-on;
+                cursor: i == root.menu-cursor;
+                clicked => { root.choose-menu(i); }
             }
         }
     }

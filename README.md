@@ -44,9 +44,10 @@
 | **Type in Explorer** | Click into a folder and type. Results open in the corner of that window: this folder first, then this drive, then the others. |
 | **Launcher anywhere** | Tap <kbd>Ctrl</kbd> twice. Files, folders, apps, commands, web searches and sums share one list. |
 | **Quick Switch** | <kbd>Ctrl</kbd>+<kbd>G</kbd> moves an open or save dialog to the folder you have open in Explorer. |
-| **Deep search** | A full window with columns, filters, a preview, multiple selection and saved searches. |
+| **Deep search** | A full window with columns, filters, a preview and saved searches. |
+| **Work on many at once** | Tick files from any drive in any list, with the mouse or as in Explorer with <kbd>Shift</kbd> and <kbd>Ctrl</kbd>. Copy, move or tag them, or drag them into another program. |
 | **Remembers for you** | Files you opened and folders you visited rise to the top. One switch turns that off. |
-| **Updates itself** | Looks once a day, installs by itself, and one switch turns that off. |
+| **Updates itself** | Looks every few hours, says when a new version is ready, installs by itself, and one switch turns that off. |
 | **Private** | No account, no telemetry, no ads. Your names and searches stay on your computer. |
 
 ## Light on your computer
@@ -124,7 +125,7 @@ Prefer not to install? Unpack [Fynder-Portable.zip](https://github.com/rahee554/
 | <kbd>Ctrl</kbd> twice | Open the launcher; twice again for deep search |
 | Letters, in a file list | Search from that folder outwards |
 | <kbd>Enter</kbd> | Open |
-| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Show the file in its folder |
+| <kbd>Shift</kbd>+<kbd>Enter</kbd> | Show the file in its folder |
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | Open that result |
 | <kbd>→</kbd> or <kbd>Ctrl</kbd>+<kbd>O</kbd> | Actions: copy path, rename, terminal, recycle and more |
 | <kbd>Tab</kbd> | Go into a folder, or complete the text |
@@ -177,7 +178,7 @@ More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DECISIONS.md](docs/D
 ## Privacy
 
 - The index holds names, folders, sizes and dates, never the contents of files. It stays in `%LOCALAPPDATA%\Fynder` with your settings and history. The portable version keeps them next to the program.
-- Once a day Fynder asks the project's website, a page on GitHub, whether there is a new version, and downloads it from GitHub. It sends nothing about you or your computer; GitHub sees your IP address, as with any page. Settings > About turns this off.
+- Every few hours Fynder asks the project's website, a page on GitHub, whether there is a new version, and downloads it from GitHub. It sends nothing about you or your computer; GitHub sees your IP address, as with any page. Settings > About turns this off.
 - Otherwise Fynder does not go online by itself. A web keyword opens your browser, and only when you press Enter.
 - A low-level keyboard hook makes double Ctrl and typing in Explorer possible. Windows shows such a hook every key press. Fynder turns keys into text only when a file list has the focus, and never logs or stores them.
 

@@ -7,6 +7,7 @@ use slint::{
     ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, VecModel,
 };
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 use windows_platform::events::{RawHwnd, TypeTarget};
@@ -20,6 +21,7 @@ use crate::exec::{self, Context, Open};
 use crate::item::{self, Item, Kind};
 use crate::places;
 use crate::search::{Message, Reply, Request, Surface};
+use crate::ticks::Many;
 use crate::{
     ActionItem, ExplorerBar, IconName, LauncherWindow, Modifiers, Notice, ResultRow, Status, StatusKind,
     Theme,
@@ -43,6 +45,10 @@ pub trait Panel: ComponentHandle + 'static {
     fn accent(&self) -> slint::Color;
     fn font_scale(&self) -> f32;
     fn ready(&self);
+    /// How many rows are ticked, and whether there are boxes at all.
+    fn ticks(&self, count: usize, boxes: bool);
+    /// The field holds a name or tags, not a search.
+    fn prompting(&self, on: bool);
     fn overlay(app: &App) -> &Overlay<Self>
     where
         Self: Sized;
@@ -95,6 +101,13 @@ macro_rules! panel {
             fn ready(&self) {
                 self.invoke_prepare();
             }
+            fn ticks(&self, count: usize, boxes: bool) {
+                self.set_ticked(count as i32);
+                self.set_boxes(boxes);
+            }
+            fn prompting(&self, on: bool) {
+                self.set_prompting(on);
+            }
             fn overlay(app: &App) -> &Overlay<Self> {
                 &app.$field
             }
@@ -111,6 +124,8 @@ pub enum Mode {
     Search,
     /// The field holds a new name. `query` comes back afterwards.
     Rename { item: Box<Item>, query: String },
+    /// The field holds tags. `before`: those that all items had.
+    Tags { items: Vec<Item>, before: Vec<String>, query: String },
 }
 
 #[derive(Default)]
@@ -142,6 +157,13 @@ pub struct State {
     pub other_list: bool,
     /// Waiting for "Cancel" or the dangerous button.
     pub confirm: Option<(Item, String)>,
+    /// Keys of the ticked rows, see `ticks.rs`.
+    pub ticked: HashSet<String>,
+    /// Where a range starts: its row, and its key for when the rows change.
+    pub anchor_row: usize,
+    pub anchor_key: Option<String>,
+    /// The action panel is about these.
+    pub many: Option<Many>,
     pub message: Message,
     /// A window of ours or the shell's is open on top: losing the focus does not close this one.
     pub hold: bool,
@@ -183,6 +205,7 @@ impl State {
         // Nothing may still be about a row of the other list.
         (self.waiting, self.confirm, self.subject, self.select) = (None, None, None, None);
         (self.moved, self.other_list) = (false, true);
+        self.untick();
         before.unwrap_or_default()
     }
 
@@ -225,6 +248,10 @@ impl<W: Panel> Overlay<W> {
         let model = Rc::new(VecModel::default());
         window.rows(model.clone().into());
         Overlay { window, state: RefCell::default(), model, hwnd: Cell::new(0) }
+    }
+
+    pub fn rows_model(&self) -> &VecModel<ResultRow> {
+        &self.model
     }
 
     pub fn hwnd(&self) -> RawHwnd {
@@ -282,6 +309,7 @@ impl<W: Panel> Overlay<W> {
             })
         };
         self.model.set_vec(rows);
+        self.show_ticks();
     }
 
     pub fn icon_ready(&self, app: &App, key: &IconKey) {
@@ -331,11 +359,16 @@ impl App {
             s.confirm = None;
             s.moved = false;
             s.select = None;
+            s.untick();
             s.mode.clone()
         };
         match mode {
-            Mode::Search => self.ask(o),
-            Mode::Rename { .. } if text.is_empty() => self.leave_rename(o),
+            Mode::Search => {
+                o.show_ticks();
+                self.ask(o)
+            }
+            Mode::Tags { .. } => self.show_tag_prompt(o, text),
+            Mode::Rename { .. } if text.is_empty() => self.leave_prompt(o),
             Mode::Rename { item, .. } => {
                 let row =
                     Item::new(Kind::Prompt, format!("Rename to “{text}”"), format!("Now “{}”", item.name));
@@ -395,7 +428,7 @@ impl App {
     }
 
     /// `select`: a row of the list that was there before, only renewed.
-    fn show_items<W: Panel>(
+    pub fn show_items<W: Panel>(
         &self,
         o: &Overlay<W>,
         items: Vec<Item>,
@@ -405,7 +438,9 @@ impl App {
         {
             let mut s = o.state.borrow_mut();
             (s.items, s.message) = (items, message);
+            s.keep_ticks();
         }
+        o.window.prompting(!matches!(o.state.borrow().mode, Mode::Search));
         o.redraw(self);
         o.window.updated(select.unwrap_or(0), select.is_some());
         o.refresh_status(self);
@@ -429,12 +464,15 @@ impl App {
         }
         let Some(item) = o.item(index) else { return };
         if matches!(item.kind, Kind::Prompt) {
+            if matches!(o.state.borrow().mode, Mode::Tags { .. }) {
+                return self.finish_tags(o);
+            }
             return self.finish_rename(o);
         }
         if let Some((title, label)) = exec::needs_confirmation(&item) {
             return self.confirm(o, title, label, IconName::Warning, item, "open");
         }
-        if mods.shift && !mods.ctrl && item.is_dir() {
+        if mods.ctrl && !mods.shift && item.is_dir() {
             return self.run_action(o, item, "new-window", false);
         }
         let how = match (mods.ctrl, mods.shift) {
@@ -442,7 +480,9 @@ impl App {
             _ if item.is_drive() => Open::Default,
             (true, true) => Open::Admin,
             // Always the location, whatever Enter is set to.
-            (true, false) => Open::Reveal,
+            (false, true) => Open::Reveal,
+            // Always opens, whatever Enter is set to.
+            (true, false) => Open::Default,
             _ if W::SURFACE == Surface::Bar && self.enter_selects(&item) => Open::Reveal,
             _ => Open::Default,
         };
@@ -485,17 +525,23 @@ impl App {
         item: Item,
         id: &str,
     ) {
-        o.state.borrow_mut().confirm = Some((item, id.to_string()));
+        {
+            let mut s = o.state.borrow_mut();
+            (s.confirm, s.many) = (Some((item, id.to_string())), None);
+        }
         o.window.offer(title, exec::confirmation(label, icon));
         o.window.open_offer();
     }
 
     /// The action panel opens for this row.
     pub fn fill_actions<W: Panel>(&self, o: &Overlay<W>, index: usize) {
+        if self.offer_many(o) {
+            return;
+        }
         let item = o.item(index);
         {
             let mut s = o.state.borrow_mut();
-            (s.confirm, s.subject) = (None, item.clone());
+            (s.confirm, s.subject, s.many) = (None, item.clone(), None);
         }
         let Some(item) = item else { return o.window.offer("", Vec::new()) };
         let mut choices = exec::choices(&self.core, &item, &o.context());
@@ -516,19 +562,26 @@ impl App {
     pub fn shortcut<W: Panel>(&self, o: &Overlay<W>, index: usize, id: &str) {
         let Some(item) = self.settled(o, index) else { return };
         if exec::choices(&self.core, &item, &o.context()).iter().any(|c| c.id == id) {
-            o.state.borrow_mut().subject = Some(item);
+            {
+                let mut s = o.state.borrow_mut();
+                (s.subject, s.many) = (Some(item), None);
+            }
             self.choose(o, index, id);
         }
     }
 
     /// An entry of the action panel.
     pub fn choose<W: Panel>(&self, o: &Overlay<W>, index: usize, id: &str) {
+        if id != "cancel" && self.choose_many(o, id) {
+            return;
+        }
+        o.state.borrow_mut().many = None;
         let (confirmed, subject) = {
             let mut s = o.state.borrow_mut();
             (s.confirm.take(), s.subject.take())
         };
         let (item, id, sure) = match (confirmed, id) {
-            (Some(_), "cancel") => return,
+            (_, "cancel") => return,
             (Some((item, id)), "confirm") => (item, id, true),
             _ => match subject.or_else(|| o.item(index)) {
                 Some(item) => (item, id.to_string(), false),
@@ -649,14 +702,19 @@ impl App {
         window::activate(o.hwnd());
         let name = item.name.clone();
         let query = o.window.text().into();
-        o.state.borrow_mut().mode = Mode::Rename { item: Box::new(item), query };
+        {
+            let mut s = o.state.borrow_mut();
+            s.untick();
+            s.mode = Mode::Rename { item: Box::new(item), query };
+        }
         o.window.set_text(&name, true);
         self.edited(o, &name);
     }
 
-    fn leave_rename<W: Panel>(&self, o: &Overlay<W>) {
+    /// Back to the list, with nothing changed.
+    pub fn leave_prompt<W: Panel>(&self, o: &Overlay<W>) {
         let mode = std::mem::take(&mut o.state.borrow_mut().mode);
-        if let Mode::Rename { query, .. } = mode {
+        if let Mode::Rename { query, .. } | Mode::Tags { query, .. } = mode {
             o.window.set_text(&query, false);
             self.ask(o);
         }
@@ -666,7 +724,7 @@ impl App {
         let Mode::Rename { item, .. } = o.state.borrow().mode.clone() else { return };
         let new_name = String::from(o.window.text());
         let Some(target) = item.target().filter(|_| new_name != item.name) else {
-            return self.leave_rename(o);
+            return self.leave_prompt(o);
         };
         self.core.run_user_job("rename", move || {
             let result = execute(&Action::Rename { new_name }, &[target], 0);
@@ -674,7 +732,7 @@ impl App {
             on_ui(move |app| {
                 let o = W::overlay(app);
                 match result {
-                    Ok(_) => app.leave_rename(o),
+                    Ok(_) => app.leave_prompt(o),
                     // Stay, so that the name can be corrected.
                     Err(e) => {
                         o.state.borrow_mut().message =
@@ -766,7 +824,7 @@ impl App {
     }
 
     /// The row, unless it belongs to the text before the last key.
-    fn settled<W: Panel>(&self, o: &Overlay<W>, index: usize) -> Option<Item> {
+    pub fn settled<W: Panel>(&self, o: &Overlay<W>, index: usize) -> Option<Item> {
         let s = o.state.borrow();
         s.items.get(index).filter(|_| s.shown == s.asked && matches!(s.mode, Mode::Search)).cloned()
     }
@@ -839,7 +897,11 @@ impl App {
     }
 
     pub fn set_scope<W: Panel>(&self, o: &Overlay<W>, scope: Option<String>) {
-        o.state.borrow_mut().scope = scope;
+        {
+            let mut s = o.state.borrow_mut();
+            s.scope = scope;
+            s.untick();
+        }
         self.scope_changed(W::SURFACE);
     }
 
@@ -857,6 +919,7 @@ impl App {
         }
         window::set_cloaked(o.hwnd(), true);
         o.window.close_offer();
+        o.window.prompting(false);
         // The next text starts without the rows, icons and selection of this one.
         o.model.clear();
         o.window.updated(0, false);

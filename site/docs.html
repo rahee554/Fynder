@@ -51,6 +51,7 @@
 <li><a href="#quick-switch">Quick Switch</a></li>
 <li><a href="#launcher">Launcher</a></li>
 <li><a href="#deep-search">Deep search</a></li>
+<li><a href="#select">Select, copy, move, tag</a></li>
 <li><a href="#syntax">Search syntax</a></li>
 <li><a href="#shortcuts">Shortcuts</a></li>
 <li><a href="#commands">Commands and web</a></li>
@@ -105,7 +106,7 @@ cargo run --release -p fynder</code></pre></li>
 <li>On the desktop, in This PC and in Home, all drives are searched alike.</li>
 <li>A place that you type, such as <code>E: report</code>, wins over the folder on screen. Typing only <code>E:</code> shows the drive first, with its icon and free space. <span class="keys"><kbd>Enter</kbd></span> opens it, and <span class="keys"><kbd>Tab</kbd></span> searches inside it.</li>
 <li><span class="keys"><kbd>Enter</kbd></span> opens a file. A folder opens in the same window.</li>
-<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span> opens the folder of the selected row and selects the item there.</li>
+<li><span class="keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></span> opens the folder of the selected row and selects the item there.</li>
 <li><span class="keys"><kbd>Tab</kbd></span> on a folder searches inside it.</li>
 <li><code>mkdir name</code> and <code>touch name</code> make a folder or an empty file right here. <code>..</code> goes up one folder.</li>
 <li>After <span class="keys"><kbd>Tab</kbd></span> into a folder, type <code>cmd</code>, <code>terminal</code> or <code>powershell</code> and press <span class="keys"><kbd>Enter</kbd></span> to open it there.</li>
@@ -131,16 +132,40 @@ cargo run --release -p fynder</code></pre></li>
 </ul>
 <h3>Actions</h3>
 <p>For files and folders: open, show in folder, open with, run as administrator (programs), open terminal here, copy path, copy name, copy, cut, add to favorites, properties, the Windows menu, rename, and move to the Recycle Bin after a question.</p>
-<p>For folders there are also: open in new window (<span class="keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></span>), open in VS Code, open terminal here (<span class="keys"><kbd>Ctrl</kbd> + <kbd>T</kbd></span>) and rename (<span class="keys"><kbd>F2</kbd></span>). VS Code is listed only if it is installed. It is listed for text and code files too.</p>
+<p>For folders there are also: open in new window (<span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>), open in VS Code, open terminal here (<span class="keys"><kbd>Ctrl</kbd> + <kbd>T</kbd></span>) and rename (<span class="keys"><kbd>F2</kbd></span>). VS Code is listed only if it is installed. It is listed for text and code files too.</p>
 </section>
 <section id="deep-search" aria-labelledby="deep-search-h"><h2 id="deep-search-h">Deep search</h2>
 <p>A full window with a table. <span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span> in the launcher takes your search there. So does tapping <span class="keys"><kbd>Ctrl</kbd></span> twice again. The tray menu opens it empty.</p>
 <ul class="dots">
 <li>Click a column to sort by it.</li>
 <li><span class="keys"><kbd>Ctrl</kbd> + <kbd>1</kbd></span> to <span class="keys"><kbd>9</kbd></span> picks a filter, such as Folders or Pictures.</li>
-<li>Select several rows with <span class="keys"><kbd>Shift</kbd></span> and <span class="keys"><kbd>Ctrl</kbd></span>, then press <span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span> for the Windows menu.</li>
+<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span> or a right click opens the Windows menu for everything you selected.</li>
 <li><span class="keys"><kbd>Ctrl</kbd> + <kbd>S</kbd></span> saves the search as a filter.</li>
+<li>The box above the names ticks everything. See <a href="#select">Select, copy, move, tag</a>.</li>
 </ul>
+</section>
+<section id="select" aria-labelledby="select-h"><h2 id="select-h">Select, copy, move, tag</h2>
+<p>Files and folders have a box in front, in the launcher, in the Explorer bar and in deep search. Tick what you want. <span class="keys"><kbd>Ctrl</kbd></span> and a click tick a row, <span class="keys"><kbd>Shift</kbd></span> and a click everything up to it. With the keyboard it works as in Explorer:</p>
+<ul class="dots">
+<li><span class="keys"><kbd>Shift</kbd></span> with <span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span> selects one row after the other. Hold them to go on.</li>
+<li><span class="keys"><kbd>Ctrl</kbd></span> with <span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span> moves without changing the selection, and <span class="keys"><kbd>Ctrl</kbd> + <kbd>Space</kbd></span> ticks or unticks the row you are on.</li>
+<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>A</kbd></span> selects everything: in the launcher and the Explorer bar once something is ticked, in deep search once an arrow key or a click has taken you into the list. Otherwise it selects the text.</li>
+<li><span class="keys"><kbd>Esc</kbd></span> in the launcher and the Explorer bar takes the ticks away first.</li>
+</ul>
+<p>Then <span class="keys"><kbd>Enter</kbd></span> opens all of them. In the launcher and the Explorer bar <span class="keys"><kbd>→</kbd></span> lists what else you can do: show in folder, copy, cut, copy the paths, or move them to the Recycle Bin. Typing something else there clears the ticks; deep search has more room for a long selection. In open and save dialogs there are no boxes, because a dialog takes one name.</p>
+<h3 id="drag">Drag into another program</h3>
+<p>Drag a result out of the list and drop it in Explorer, on the desktop, in a mail or on a page in the browser. If the row is ticked, all ticked ones come along. The other program decides what happens, as with a drag from Explorer: a folder on the same drive usually moves files, one on another drive copies them. Hold <span class="keys"><kbd>Ctrl</kbd></span> to copy, or <span class="keys"><kbd>Shift</kbd></span> to move.</p>
+<p>The launcher and the Explorer bar step aside while you drag. A program that runs as administrator does not take files from Fynder; Windows does not allow it.</p>
+<h3 id="copy-to">Copy or move to a folder</h3>
+<ol>
+<li>Search for a word. All indexed drives are searched, unless you name a place.</li>
+<li>Tick what you want.</li>
+<li>Press <span class="keys"><kbd>Alt</kbd> + <kbd>C</kbd></span> to copy or <span class="keys"><kbd>Alt</kbd> + <kbd>M</kbd></span> to move, and choose the folder. The last six folders you used are in a list; for those, Fynder asks once before it starts.</li>
+</ol>
+<p>Windows shows the progress and asks if a file is already there. The folders are part of the history: clearing or turning off the history forgets them.</p>
+<h3 id="tags">Tags</h3>
+<p>Select files or folders, press <span class="keys"><kbd>Alt</kbd> + <kbd>T</kbd></span> and type one or more tags with a comma between them, such as <code>work, client a</code>. Delete a tag from the text to take it away. With several items you see the tags that all of them have.</p>
+<p><code>tag:work</code> finds them again in every search window. In deep search <span class="keys"><kbd>Alt</kbd> + <kbd>G</kbd></span> opens the list of your tags. Tags are kept by Fynder, not in your files, so other programs do not see them. They stay when you clear the history, and follow an item that you rename or move on the same drive. To another drive they follow only what you move with “Move to” in Fynder, and not the files inside a folder.</p>
 </section>
 <section id="syntax" aria-labelledby="syntax-h"><h2 id="syntax-h">Search syntax</h2>
 <p>Everything combines: <code>E: doc: report modified:month -draft</code> is one search. Capital letters do not matter.</p>
@@ -168,6 +193,7 @@ cargo run --release -p fynder</code></pre></li>
 <tr><th scope="row"><code>recent:</code></th><td>Things you opened lately</td></tr>
 <tr><th scope="row"><code>hidden:</code></th><td>Hidden files, and what is inside hidden folders. Without it, hidden folders are listed by name only, and their content appears when no other name has your words</td></tr>
 <tr><th scope="row"><code>fav:</code></th><td>Your favorites</td></tr>
+<tr><th scope="row"><code>tag:work</code> <code>tag:&quot;client a&quot;</code></th><td>What you gave this <a href="#tags">tag</a>. If no tag has that name, tags that begin with it. <code>tag:</code> alone lists everything with a tag</td></tr>
 <tr><th scope="row"><code>ext:pdf</code> <code>ext:rs;toml</code></th><td>These extensions. <code>-ext:tmp</code> leaves one out</td></tr>
 </tbody></table>
 <table><caption>Size</caption><thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead><tbody>
@@ -198,17 +224,30 @@ cargo run --release -p fynder</code></pre></li>
 <tr><th scope="row"><span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Move. <span class="keys"><kbd>Ctrl</kbd> + <kbd>P</kbd></span> and <span class="keys"><kbd>Ctrl</kbd> + <kbd>N</kbd></span> do the same</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Page Up</kbd></span> <span class="keys"><kbd>Page Down</kbd></span></th><td>Move by a page</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Enter</kbd></span></th><td>Open</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span></th><td>Show in folder</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></span></th><td>Show in folder</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd></span></th><td>Run as administrator. Windows asks first</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>1</kbd></span> to <span class="keys"><kbd>9</kbd></span></th><td>Open that result</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>→</kbd></span> or <span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span></th><td>Actions. <span class="keys"><kbd>←</kbd></span> goes back</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Tab</kbd></span></th><td>Go into a folder, or complete the text</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span></th><td>Preview (launcher only)</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span></th><td>Settings (launcher only)</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Esc</kbd></span></th><td>Launcher: close the preview, clear the text, then close. Bar: clear the text, leave the drive or folder chosen with Tab, then close</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></span></th><td>Open a folder in a new window</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Esc</kbd></span></th><td>Take the ticks away first. Launcher: close the preview, clear the text, then close. Bar: clear the text, leave the drive or folder chosen with Tab, then close</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span></th><td>Open a folder in a new window</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>T</kbd></span></th><td>Open a terminal in the folder</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>F2</kbd></span></th><td>Rename</td></tr>
+</tbody></table>
+<table><caption>To select, in every list of files</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
+<tr><th scope="row"><span class="keys"><kbd>Shift</kbd></span> with <span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Select a range</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd></span> with <span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Move without changing the selection</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Space</kbd></span></th><td>Tick or untick the row</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>A</kbd></span></th><td>Select everything (<a href="#select">when</a>)</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>C</kbd></span> <span class="keys"><kbd>Alt</kbd> + <kbd>M</kbd></span></th><td>Copy or move to a folder</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>T</kbd></span></th><td>Change the tags</td></tr>
+</tbody></table>
+<table><caption>In deep search</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>G</kbd></span></th><td>List what has a tag</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>M</kbd></span></th><td>Filter by date</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Delete</kbd></span></th><td>Move to the Recycle Bin, after a question, once you are in the list</td></tr>
 </tbody></table>
 <p>Double <span class="keys"><kbd>Ctrl</kbd></span> can be turned off, and other shortcuts can be set, in <a href="#settings">the settings</a>.</p>
 </section>
@@ -305,15 +344,16 @@ cargo run --release -p fynder</code></pre></li>
 </tbody></table>
 </section>
 <section id="updates" aria-labelledby="updates-h"><h2 id="updates-h">Updates</h2>
-<p>Fynder looks for a new version a minute after it starts and then once a day. It downloads it, checks it, installs it while no window of Fynder is open and you are away from the keyboard, and starts again in the notification area.</p>
-<p>A copy installed for all users downloads by itself too, but waits for you: choose “Update now” in the tray menu or at the bottom of the launcher (<span class="keys"><kbd>Ctrl</kbd> + <kbd>U</kbd></span>), and Windows asks for permission once. A copy you built yourself does not look by itself.</p>
+<p>Fynder looks for a new version a minute after it starts, then about every four hours, and when you open the launcher and the last look was over an hour ago. It downloads it, checks it, installs it while no window of Fynder is open and you are away from the keyboard, and starts again in the notification area.</p>
+<p>If you are at the computer, a small message in the corner of the screen says that the new version is ready: update now, read what is new, or later. It never takes the keyboard. After “Later” it comes back a day later.</p>
+<p>A copy installed for all users downloads by itself too, but waits for you: choose “Update now” in the message, in the tray menu or at the bottom of the launcher (<span class="keys"><kbd>Ctrl</kbd> + <kbd>U</kbd></span>), and Windows asks for permission once. A copy you built yourself does not look by itself.</p>
 <p>To turn it off, use the switch in Settings, About. “Check now” works either way. <a href="privacy.html#network">What goes online</a>.</p>
 </section>
 <section id="data" aria-labelledby="data-h"><h2 id="data-h">Data folder</h2>
 <p>Fynder keeps everything in <code>%LOCALAPPDATA%\Fynder</code>. The portable version uses its <code>fynder-data</code> folder next to the program.</p>
 <table><caption>Files</caption><thead><tr><th scope="col">Name</th><th scope="col">Holds</th></tr></thead><tbody>
 <tr><th scope="row"><code>settings.<wbr>json</code></th><td>Your settings</td></tr>
-<tr><th scope="row"><code>history.<wbr>json</code></th><td>What you opened, visited folders, recent searches and favorites</td></tr>
+<tr><th scope="row"><code>history.<wbr>json</code></th><td>What you opened, visited folders, recent searches, favorites, tags and the last folders for “Copy to” and “Move to”</td></tr>
 <tr><th scope="row"><code>saved-<wbr>searches.<wbr>txt</code></th><td>Searches you saved in deep search</td></tr>
 <tr><th scope="row"><code>index\</code></th><td>The index, for each drive</td></tr>
 <tr><th scope="row"><code>update\</code></th><td>A new version that was downloaded and is not installed yet</td></tr>

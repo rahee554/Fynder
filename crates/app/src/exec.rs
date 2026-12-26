@@ -40,7 +40,7 @@ fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn entry(id: &str, label: &str, icon: IconName, shortcut: &str) -> ActionItem {
+pub fn entry(id: &str, label: &str, icon: IconName, shortcut: &str) -> ActionItem {
     ActionItem {
         id: id.into(),
         label: label.into(),
@@ -95,7 +95,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
         Kind::Path { .. } if item.is_drive() => {
             out.push(entry("open", open, I::Open, "Enter"));
             out.push(entry("scope", "Search in this drive", I::Search, "Tab"));
-            out.push(entry("new-window", "Open in new window", I::Plus, "Shift+Enter"));
+            out.push(entry("new-window", "Open in new window", I::Plus, "Ctrl+Enter"));
             out.push(entry("terminal", "Open terminal here", I::Terminal, "Ctrl+T"));
             out.push(ActionItem { divider: true, ..entry("copy-path", "Copy path", I::Copy, "") });
             out.push(entry("properties", "Properties", I::Info, ""));
@@ -104,13 +104,13 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
         Kind::Path { path, is_dir, .. } => {
             out.push(entry("open", open, I::Open, "Enter"));
             if *is_dir {
-                out.push(entry("new-window", "Open in new window", I::Plus, "Shift+Enter"));
+                out.push(entry("new-window", "Open in new window", I::Plus, "Ctrl+Enter"));
             }
             if (*is_dir || is_text(path)) && editor::vs_code().is_some() {
                 out.push(entry("vs-code", "Open in VS Code", I::App, ""));
             }
             out.push(entry("terminal", "Open terminal here", I::Terminal, "Ctrl+T"));
-            out.push(entry("reveal", "Show in folder", I::Folder, "Ctrl+Enter"));
+            out.push(entry("reveal", "Show in folder", I::Folder, "Shift+Enter"));
             if *is_dir {
                 out.push(entry("scope", "Search in this folder", I::Search, "Tab"));
             } else {
@@ -149,7 +149,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
             out.push(entry("open", "Open", I::Open, "Enter"));
             out.push(entry("admin", "Run as administrator", I::Shield, "Ctrl+Shift+Enter"));
             if app.target.is_some() || app.path.is_some() {
-                out.push(entry("reveal", "Show in folder", I::Folder, "Ctrl+Enter"));
+                out.push(entry("reveal", "Show in folder", I::Folder, "Shift+Enter"));
             }
             favorite(&mut out, false);
         }

@@ -73,6 +73,24 @@ export component Button inherits Rectangle {
     FocusRing { active: p.has-focus; }
 }
 
+/// The box in front of a row. The mouse only: the keyboard ticks the row it is on with Ctrl+Space.
+export component CheckBox inherits Rectangle {
+    in property <bool> checked;
+    /// Some, but not all: only for the box above a list.
+    in property <bool> partly;
+    in property <color> ink: Theme.outline;
+    in property <bool> pointed;
+    property <bool> on: checked || partly;
+    width: 16px * Theme.font-scale;
+    height: self.width;
+    border-radius: Theme.r-small;
+    border-width: on && !Theme.high-contrast ? 0px : 1px;
+    border-color: on ? Theme.on-fill : pointed ? Theme.text : ink;
+    background: on ? Theme.fill : pointed ? Theme.surface : transparent;
+    if checked: Icon { name: IconName.check; size: 12px * Theme.font-scale; weight: 2.4; color: Theme.on-fill; }
+    if partly && !checked: Rectangle { width: 8px * Theme.font-scale; height: 2px; background: Theme.on-fill; }
+}
+
 export component Toggle inherits Rectangle {
     in-out property <bool> checked;
     in property <string> label;

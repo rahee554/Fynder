@@ -20,6 +20,9 @@ const VISIT_WEIGHT: f32 = 0.3;
 const NEARBY_BONUS: f32 = 300.0;
 const MAX_QUERIES: usize = 8;
 const MAX_QUERY_BYTES: usize = 256;
+pub const MAX_TAG_CHARS: usize = 32;
+/// Tags of one item.
+const MAX_TAGS: usize = 16;
 /// Longest Windows path, 32 767 UTF-16 units, in UTF-8.
 const MAX_PATH_BYTES: usize = 3 * 32_767;
 
@@ -50,6 +53,21 @@ pub struct UsageEntry {
     /// Folded queries that led here, most recent first, bounded.
     #[serde(default)]
     pub queries: Vec<String>,
+    /// Tags of the user, see [`tag_name`]. Kept like a favorite.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+}
+
+/// A tag as it is stored: trimmed, without the characters that end one. `None`: nothing is left, or it
+/// is too long.
+pub fn tag_name(text: &str) -> Option<String> {
+    let clean: String = text.chars().filter(|c| !c.is_control() && !matches!(c, '"' | ',' | ';')).collect();
+    let clean = clean.trim();
+    (!clean.is_empty() && clean.chars().count() <= MAX_TAG_CHARS).then(|| clean.to_string())
+}
+
+fn same_tag(a: &str, b: &str) -> bool {
+    fold(a) == fold(b)
 }
 
 impl UsageEntry {
@@ -64,6 +82,20 @@ impl UsageEntry {
             favorite: false,
             order: 0,
             queries: Vec::new(),
+            tags: Vec::new(),
+        }
+    }
+
+    /// Never dropped by itself: the user put it there.
+    fn is_kept(&self) -> bool {
+        self.favorite || !self.tags.is_empty()
+    }
+
+    fn add_tags<'a>(&mut self, tags: impl Iterator<Item = &'a str>) {
+        for tag in tags.filter_map(tag_name) {
+            if self.tags.len() < MAX_TAGS && !self.tags.iter().any(|t| same_tag(t, &tag)) {
+                self.tags.push(tag);
+            }
         }
     }
 
@@ -148,14 +180,16 @@ impl UsageStore {
             e.last_used = e.last_used.max(0);
             e.queries.retain(|q| !q.is_empty() && q.len() <= MAX_QUERY_BYTES);
             e.queries.truncate(MAX_QUERIES);
+            let tags = std::mem::take(&mut e.tags);
+            e.add_tags(tags.iter().map(String::as_str));
         }
         if self.entries.len() > Self::MAX_ENTRIES {
             let now = self.latest();
             self.entries.sort_by(|a, b| {
-                b.favorite.cmp(&a.favorite).then(b.weight_at(now).total_cmp(&a.weight_at(now)))
+                b.is_kept().cmp(&a.is_kept()).then(b.weight_at(now).total_cmp(&a.weight_at(now)))
             });
-            let favorites = self.entries.iter().filter(|e| e.favorite).count();
-            self.entries.truncate(favorites.max(Self::MAX_ENTRIES));
+            let kept = self.entries.iter().filter(|e| e.is_kept()).count();
+            self.entries.truncate(kept.max(Self::MAX_ENTRIES));
         }
     }
 
@@ -186,7 +220,7 @@ impl UsageStore {
                 .entries
                 .iter()
                 .enumerate()
-                .filter(|(_, e)| !e.favorite)
+                .filter(|(_, e)| !e.is_kept())
                 .min_by(|a, b| a.1.weight_at(now).total_cmp(&b.1.weight_at(now)))?;
             self.entries.swap_remove(i);
         }
@@ -237,16 +271,64 @@ impl UsageStore {
             .collect()
     }
 
+    /// Like `upsert`, but also when only entries of the user are left.
+    fn always(&mut self, id: StableId, path: &str, is_dir: bool) -> Option<usize> {
+        let now = self.latest();
+        self.upsert(id, path, is_dir, now).or_else(|| {
+            (path.len() <= MAX_PATH_BYTES).then(|| {
+                self.entries.push(UsageEntry::new(id, path, is_dir));
+                self.entries.len() - 1
+            })
+        })
+    }
+
+    /// Takes the tags `remove` from an item and gives it the tags `add`.
+    pub fn change_tags(&mut self, id: StableId, path: &str, is_dir: bool, add: &[String], remove: &[String]) {
+        if add.is_empty() && self.position(id).is_none() {
+            return;
+        }
+        let Some(i) = self.always(id, path, is_dir) else { return };
+        let e = &mut self.entries[i];
+        e.tags.retain(|t| !remove.iter().any(|r| same_tag(t, r)));
+        e.add_tags(add.iter().map(String::as_str));
+        // Nothing else is known about it.
+        if !e.is_kept() && e.weight == 0.0 {
+            self.entries.swap_remove(i);
+        }
+    }
+
+    pub fn tags_of(&self, id: StableId) -> &[String] {
+        self.position(id).map_or(&[], |i| &self.entries[i].tags)
+    }
+
+    /// Every tag with the number of items that have it, by name.
+    pub fn tags(&self) -> Vec<(String, usize)> {
+        let mut out: std::collections::BTreeMap<String, (String, usize)> = Default::default();
+        for tag in self.entries.iter().flat_map(|e| &e.tags) {
+            out.entry(fold(tag)).or_insert_with(|| (tag.clone(), 0)).1 += 1;
+        }
+        out.into_values().collect()
+    }
+
+    /// The entries that have all of `wanted` (folded). A name that no tag has stands for the tags that
+    /// begin with it, so that results show while it is typed. Nothing wanted: everything with a tag.
+    pub fn tagged(&self, wanted: &[String]) -> Vec<&UsageEntry> {
+        let known: HashSet<String> = self.entries.iter().flat_map(|e| &e.tags).map(|t| fold(t)).collect();
+        let fits = |e: &UsageEntry, want: &String| {
+            e.tags.iter().map(|t| fold(t)).any(|t| {
+                if known.contains(want) {
+                    t == *want
+                } else {
+                    t.starts_with(want.as_str())
+                }
+            })
+        };
+        self.entries.iter().filter(|e| !e.tags.is_empty() && wanted.iter().all(|w| fits(e, w))).collect()
+    }
+
     pub fn set_favorite(&mut self, id: StableId, path: &str, is_dir: bool, favorite: bool) {
         if favorite {
-            // A favorite is always accepted, even when only favorites are left.
-            let now = self.latest();
-            let i = self.upsert(id, path, is_dir, now).or_else(|| {
-                (path.len() <= MAX_PATH_BYTES).then(|| {
-                    self.entries.push(UsageEntry::new(id, path, is_dir));
-                    self.entries.len() - 1
-                })
-            });
+            let i = self.always(id, path, is_dir);
             if let Some(i) = i.filter(|&i| !self.entries[i].favorite) {
                 let mut order = self.favorite_order();
                 order.push(i);
@@ -257,7 +339,7 @@ impl UsageStore {
             self.entries[i].favorite = false;
             self.entries[i].order = 0;
             // Nothing else was known about it.
-            if self.entries[i].weight == 0.0 {
+            if self.entries[i].weight == 0.0 && self.entries[i].tags.is_empty() {
                 self.entries.swap_remove(i);
             }
         }
@@ -288,10 +370,12 @@ impl UsageStore {
         if let Some(k) = self.position(now).filter(|&k| k != i) {
             // Known under both ids: one entry is enough.
             let (favorite, order) = (self.entries[i].favorite, self.entries[i].order);
+            let tags = std::mem::take(&mut self.entries[i].tags);
             let other = &mut self.entries[k];
             if favorite && !other.favorite {
                 (other.favorite, other.order) = (true, order);
             }
+            other.add_tags(tags.iter().map(String::as_str));
             path.clone_into(&mut other.path);
             self.entries.swap_remove(i);
             return;
@@ -343,9 +427,9 @@ impl UsageStore {
         self.entries.retain(|e| e.id != id);
     }
 
-    /// Drops history but keeps favorites.
+    /// Drops history but keeps favorites and tags.
     pub fn clear_history(&mut self) {
-        self.entries.retain(|e| e.favorite);
+        self.entries.retain(UsageEntry::is_kept);
         for e in &mut self.entries {
             e.weight = 0.0;
             e.last_used = 0;
@@ -375,6 +459,37 @@ mod tests {
 
     fn boost(s: &UsageStore, file: u64, query: &str, now: i64) -> i32 {
         s.boosts(query, now).iter().find(|b| b.0 == id(file)).map_or(0, |b| b.1)
+    }
+
+    #[test]
+    fn tags_are_kept_found_and_taken_away() {
+        let mut s = UsageStore::new();
+        let list = |t: &[&str]| t.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        let files = |s: &UsageStore, t: &[&str]| {
+            let mut found: Vec<u64> = s.tagged(&list(t)).iter().map(|e| e.id.file).collect();
+            found.sort_unstable();
+            found
+        };
+        s.change_tags(id(1), "C:\\1", false, &list(&["Work", " work ", "Client A", "a,\"b"]), &[]);
+        s.change_tags(id(2), "C:\\2", true, &list(&["work"]), &[]);
+        s.change_tags(id(3), "C:\\3", true, &list(&["workshop", "", " , "]), &[]);
+        assert_eq!(s.tags_of(id(1)), ["Work", "Client A", "ab"]);
+        assert_eq!(
+            s.tags(),
+            [("ab".into(), 1), ("Client A".into(), 1), ("Work".into(), 2), ("workshop".into(), 1)]
+        );
+        assert_eq!(files(&s, &["work"]), [1, 2], "a whole tag does not stand for longer ones");
+        assert_eq!(files(&s, &["wor"]), [1, 2, 3], "the beginning of one does");
+        assert_eq!((files(&s, &["work", "client a"]), files(&s, &["none"])), (vec![1], vec![]));
+        assert_eq!(files(&s, &[]), [1, 2, 3]);
+        // Tags outlive the history, and a file that was saved anew keeps them.
+        open(&mut s, 1, "x", NOW);
+        s.clear_history();
+        s.found_again(id(2), id(1), "C:\\1");
+        assert_eq!(s.tags_of(id(1)).len(), 3);
+        s.change_tags(id(1), "C:\\1", false, &[], &list(&["WORK", "client a", "ab"]));
+        s.change_tags(id(9), "C:\\9", false, &[], &list(&["work"]));
+        assert_eq!(s.entries().len(), 1, "an item without tags and history is forgotten");
     }
 
     #[test]

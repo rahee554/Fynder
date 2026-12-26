@@ -105,9 +105,29 @@ impl<W: ComponentHandle> Stage<W> {
         self.key(text);
         self.window.dispatch_event(WindowEvent::KeyReleased { text: modifier.into() });
     }
-    fn click(&self, x: f32, y: f32) {
-        let position = slint::LogicalPosition::new(x, y);
+    fn hold(&self, modifier: Key, what: impl Fn(&Self)) {
+        self.window.dispatch_event(WindowEvent::KeyPressed { text: modifier.into() });
+        what(self);
+        self.window.dispatch_event(WindowEvent::KeyReleased { text: modifier.into() });
+    }
+    fn drag(&self, from: (f32, f32), to: (f32, f32)) {
+        let at = |(x, y): (f32, f32)| slint::LogicalPosition::new(x, y);
         let button = slint::platform::PointerEventButton::Left;
+        self.window.dispatch_event(WindowEvent::PointerMoved { position: at(from) });
+        self.window.dispatch_event(WindowEvent::PointerPressed { position: at(from), button });
+        self.window.dispatch_event(WindowEvent::PointerMoved { position: at(to) });
+        self.window.dispatch_event(WindowEvent::PointerReleased { position: at(to), button });
+        self.window.dispatch_event(WindowEvent::PointerExited);
+        CLOCK.set(CLOCK.get() + 1000);
+    }
+    fn click(&self, x: f32, y: f32) {
+        self.press(x, y, slint::platform::PointerEventButton::Left);
+    }
+    fn right_click(&self, x: f32, y: f32) {
+        self.press(x, y, slint::platform::PointerEventButton::Right);
+    }
+    fn press(&self, x: f32, y: f32, button: slint::platform::PointerEventButton) {
+        let position = slint::LogicalPosition::new(x, y);
         self.window.dispatch_event(WindowEvent::PointerMoved { position });
         self.window.dispatch_event(WindowEvent::PointerPressed { position, button });
         self.window.dispatch_event(WindowEvent::PointerReleased { position, button });
@@ -422,6 +442,7 @@ fn deep_states(dir: &Path) {
             s.save(dir, &format!("deep-{name}@{scale}"));
             let (mut s, _) = deep(dark, scale, 12_408, &[1]);
             s.ui.set_list_active(true);
+            s.ui.set_selected_count(1);
             s.ui.set_selection_summary("1 selected, 1.8 MB".into());
             s.ui.set_preview(preview());
             s.ui.set_preview_open(true);
@@ -432,6 +453,7 @@ fn deep_states(dir: &Path) {
         s.ui.set_scope("D:".into());
         s.ui.set_active_filter(2);
         s.ui.set_status(busy());
+        s.ui.set_selected_count(4);
         s.ui.set_selection_summary("4 selected, 8.2 MB".into());
         s.resize(700.0, 400.0);
         s.save(dir, &format!("deep-small-multi-{name}"));
@@ -470,6 +492,216 @@ fn deep_states(dir: &Path) {
     s.ui.global::<Theme>().set_font_scale(1.3);
     s.chord(Key::Control, "m");
     s.save(dir, "deep-dates-text-130@2");
+}
+
+/// Ticked rows, the lists of the footer and the tags.
+fn selection_states(dir: &Path) {
+    for (dark, name) in [(false, "light"), (true, "dark"), (false, "contrast")] {
+        let (mut s, _) = deep(dark, 1.0, 12_408, &[1, 2, 4]);
+        s.ui.global::<Theme>().set_high_contrast(name == "contrast");
+        s.ui.set_list_active(true);
+        s.ui.set_has_tags(true);
+        s.ui.set_selected_count(3);
+        s.ui.set_selection_summary("3 selected, 6.1 MB".into());
+        s.save(dir, &format!("deep-selected-{name}"));
+        s.ui.set_menu_items(model(folders()));
+        s.ui.invoke_open_menu("copy-to".into(), -1);
+        s.save(dir, &format!("deep-copy-to-{name}"));
+        s.resize(640.0, 400.0);
+        s.save(dir, &format!("deep-copy-to-small-{name}"));
+        s.key(Key::Escape);
+        s.resize(960.0, 620.0);
+        s.ui.set_tag("client a".into());
+        s.ui.set_menu_items(model(vec!["Any tag".into(), "client a  (12)".into(), "work  (3)".into()]));
+        s.ui.invoke_open_menu("tags".into(), 1);
+        s.save(dir, &format!("deep-tags-{name}"));
+    }
+    let (mut s, _) = deep(false, 2.0, 12_408, &[0, 1]);
+    s.ui.global::<Theme>().set_font_scale(1.3);
+    s.ui.set_selected_count(2);
+    s.ui.set_has_tags(true);
+    s.ui.set_selection_summary("2 selected, 3.4 MB".into());
+    s.ui.set_menu_items(model(folders()));
+    s.ui.invoke_open_menu("move-to".into(), -1);
+    s.save(dir, "deep-move-to-text-130@2");
+}
+
+fn tick(rows: slint::ModelRc<ResultRow>, which: &[usize]) {
+    for &i in which {
+        let mut row = rows.row_data(i).expect("row");
+        row.ticked = true;
+        rows.set_row_data(i, row);
+    }
+}
+
+/// Ticked rows in the two small windows, and dragging with the mouse in all three.
+fn tick_states(dir: &Path) {
+    for (dark, name) in [(false, "light"), (true, "dark"), (false, "contrast")] {
+        let mut s = launcher(dark, 1.0, "rep");
+        s.ui.global::<Theme>().set_high_contrast(name == "contrast");
+        let hit = hit_color(&s.ui);
+        set_rows(&mut s, files("rep", hit, 6));
+        fit(&mut s);
+        s.save(dir, &format!("launcher-boxes-{name}"));
+        tick(s.ui.get_rows(), &[0, 2, 3]);
+        s.ui.set_ticked(3);
+        s.key(Key::DownArrow);
+        fit(&mut s);
+        s.save(dir, &format!("launcher-ticked-{name}"));
+        let mut s = bar(dark, 1.0, "rep", bar_rows);
+        s.ui.global::<Theme>().set_high_contrast(name == "contrast");
+        tick(s.ui.get_rows(), &[0, 1]);
+        s.ui.set_ticked(2);
+        fit_bar(&mut s);
+        s.save(dir, &format!("bar-ticked-{name}"));
+    }
+}
+
+fn tick_checks() {
+    macro_rules! check {
+        ($stage:expr, $fit:ident, $row:expr, $first:expr) => {{
+            let mut s = $stage;
+            let events: Log = Default::default();
+            let log = || {
+                let events = events.clone();
+                move |s: String| events.borrow_mut().push(s)
+            };
+            let take = || std::mem::take(&mut *events.borrow_mut()).join(" ");
+            s.ui.set_rows(model(files("", None, 5)));
+            s.ui.invoke_results_updated(0);
+            $fit(&mut s);
+            let e = log();
+            s.ui.on_tick(move |i, how| e(format!("{how}:{i}")));
+            let e = log();
+            s.ui.on_many(move |i, id| e(format!("{id}:{i}")));
+            let e = log();
+            s.ui.on_activate(move |i, _| e(format!("activate:{i}")));
+            let e = log();
+            s.ui.on_activate_ticked(move |m| e(format!("ticked:{}", m.shift as u8)));
+            let e = log();
+            s.ui.on_drag(move |i| e(format!("drag:{i}")));
+            let e = log();
+            s.ui.on_dismissed(move || e("dismissed".into()));
+            s.chord(Key::Shift, Key::DownArrow);
+            s.chord(Key::Shift, Key::DownArrow);
+            assert_eq!(take(), "anchor:0 extend:1 anchor:1 extend:2", "Rust keeps the first anchor");
+            s.ui.set_ticked(3);
+            s.chord(Key::Control, Key::DownArrow);
+            s.chord(Key::Control, " ");
+            assert_eq!(take(), "toggle:3", "Ctrl moves without a change");
+            s.chord(Key::Alt, "c");
+            s.chord(Key::Alt, "m");
+            s.chord(Key::Alt, "t");
+            s.key(Key::Return);
+            s.chord(Key::Control, "a");
+            assert_eq!(take(), "copy-to:3 move-to:3 tags:3 ticked:0 all:3");
+            s.key(Key::DownArrow);
+            s.key(Key::Escape);
+            assert_eq!(take(), "none:4 none:4", "Esc takes the ticks away and closes nothing");
+            s.ui.set_ticked(0);
+            // The mouse: the box, the row, and with keys held.
+            let y = |i: f32| $first + $row * (i + 0.5);
+            s.draw_all();
+            s.click(24.0, y(1.0));
+            assert_eq!(take(), "toggle:1");
+            s.click(200.0, y(2.0));
+            assert_eq!(take(), "activate:2");
+            s.hold(Key::Control, |s| s.click(200.0, y(0.0)));
+            s.hold(Key::Shift, |s| s.click(200.0, y(2.0)));
+            assert_eq!(take(), "toggle:0 anchor:0 extend:2");
+            s.drag((200.0, y(1.0)), (204.0, y(1.0)));
+            assert_eq!(take(), "activate:1", "a shaky hand is a click");
+            s.drag((200.0, y(1.0)), (260.0, y(3.0)));
+            assert_eq!(take(), "drag:1", "and a drag is not");
+            // A right click is about the row under the mouse; on a ticked row about all of them.
+            let e = log();
+            s.ui.on_actions_requested(move |i| e(format!("actions:{i}")));
+            tick(s.ui.get_rows(), &[0, 1]);
+            s.ui.set_ticked(2);
+            s.draw_all();
+            s.right_click(200.0, y(1.0));
+            assert_eq!(take(), "actions:1");
+            s.right_click(200.0, y(3.0));
+            assert_eq!(take(), "none:3 actions:3");
+            s.ui.set_rows(model(files("", None, 5)));
+            s.ui.set_ticked(0);
+            // Tags or a name are typed: Esc goes back and saves nothing.
+            let e = log();
+            s.ui.on_prompt_left(move || e("left".into()));
+            s.ui.set_prompting(true);
+            s.key(Key::Backspace);
+            s.key(Key::Escape);
+            let last = take();
+            assert!(last.ends_with("left") && !last.contains("dismissed"), "{last}");
+            s.ui.set_prompting(false);
+            s.ui.set_boxes(false);
+            s.draw_all();
+            s.chord(Key::Shift, Key::UpArrow);
+            s.click(24.0, y(1.0));
+            assert_eq!(take(), "activate:1", "no boxes in a file dialog");
+        }};
+    }
+    check!(launcher(false, 1.0, "rep"), fit, 44.0, 57.0 + 6.0);
+    check!(bar(false, 1.0, "rep", |_| vec![]), fit_bar, 30.0, 6.0);
+
+    let (mut s, _) = deep(false, 1.0, 100, &[1, 2, 3]);
+    let events: Log = Default::default();
+    let take = || std::mem::take(&mut *events.borrow_mut()).join(" ");
+    let e = events.clone();
+    s.ui.on_select(move |i, c, h| e.borrow_mut().push(format!("select:{i}:{}{}", c as u8, h as u8)));
+    let e = events.clone();
+    s.ui.on_drag(move |i| e.borrow_mut().push(format!("drag:{i}")));
+    s.ui.set_selected_count(3);
+    s.draw_all();
+    let y = |i: f32| 125.0 + 30.0 * (i + 0.5);
+    s.drag((200.0, y(2.0)), (260.0, y(4.0)));
+    assert_eq!(take(), "drag:2", "the selection stays for the drag");
+    s.click(200.0, y(2.0));
+    assert_eq!(take(), "select:2:00", "a click selects one of them when it is over");
+    s.hold(Key::Control, |s| s.drag((200.0, y(2.0)), (260.0, y(4.0))));
+    s.hold(Key::Shift, |s| s.drag((200.0, y(2.0)), (260.0, y(4.0))));
+    assert_eq!(take(), "drag:2 drag:2", "Ctrl and Shift then mean copy and move");
+    s.hold(Key::Control, |s| s.click(200.0, y(2.0)));
+    assert_eq!(take(), "select:2:10");
+    s.drag((200.0, y(5.0)), (260.0, y(6.0)));
+    assert_eq!(take(), "select:5:00 drag:5");
+    println!("ticks and drags: all checks passed");
+}
+
+fn folders() -> Vec<SharedString> {
+    ["D:\\Projects\\Northwind", "E:\\Backup\\2026", "Choose a folder…"].map(Into::into).to_vec()
+}
+
+fn update_message(dark: bool, scale: f32) -> Stage<UpdateMessage> {
+    let mut s = Stage::new(UpdateMessage::new(), scale);
+    theme(&s.ui, dark);
+    s.ui.set_heading("Fynder 0.4.0 is ready".into());
+    s.ui.set_detail("Update now, or go on: it installs by itself when you are away from the PC.".into());
+    s.resize(372.0, 200.0);
+    s.draw();
+    let height = s.ui.get_content_height();
+    s.resize(372.0, height);
+    s
+}
+
+fn update_message_states(dir: &Path) {
+    for (dark, name) in [(false, "light"), (true, "dark"), (false, "contrast")] {
+        let mut s = update_message(dark, 2.0);
+        s.ui.global::<Theme>().set_high_contrast(name == "contrast");
+        s.save(dir, &format!("update-message-{name}@2"));
+    }
+    let events: Log = Default::default();
+    let mut s = update_message(false, 1.0);
+    let e = events.clone();
+    s.ui.on_update(move || e.borrow_mut().push("update".into()));
+    let e = events.clone();
+    s.ui.on_later(move || e.borrow_mut().push("later".into()));
+    s.draw_all();
+    let y = s.ui.get_content_height() - 30.0;
+    s.click(60.0, y);
+    s.click(330.0, y);
+    assert_eq!(events.borrow().join(" "), "update later");
+    println!("update message: all checks passed");
 }
 
 const PAGES: [&str; 9] =
@@ -748,8 +980,50 @@ fn keyboard_checks() {
     let reads = rows.reads.get();
     assert_eq!(take(), "select:0:00");
     s.draw();
-    s.click(70.0, 171.0);
+    s.click(100.0, 171.0);
     assert_eq!(take(), "select:1:00", "a click on the highlighted name selects the row");
+    s.click(20.0, 171.0);
+    assert_eq!(take(), "select:1:10", "a click on the box ticks the row beside the others");
+    // As in Explorer: Ctrl walks without selecting, Ctrl+Space ticks, Shift extends.
+    s.chord(Key::Control, Key::DownArrow);
+    s.chord(Key::Control, Key::DownArrow);
+    assert_eq!((take(), s.ui.get_current()), (String::new(), 3));
+    s.chord(Key::Control, " ");
+    s.chord(Key::Shift, Key::DownArrow);
+    s.chord(Key::Shift, Key::DownArrow);
+    s.chord(Key::Control, "n");
+    assert_eq!(take(), "select:3:10 select:4:01 select:5:01 select:6:00");
+    let e = log();
+    s.ui.on_select_none(move || e("none".into()));
+    s.draw_all();
+    s.click(20.0, 111.0);
+    s.ui.set_selected_count(12_408);
+    s.draw_all();
+    s.click(20.0, 111.0);
+    assert_eq!(take(), "all none", "the box above the names");
+    let e = log();
+    s.ui.on_menu_wanted(move |id| e(format!("menu:{id}")));
+    let e = log();
+    s.ui.on_menu_chosen(move |id, i| e(format!("chosen:{id}:{i}")));
+    s.chord(Key::Alt, "c");
+    s.chord(Key::Alt, "m");
+    s.chord(Key::Alt, "g");
+    s.chord(Key::Alt, "t");
+    assert_eq!(take(), "menu:copy-to menu:move-to tag", "no list of tags without tags");
+    s.ui.set_menu_items(model(folders()));
+    s.ui.invoke_open_menu("move-to".into(), -1);
+    s.key(Key::DownArrow);
+    s.key(Key::Return);
+    assert_eq!((take().as_str(), s.ui.get_menu().as_str()), ("chosen:move-to:1", ""));
+    s.ui.invoke_open_menu("copy-to".into(), -1);
+    s.key(Key::Escape);
+    assert_eq!((take().as_str(), s.ui.get_menu().as_str()), ("", ""), "Esc closes only the list");
+    s.ui.invoke_set_query("report".into(), false);
+    s.ui.set_list_active(false);
+    s.ui.set_selected_count(0);
+    s.chord(Key::Control, " ");
+    assert_eq!(take(), "select:6:10", "also while typing");
+    assert!(s.ui.get_list_active());
     println!("keyboard: all checks passed; Home from row 12,407 made {} row reads", reads);
 }
 
@@ -1162,6 +1436,10 @@ fn main() {
         places_states(&dir);
         bar_states(&dir);
         deep_states(&dir);
+        selection_states(&dir);
+        tick_states(&dir);
+        tick_checks();
+        update_message_states(&dir);
         settings_states(&dir);
         contrast_checks();
         keyboard_checks();

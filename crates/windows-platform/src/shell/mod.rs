@@ -7,6 +7,7 @@ pub mod apps;
 pub mod cmdline;
 pub mod commands;
 pub mod context_menu;
+pub mod drag;
 pub mod editor;
 pub mod icons;
 pub mod pick;

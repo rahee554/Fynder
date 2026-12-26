@@ -550,9 +550,9 @@ function Test-Reveal {
     Write-Keys 'inside lychee'
     $r = Wait-Selected 'launcher' 'inside lychee.txt*'
     Check 'finds the file' ($r.Selected -like 'inside lychee.txt*') (Show-Read $r)
-    Press 'Ctrl+Enter'
+    Press 'Shift+Enter'
     $w = Wait-Until 15 { Get-Explorer "$berries\Lycheebox" }
-    Check 'Ctrl+Enter opens its folder in Explorer' $w
+    Check 'Shift+Enter opens its folder in Explorer' $w
     $names = Wait-Until 5 { @($w.Document.SelectedItems() | ForEach-Object { $_.Path }) }
     Check 'the file is selected' ($names -contains "$berries\Lycheebox\inside lychee.txt") "selected: $names"
     Check 'Explorer is in front, launcher is gone' ([Desk]::Front().Class -eq 'CabinetWClass' -and -not (Get-Panel 'launcher'))

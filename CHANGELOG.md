@@ -12,6 +12,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Added
+
+- **Tick what you want.** Every file and folder in a list has a box in front: in the launcher, in the Explorer bar and in deep search. The keys work as in Explorer: Shift and the arrow keys select a range, Ctrl and the arrow keys move without changing the selection, and Ctrl+Space ticks or unticks a row. Ctrl+A takes everything: in the small windows once something is ticked, in deep search once you are in the list. Then open, copy, move, tag or delete all of them at once.
+- **Drag into any program.** Drag a result from any of the lists into another program: a folder in Explorer, the desktop, a mail or a page in the browser. If it is ticked, all ticked ones go with it. The other program decides what a drop does, as with a drag from Explorer.
+- **Copy to and move to a folder.** Search on all drives, tick what you want, and send it to one folder: "Copy to" (Alt+C) or "Move to" (Alt+M). The last six folders you used are offered, or you choose one. Windows shows the progress and asks if a file is already there. Clearing the history forgets the folders.
+- **Tags.** Give files and folders tags of your own, one or many at a time (Alt+T). `tag:work` finds everything with that tag on every indexed drive, in every search window, together with other words and filters. Deep search also has a list of your tags (Alt+G). Your files are not changed: the tags are kept by Fynder.
+- **A message when an update is ready.** Fynder says so in the corner of the screen, with "Update now", "What's new" and "Later". It does not take the keyboard and waits while a full-screen program is in front. "Later" is good for a day.
+
+### Changed
+
+- **Shift+Enter opens the folder.** Shift+Enter shows a result in its folder, in every list. Ctrl+Enter, which did that before, now opens a folder in a new window. On a file it opens the file.
+- **Ctrl+click and Shift+click select.** In the launcher and the Explorer bar they tick files and folders, as in Explorer. Opening a folder in a new window and showing a result in its folder stay on Ctrl+Enter, Shift+Enter and in the actions.
+- **Updates are found sooner.** Fynder looks for a new version about every four hours instead of once a day, and when you open the launcher and the last look was over an hour ago. The switch in Settings > About still turns it off.
+
 ## [0.3.0] - 2026-12-26
 
 ### Added

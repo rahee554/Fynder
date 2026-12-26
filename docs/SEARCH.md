@@ -25,6 +25,7 @@ Grammar checked against `crates/search-core/src/parser.rs` at 96756b7. Items mar
   - Kinds: `folder:` (or `dir:`), `file:`, `doc:`, `pic:`, `video:`, `audio:`, and `ext:` with a list such as `ext:rs;toml`.
   - Other words for the kinds (`kinds::alias`): `image images img photo photos picture pictures pics` for `pic:`; `videos movie movies` for `video:`; `music song songs sound` for `audio:`; `document documents docs` for `doc:`; `folders files apps`. A custom filter with the same keyword goes first.
   - A filter with no words lists the newest files first. `.ts` is not a video (TypeScript); `.mts` is.
+  - `tag:work`, `tag:"client a"`: items that the user gave this tag; several must all be there. Case does not matter. A tag with exactly that name wins, otherwise tags that begin with the text count. `tag:` alone means any tag. A custom filter named `tag` goes first.
   - Flags: `app:`, `recent:`, `fav:`, `hidden:`. They take no value. `hidden:` looks only among hidden items and inside hidden folders (a custom filter with that name goes first).
   - Custom filters: a keyword of the user's own that stands for a list of extensions, for example `src:` for `rs;toml`. See "Custom filters" below.
   - Unknown key: the whole word is searched as a literal name. Nothing widens the scope silently.

@@ -10,7 +10,7 @@ Three rounds of security review are in `docs/reviews/` (SF-16, SF-16a, SF-16b). 
 
 ## Rules in force
 - Least privilege. Per-user data. No telemetry, no account, no network listener, no credential storage.
-- One request leaves by itself, to look for a new version ([UPDATE.md](UPDATE.md)): after a start and then once a day, a plain `GET` to the project's website with no data about the user; GitHub sees the IP address. It runs in a short-lived process of its own. `updates.automatic` turns it off.
+- One request leaves by itself, to look for a new version ([UPDATE.md](UPDATE.md)): after a start, then every four hours and when the launcher opens after more than an hour, a plain `GET` to the project's website with no data about the user; GitHub sees the IP address. It runs in a short-lived process of its own. `updates.automatic` turns it off.
 - No general key logging and no clipboard collection. The keyboard hook reads keys only to start type-to-search in a file list, the desktop or a file dialog; other keys are not stored (DECISIONS).
 - Names in folders the user may not list never reach the index. The normal scan uses the user's rights. The turbo scan drops such names before they are stored (`ntfs/gate.rs`, `index-engine/src/builder.rs`).
 - No silent elevation. The turbo scan asks once through UAC; the elevated copy exits after its scan.

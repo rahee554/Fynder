@@ -52,6 +52,10 @@ struct State {
     /// The file of saved searches could not be read, so `saved` is not all of them.
     saved_unread: bool,
     scope: Option<String>,
+    /// The tag chosen under "Tag".
+    tag: Option<String>,
+    /// What the open list offers: tags, or folders after "Choose a folder…".
+    menu: Vec<String>,
     sort: SortKey,
     descending: bool,
     /// The order of the rows on screen, which the headers show. See `query::order`.
@@ -204,8 +208,12 @@ impl Deep {
         on!(on_sort_by, |d, column| d.sort_by(column));
         on!(on_select, |d, i, ctrl, shift| d.select(|s| s.click(row(i), ctrl, shift)));
         on!(on_select_all, |d| d.select(selection::Selection::all));
+        on!(on_select_none, |d| d.select(selection::Selection::clear));
+        on!(on_menu_wanted, |d, id| d.menu_wanted(&id));
+        on!(on_menu_chosen, |d, id, i| d.menu_chosen(&id, row(i)));
         on!(on_activate, |d, i, mods| d.activate(row(i), mods));
         on!(on_context_menu, |d, i, x, y| d.context_menu(row(i), x, y));
+        on!(on_drag, |d, i| d.drag(row(i)));
         on!(on_command, |d, id| d.command(&id));
         on!(on_preview_requested, |d, i| d.preview(row(i)));
         on!(on_scope_removed, |d| d.remove_scope());
@@ -231,13 +239,14 @@ impl Deep {
             {
                 let mut s = self.state.borrow_mut();
                 s.scope = scope;
-                (s.active, s.age) = (0, 0);
+                (s.active, s.age, s.tag) = (0, 0, None);
                 (s.sort, s.descending, s.shown) = (SortKey::Relevance, false, (SortKey::Relevance, false));
             }
             self.show_scope();
             self.show_sort();
             self.window.set_active_filter(0);
             self.window.set_date_filter(0);
+            self.show_tags();
             self.window.invoke_set_query(text.into(), false);
             self.window.set_list_active(false);
             self.submit(false);
@@ -336,6 +345,7 @@ impl Deep {
         self.window.invoke_close_prompt();
         self.window.set_preview(Preview::default());
         self.window.set_selection_summary(Default::default());
+        self.window.set_selected_count(0);
         self.window.set_summary(Default::default());
         self.rows.set_results(Arc::default(), Vec::new());
         on_ui(|app| app.after_hide());
@@ -428,6 +438,16 @@ impl Deep {
         self.submit(false);
     }
 
+    /// Whether there are tags to choose from, and which one is chosen.
+    fn show_tags(&self) {
+        let tags = self.core.with_history(|h| h.usage.tags());
+        let mut s = self.state.borrow_mut();
+        // The last item may have lost the chosen tag.
+        s.tag = s.tag.take().filter(|t| tags.iter().any(|(name, _)| name == t));
+        self.window.set_has_tags(!tags.is_empty());
+        self.window.set_tag(s.tag.clone().unwrap_or_default().into());
+    }
+
     fn remove_scope(&self) {
         self.state.borrow_mut().scope = None;
         self.show_scope();
@@ -491,6 +511,7 @@ impl Deep {
                 text: self.window.get_query().into(),
                 scope: s.scope.clone(),
                 chip,
+                tag: s.tag.clone(),
                 age: s.age,
                 sort: s.sort,
                 descending: s.descending,
@@ -572,6 +593,7 @@ impl Deep {
     fn show_selection(&self) {
         let cancel = self.sizes.next();
         let count = self.rows.selection.borrow().count();
+        self.window.set_selected_count(i32::try_from(count).unwrap_or(i32::MAX));
         self.window.set_selection_summary(selection_text(count, None).into());
         if count == 0 || count > SIZE_MAX {
             return;
@@ -582,9 +604,17 @@ impl Deep {
             selection.iter().filter_map(|i| hits.get(i).map(|h| h.record)).collect()
         };
         if count <= SIZE_INLINE {
-            if let Some(bytes) = total_size(&self.core, &records, &cancel) {
-                self.window.set_selection_summary(selection_text(count, Some(bytes)).into());
+            let mut text = selection_text(count, total_size(&self.core, &records, &cancel));
+            if let [record] = records[..] {
+                let tags = self.core.engine.resolve(record).map(|hit| {
+                    self.core.know_again(std::iter::once((hit.id, hit.path.to_string())));
+                    self.core.with_history(|h| h.usage.tags_of(hit.id).join(", "))
+                });
+                if let Some(tags) = tags.filter(|t| !t.is_empty()) {
+                    text = format!("{text}, tags: {tags}");
+                }
             }
+            self.window.set_selection_summary(text.into());
             return;
         }
         let core = self.core.clone();

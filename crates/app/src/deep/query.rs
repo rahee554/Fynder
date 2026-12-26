@@ -5,7 +5,7 @@ use parking_lot::{Condvar, Mutex};
 use search_core::cancel::CancelSource;
 use search_core::parser::{parse, CustomFilter};
 use search_core::query::{Query, Term};
-use search_core::{kinds, CancelToken};
+use search_core::{kinds, text, CancelToken};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -76,6 +76,9 @@ pub fn combine(query: &mut Query, chip: Query) -> bool {
         if q.exts.is_empty() {
             return false;
         }
+    }
+    if let Some(tags) = c.tags {
+        q.tags.get_or_insert_default().extend(tags);
     }
     q.app |= c.app;
     // The engine adds the program extensions to the others, which would widen instead of narrow.
@@ -175,6 +178,8 @@ pub struct Request {
     pub scope: Option<String>,
     /// Filter keyword of the active chip.
     pub chip: Option<String>,
+    /// The tag chosen under "Tags".
+    pub tag: Option<String>,
     /// The choice of "Modified", 0 for any time.
     pub age: usize,
     pub sort: SortKey,
@@ -289,6 +294,9 @@ fn run(core: &Core, request: Request, cancel: &CancelToken) -> Answer {
                 return answer;
             }
         }
+    }
+    if let Some(tag) = &request.tag {
+        query.filters.tags.get_or_insert_default().push(text::fold(tag));
     }
     let dated = limit_age(&mut query, request.age, format::now());
     answer.order = order(request.sort, request.descending, &query, dated);

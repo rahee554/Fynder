@@ -180,6 +180,7 @@ pub fn row(kind: RowKind, name: &str, folder: &str, query: &str, hit: Hit) -> Re
         path_head: head.into(),
         path_tail: tail.into(),
         icon: icon(kind, name, 32.0),
+        tickable: matches!(kind, RowKind::File | RowKind::Folder),
         ..Default::default()
     }
 }
@@ -309,7 +310,7 @@ pub fn favorite_actions() -> Vec<ActionItem> {
     };
     vec![
         a("open", "Go to this folder", IconName::Open, "Enter"),
-        a("reveal", "Show in folder", IconName::Folder, "Ctrl+Enter"),
+        a("reveal", "Show in folder", IconName::Folder, "Shift+Enter"),
         a("scope", "Search in this folder", IconName::Search, "Tab"),
         a("terminal", "Open terminal here", IconName::Terminal, ""),
         ActionItem { divider: true, ..a("copy-path", "Copy path", IconName::Copy, "") },
@@ -335,7 +336,7 @@ pub fn actions() -> Vec<ActionItem> {
     };
     vec![
         a("open", "Open", IconName::Open, "Enter"),
-        a("reveal", "Show in folder", IconName::Folder, "Ctrl+Enter"),
+        a("reveal", "Show in folder", IconName::Folder, "Shift+Enter"),
         a("open-with", "Open with", IconName::App, ""),
         ActionItem { divider: true, ..a("copy", "Copy file", IconName::Copy, "") },
         a("copy-path", "Copy path", IconName::Copy, ""),

@@ -83,6 +83,8 @@ pub struct History {
     pub queries: QueryHistory,
     /// Unix seconds up to which the files that Windows lists as recently used were looked at.
     pub seen_until: i64,
+    /// Folders that items were copied or moved to, the latest first.
+    pub destinations: Vec<String>,
     /// History was dropped that files may still hold: save soon. [`save_history`] then also deletes
     /// the files set aside as `history.corrupt-<n>.json`. Not stored.
     #[serde(skip)]
@@ -92,8 +94,21 @@ pub struct History {
     pub unread: bool,
 }
 
+pub const MAX_DESTINATIONS: usize = 6;
+
+impl History {
+    /// Remembers a folder that items were copied or moved to, unless history is off.
+    pub fn record_destination(&mut self, folder: &str) {
+        if self.usage.enabled {
+            self.destinations.retain(|d| fold(d) != fold(folder));
+            self.destinations.insert(0, folder.to_string());
+            self.destinations.truncate(MAX_DESTINATIONS);
+        }
+    }
+}
+
 /// Applies the privacy switch. When off, usage stops recording and all history is cleared;
-/// favorites stay. Call this whenever the setting changes.
+/// favorites and tags stay. Call this whenever the setting changes.
 pub fn apply_privacy(history: &mut History, enabled: bool) {
     history.usage.enabled = enabled;
     if !enabled {
@@ -101,11 +116,12 @@ pub fn apply_privacy(history: &mut History, enabled: bool) {
     }
 }
 
-/// The "clear history" action: drops usage history and queries, keeps favorites. Sets
+/// The "clear history" action: drops usage history, queries and destinations, keeps favorites and tags. Sets
 /// [`History::purge`], so the next save removes them from the disk too.
 pub fn clear_history(history: &mut History) {
     history.usage.clear_history();
     history.queries.clear();
+    history.destinations.clear();
     history.purge = true;
 }
 
@@ -138,6 +154,7 @@ pub fn load_history(path: &Path, history_enabled: bool) -> (History, LoadNote) {
     history.unread = matches!(note, LoadNote::Unreadable { .. });
     history.version = CURRENT_VERSION;
     history.queries.sanitize();
+    history.destinations.truncate(MAX_DESTINATIONS);
     apply_privacy(&mut history, history_enabled);
     history.purge = !history_enabled
         && (matches!(note, LoadNote::Loaded { .. })
@@ -292,6 +309,26 @@ mod tests {
         h.usage.move_favorite(ids[1], ids[0]);
         save_history(&path, &h).unwrap();
         assert_eq!(paths(&load_history(&path, true).0), ["C:\\b", "C:\\a"]);
+    }
+
+    #[test]
+    fn tags_and_folders_survive_a_restart_and_only_tags_stay_without_history() {
+        let dir = TempDir::new("history-tags");
+        let path = dir.file("history.json");
+        let mut h = History::default();
+        apply_privacy(&mut h, true);
+        let id = search_core::types::StableId { volume: 1, file: 1 };
+        h.usage.change_tags(id, "C:\\a", false, &["work".into()], &[]);
+        (0..9).for_each(|n| h.record_destination(&format!("D:\\{n}")));
+        h.record_destination("d:\\8");
+        assert_eq!(h.destinations.len(), MAX_DESTINATIONS);
+        assert_eq!(h.destinations[..2], ["d:\\8", "D:\\7"]);
+        save_history(&path, &h).unwrap();
+        let (loaded, _) = load_history(&path, true);
+        assert_eq!((loaded.usage.tags(), loaded.destinations), (h.usage.tags(), h.destinations));
+        let (mut off, _) = load_history(&path, false);
+        off.record_destination("D:\\x");
+        assert_eq!((off.usage.tags().len(), off.destinations.len()), (1, 0));
     }
 
     #[test]

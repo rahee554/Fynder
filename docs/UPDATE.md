@@ -6,7 +6,7 @@
 
 # Automatic updates
 
-Fynder looks for a new version one minute after it starts and then once a day. It downloads the new version, checks it, installs it and starts again, waiting in the tray as before. One switch turns all of it off: Settings > About.
+Fynder looks for a new version one minute after it starts, then every four hours, and when the launcher opens and the last look was over an hour ago (15 minutes after a failed one; the times are in `launcher-core/src/update.rs`). It downloads the new version, checks it, installs it and starts again, waiting in the tray as before. One switch turns all of it off: Settings > About.
 
 ## Which copies can do what
 | Copy | How it is recognised | What happens |
@@ -18,7 +18,9 @@ Fynder looks for a new version one minute after it starts and then once a day. I
 
 "Idle" is: no window of Fynder open, no file operation that was started from Fynder still running, no key or mouse for a minute, no full-screen program, no scan running. A Fynder that runs as administrator installs nothing by itself; it offers the update.
 
-**"Update now"** shows in three places as long as a version is ready: a message in the tray, once per version and start; the first entry of the tray menu; and one short line at the bottom of the launcher, which a click or Ctrl+U takes. It never opens a window by itself and never takes the keyboard.
+**"Update now"** shows in four places as long as a version is ready: a message in the corner of the screen (`update_ui.rs`); the first entry of the tray menu; and one short line at the bottom of the launcher, which a click or Ctrl+U takes. Nothing of it takes the keyboard.
+
+The message says "Fynder x is ready" with "Update now", "What's new" (the page of the release) and "Later". It is shown once per version, and again a day later while Fynder runs. It waits while a full-screen program is in front. It does not come with `updates.automatic` off, or while the settings window is open, which shows the same. If the window can not be made, a message of the tray icon takes its place.
 
 **Where Setup installs (owner, 2026-12-25).** Until 0.1.0 Setup installed to `C:\Program Files` with an administrator prompt. From the next version it installs for the user, without any prompt, so that updates need none either. Its first page still offers "for all users", which the turbo scan needs, because that asks for administrator rights only from a folder that other programs can not write to. An existing installation in `C:\Program Files` stays there. `C:\ProgramData` is no place for a program: every account may add files there.
 

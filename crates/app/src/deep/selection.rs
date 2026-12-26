@@ -55,7 +55,7 @@ impl Selection {
         self.count = self.len;
     }
 
-    fn clear(&mut self) {
+    pub fn clear(&mut self) {
         self.bits.fill(0);
         self.count = 0;
     }

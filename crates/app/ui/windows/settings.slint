@@ -809,7 +809,7 @@ export component SettingsWindow inherits Window {
                         SwitchRow {
                             title: "Update automatically";
                             detail: root.updates-itself
-                                ? "Once a day Fynder asks its website for a new version and downloads it from GitHub. Nothing about you or this PC is sent."
+                                ? "A few times a day Fynder asks its website for a new version and downloads it from GitHub. Nothing about you or this PC is sent."
                                 : "This copy was not installed by Setup, so it never looks by itself.";
                             enabled: root.updates-itself;
                             on <=> root.settings.update-automatically;

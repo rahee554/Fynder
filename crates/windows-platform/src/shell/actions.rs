@@ -497,7 +497,7 @@ fn utf16_bytes(text: &[u16]) -> Vec<u8> {
 }
 
 /// CF_HDROP payload.
-fn drop_files(paths: &[PathBuf]) -> Vec<u8> {
+pub(super) fn drop_files(paths: &[PathBuf]) -> Vec<u8> {
     let header = DROPFILES {
         pFiles: std::mem::size_of::<DROPFILES>() as u32,
         pt: POINT::default(),

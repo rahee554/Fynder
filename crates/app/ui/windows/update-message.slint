@@ -1,0 +1,49 @@
+import { Theme } from "../theme.slint";
+import { Label } from "../components/basics.slint";
+import { Button } from "../components/controls.slint";
+
+/// Says that a new version is ready, in the corner of the screen. It comes by itself, so it never takes
+/// the keyboard: Rust shows it without activating it. It stays until a button is pressed.
+export component UpdateMessage inherits Window {
+    in property <bool> square-border;
+    /// `Fynder 0.4.0 is ready`
+    in property <string> heading;
+    in property <string> detail;
+    callback update();
+    callback news();
+    callback later();
+
+    title: "Fynder update";
+    no-frame: true;
+    background: Theme.raised;
+    default-font-family: Theme.font-family;
+    default-font-size: Theme.t-body;
+    width: 372px * Theme.font-scale;
+    height: lay.preferred-height;
+    out property <length> content-height: lay.preferred-height;
+
+    lay := VerticalLayout {
+        padding: 18px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 14px;
+            VerticalLayout {
+                alignment: start;
+                Image { source: @image-url("../assets/mark.svg"); width: 36px * Theme.font-scale; height: self.width; accessible-role: none; }
+            }
+            VerticalLayout {
+                spacing: 4px;
+                Label { text: root.heading; font-size: 16px * Theme.font-scale; font-weight: 600; wrap: word-wrap; accessible-live-region: polite; }
+                Label { text: root.detail; color: Theme.text-dim; wrap: word-wrap; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Button { text: "Update now"; primary: true; clicked => { root.update(); } }
+            Button { text: "What's new"; clicked => { root.news(); } }
+            Rectangle { }
+            Button { text: "Later"; quiet: true; clicked => { root.later(); } }
+        }
+    }
+    if square-border: Rectangle { border-width: 1px; border-color: Theme.outline; }
+}

@@ -16,11 +16,15 @@ use windows_platform::update::{self as windows, Installation};
 
 use crate::core::{Core, Notice};
 
+pub use logic::page_url;
+
 pub const LOOK_ARG: &str = "--look-for-update";
 /// The looking process is ended after this.
 const LOOK_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// No key and no mouse for this long counts as idle.
 const IDLE: Duration = Duration::from_secs(60);
+/// "Later" is good for this long.
+const REMIND: Duration = Duration::from_secs(24 * 60 * 60);
 /// How long Fynder waits, after Setup has ended, to be asked to quit.
 const SETUP_GRACE: Duration = Duration::from_secs(10);
 /// Said when the user wants an update while a copy, move or delete still runs in this program.
@@ -167,8 +171,8 @@ struct State {
     asked: bool,
     schedule: Schedule,
     child: Option<Child>,
-    /// The version that the message in the tray was about.
-    told: Option<Version>,
+    /// The version that the message on the screen was about, and when it was shown.
+    told: Option<(Version, Instant)>,
     restart: Restart,
     stopping: bool,
     cleaned: bool,
@@ -303,6 +307,9 @@ impl Updates {
         let restarting = self.restart_wanted().is_some();
         if due && !restarting && looks_by_itself(self.kind(), automatic, test_build, self.test.is_some()) {
             return self.look(core, false);
+        }
+        if automatic && !restarting && self.to_tell().is_some() && !window::is_fullscreen_foreground() {
+            core.announce(Notice::Update);
         }
         let waiting = restarting || self.wants_to_install(automatic);
         if waiting && self.quiet(core) {
@@ -536,7 +543,7 @@ impl Updates {
         {
             let mut s = self.state.lock();
             s.held = None;
-            s.told = Some(version);
+            s.told = Some((version, Instant::now()));
             if e.kind() == io::ErrorKind::InvalidData {
                 // The download is gone or damaged: it has to come again.
                 s.found = Found::Nothing;
@@ -594,11 +601,22 @@ impl Updates {
         Ok(())
     }
 
-    /// The version to show a message about, once per version and start.
+    /// The version to show a message about: a new one, or one that was put off a day ago.
     pub fn to_tell(&self) -> Option<Version> {
-        let mut s = self.state.lock();
+        let s = self.state.lock();
         let Found::Ready { version, .. } = s.found else { return None };
-        (s.told.replace(version) != Some(version)).then_some(version)
+        let told = s.told.is_some_and(|(v, at)| v == version && at.elapsed() < REMIND);
+        (!told).then_some(version)
+    }
+
+    /// The user has seen that this version is ready.
+    pub fn told(&self, version: Version) {
+        self.state.lock().told = Some((version, Instant::now()));
+    }
+
+    /// The user opened Fynder: a look that is some time ago is made again soon.
+    pub fn used(&self) {
+        self.state.lock().schedule.used();
     }
 
     /// `Some(asked)` while a new portable program waits for Fynder to start again.
@@ -690,6 +708,7 @@ mod tests {
         updates.set_found(ready(true));
         assert!(updates.wants_to_install(true) && !updates.wants_to_install(false));
         assert_eq!(updates.to_tell(), Some(version));
+        updates.told(version);
         assert_eq!(updates.to_tell(), None);
         updates.elevated = true;
         assert!(!updates.wants_to_install(true), "never by itself as administrator");

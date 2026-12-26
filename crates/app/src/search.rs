@@ -192,9 +192,10 @@ fn message(title: impl Into<String>, detail: impl Into<String>) -> Message {
     Message { title: title.into(), detail: detail.into(), warning: false }
 }
 
-/// The entries that `recent:` and `fav:` leave over. `None`: all.
+/// The entries that `recent:`, `fav:` and `tag:` leave over. `None`: all.
 fn only(core: &Core, query: &Query) -> Option<Vec<StableId>> {
-    core.with_history(|h| {
+    let tagged = query.filters.tags.as_ref().map(|tags| core.tagged(tags));
+    let marked = core.with_history(|h| {
         let mut only = None;
         if query.filters.recent {
             only = Some(h.usage.recent(usize::MAX, 0).iter().map(|e| e.id).collect::<Vec<_>>());
@@ -207,7 +208,11 @@ fn only(core: &Core, query: &Query) -> Option<Vec<StableId>> {
             });
         }
         only
-    })
+    });
+    match (marked, tagged) {
+        (Some(marked), Some(tagged)) => Some(marked.into_iter().filter(|id| tagged.contains(id)).collect()),
+        (marked, tagged) => marked.or(tagged),
+    }
 }
 
 /// Options for a relevance search with the user's switches and history.
@@ -271,7 +276,13 @@ fn folder_roots(core: &Core, query: &Query) -> Vec<Hit> {
     };
     let f = &query.filters;
     let named = query.terms.iter().all(|t| matches!(t.kind, TermKind::Plain | TermKind::Phrase));
-    let marked = f.app || f.hidden || f.recent || f.favorite || f.size.is_some() || f.modified.is_some();
+    let marked = f.app
+        || f.hidden
+        || f.recent
+        || f.favorite
+        || f.tags.is_some()
+        || f.size.is_some()
+        || f.modified.is_some();
     if !named || marked || f.dirs == Some(false) || !f.exts.is_empty() || !query.negatives.is_empty() {
         return Vec::new();
     }
@@ -457,6 +468,9 @@ pub(crate) fn nothing(core: &Core, query: &Query, status: ScopeStatus) -> Messag
             "The index is still being built. Results appear as soon as they are known.",
         ),
         // The user may know the file is there.
+        _ if query.filters.tags.is_some() => {
+            message("No matches", "Nothing found has this tag. Alt+T gives a file or folder its tags.")
+        }
         _ => match core.unsearched() {
             Some(drives) if query.scope == Scope::Global => message(
                 "No matches",
@@ -584,7 +598,7 @@ fn launcher(
         && query.within.is_empty()
         && search_core::Filters { app: false, recent: false, favorite: false, ..query.filters.clone() }
             .is_empty();
-    let marked = query.filters.recent || query.filters.favorite;
+    let marked = query.filters.recent || query.filters.favorite || query.filters.tags.is_some();
     let needles: Vec<Needle> = query
         .terms
         .iter()

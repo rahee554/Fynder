@@ -989,6 +989,75 @@ impl Core {
         self.history_dirty.store(true, Relaxed);
     }
 
+    /// The items with all these tags. A few are looked for where they are now: a program that saves by
+    /// writing a new file gives it another id.
+    pub fn tagged(&self, tags: &[String]) -> Vec<StableId> {
+        let entries: Vec<UsageEntry> =
+            self.with_history(|h| h.usage.tagged(tags).into_iter().cloned().collect());
+        if entries.len() > LOCATE_MAX {
+            return entries.iter().map(|e| e.id).collect();
+        }
+        entries.iter().map(|e| self.locate(e).map_or(e.id, |hit| hit.id)).collect()
+    }
+
+    /// Items that were saved as a new file have a new id. Their tags are found by the path.
+    pub fn know_again(&self, items: impl Iterator<Item = (StableId, String)>) {
+        let at: std::collections::HashMap<String, StableId> =
+            items.map(|(id, path)| (text::fold(&path), id)).collect();
+        let lost: Vec<UsageEntry> = self.with_history(|h| {
+            let tagged = h.usage.entries().iter().filter(|e| !e.tags.is_empty());
+            tagged.filter(|e| at.get(&text::fold(&e.path)).is_some_and(|id| *id != e.id)).cloned().collect()
+        });
+        for e in &lost {
+            self.locate(e);
+        }
+    }
+
+    /// Changes the tags of items. False: they can not be remembered, and the user was told.
+    pub fn change_tags(&self, items: &[Item], add: &[String], remove: &[String]) -> bool {
+        let mut h = self.history.lock();
+        if h.unread || !self.may_save {
+            drop(h);
+            self.tell("The tags were not saved", "Fynder's file could not be read. Start Fynder again.");
+            return false;
+        }
+        for item in items {
+            if let (Some(id), Some(path)) = (item.id(), item.path()) {
+                h.usage.change_tags(id, &path.to_string_lossy(), item.is_dir(), add, remove);
+            }
+        }
+        drop(h);
+        self.history_dirty.store(true, Relaxed);
+        true
+    }
+
+    pub fn record_destination(&self, folder: &str) {
+        self.history.lock().record_destination(folder);
+        self.history_dirty.store(true, Relaxed);
+    }
+
+    /// Items were moved, each from one path to another. What the user gave them follows as soon as the
+    /// index knows them there; on another drive they have a new id. Blocks: worker threads only.
+    pub fn follow_moved(&self, moved: &[(StableId, PathBuf)]) {
+        let mut left: Vec<&(StableId, PathBuf)> = self.with_history(|h| {
+            let kept = |id| h.usage.is_favorite(id) || !h.usage.tags_of(id).is_empty();
+            moved.iter().filter(|(id, _)| kept(*id)).collect()
+        });
+        for _ in 0..20 {
+            left.retain(|(id, path)| {
+                let path = path.to_string_lossy();
+                let Some(hit) = self.engine.lookup(&path) else { return true };
+                self.history.lock().usage.found_again(*id, hit.id, &hit.path);
+                self.history_dirty.store(true, Relaxed);
+                false
+            });
+            if left.is_empty() || self.stopping.load(Relaxed) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+
     /// Where a remembered item is now. What changed is remembered.
     pub fn locate(&self, e: &UsageEntry) -> Option<Hit> {
         let at_path = self.engine.lookup(&e.path);
@@ -1119,6 +1188,9 @@ fn current(e: &UsageEntry, at_path: Option<Hit>, by_id: impl FnOnce() -> Option<
     let kept = |h: &Hit| !h.path.to_lowercase().contains(r":\$recycle.bin\");
     same.or_else(|| by_id().filter(kept))
 }
+
+/// Tagged items that are looked for by their path in one search.
+const LOCATE_MAX: usize = 500;
 
 /// Attributes of a folder that is never indexed as a visited folder.
 const ATTR_HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;

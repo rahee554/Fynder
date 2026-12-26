@@ -38,7 +38,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible,
     MessageBoxW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE,
     HWND_TOPMOST, MB_ICONERROR, MB_OK, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE,
-    WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 use super::hook;
@@ -188,6 +188,16 @@ pub fn style_overlay(hwnd: RawHwnd) {
     // COLORREF is 0x00BBGGRR.
     let border: u32 = if dark { 0x0045_3D39 } else { 0x00D8_D1CC };
     set_attribute(window, DWMWA_BORDER_COLOR, border);
+}
+
+/// A window that comes by itself: neither showing nor clicking it takes the keyboard from the program in
+/// front.
+pub fn set_no_activate(hwnd: RawHwnd) {
+    // SAFETY: the window belongs to the caller; an invalid handle only makes the calls fail.
+    unsafe {
+        let style = GetWindowLongPtrW(raw(hwnd), GWL_EXSTYLE);
+        SetWindowLongPtrW(raw(hwnd), GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
+    }
 }
 
 /// Hides or shows without destroying the surface, so showing is instant. A cloaked window can still

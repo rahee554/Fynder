@@ -240,6 +240,19 @@ fn word<'a>(
         if let Some(name) = kinds::alias(&key).filter(|_| custom.is_none()) {
             key = name.into();
         }
+        if key == "tag" && custom.is_none() {
+            let (value, used) = match (value.is_empty(), quoted) {
+                (true, Some(v)) => (v, true),
+                _ => (value, false),
+            };
+            if neg {
+                q.warnings.push("tag: cannot be excluded".into());
+            } else {
+                let tags = q.filters.tags.get_or_insert_default();
+                tags.extend(Some(fold(value.trim())).filter(|t| !t.is_empty()));
+            }
+            return Ok(used);
+        }
         // Newer than custom filters: one with that name goes first, as for the aliases.
         let hidden = key == "hidden" && custom.is_none();
         let builtin = hidden
@@ -747,6 +760,8 @@ mod tests {
             ("recent:", Filters { recent: true, ..d() }),
             ("hidden:", Filters { hidden: true, ..d() }),
             ("fav:", Filters { favorite: true, ..d() }),
+            ("tag:", Filters { tags: Some(vec![]), ..d() }),
+            ("tag:Work tag:\"Client A\"", Filters { tags: Some(exts(&["work", "client a"])), ..d() }),
             ("doc:", Filters { exts: exts(kinds::DOC), ..d() }),
             ("pic:", Filters { exts: exts(kinds::PIC), ..d() }),
             ("video:", Filters { exts: exts(kinds::VIDEO), ..d() }),

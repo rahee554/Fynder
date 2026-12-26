@@ -185,6 +185,8 @@ impl Item {
             group: self.section.into(),
             section: Default::default(),
             sections_above: 0,
+            tickable: false,
+            ticked: false,
         }
     }
 }
