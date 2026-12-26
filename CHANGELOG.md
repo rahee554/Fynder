@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
 ### Added
 
 - **Tick what you want.** Every file and folder in a list has a box in front: in the launcher, in the Explorer bar and in deep search. The keys work as in Explorer: Shift and the arrow keys select a range, Ctrl and the arrow keys move without changing the selection, and Ctrl+Space ticks or unticks a row. Ctrl+A takes everything: in the small windows once something is ticked, in deep search once you are in the list. Then open, copy, move, tag or delete all of them at once.
@@ -119,7 +121,8 @@ The first public version. It is a preview: the main features work, and reports f
 - The interface is in English only.
 - What is still missing compared with similar programs is listed in [docs/PARITY.md](https://github.com/rahee554/Fynder/blob/main/docs/PARITY.md).
 
-[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/rahee554/Fynder/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/rahee554/Fynder/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rahee554/Fynder/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/rahee554/Fynder/releases/tag/v0.1.0

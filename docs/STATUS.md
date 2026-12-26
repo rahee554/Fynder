@@ -6,7 +6,7 @@
 
 # Status
 
-[Release 0.3.0](https://github.com/rahee554/Fynder/releases/tag/v0.3.0), 2026-12-26, after [0.2.0](https://github.com/rahee554/Fynder/releases/tag/v0.2.0), 2026-12-25, and [0.1.0](https://github.com/rahee554/Fynder/releases/tag/v0.1.0) of the same day. The gates and what was left out are in [TASKS.md](TASKS.md).
+[Release 0.4.0](https://github.com/rahee554/Fynder/releases/tag/v0.4.0), 2026-12-27, after [0.3.0](https://github.com/rahee554/Fynder/releases/tag/v0.3.0), 2026-12-26, [0.2.0](https://github.com/rahee554/Fynder/releases/tag/v0.2.0), 2026-12-25, and [0.1.0](https://github.com/rahee554/Fynder/releases/tag/v0.1.0) of the same day. The gates and what was left out are in [TASKS.md](TASKS.md).
 
 ## Where things stand
 - Live run on a hidden Windows 11 desktop (build 26300), release build of 9b8c972, 105-item sample index: launcher typing and arrow keys; Ctrl+, opens settings with all nine pages; closing hides it; tray menu opens and closes with Esc; tray > Settings works; a second start shows the launcher; Alt+F4 hides the launcher and it comes back; Ctrl+F opens deep search and typing gives results.
@@ -22,7 +22,7 @@
 - Live run of that work on a hidden Windows 11 desktop, a release build beside the installed 0.2.0 with a data folder of its own: six real indexes of 0.2.0 (copies) were searchable at once and were replaced one after the other while drives E:, F:, H:, I:, J:, Z: and the personal folders were read. Seen in pictures: the right folder first, a typing error under "Similar names", `E:` with the drive on top, Tab into it with "Everywhere else", Esc step by step, `image:`, `video:`, `hidden:`, "Found in hidden folders", DLL files of a program folder left out, the folder menu with VS Code and terminal, deep search, the pages Indexing, Search and About, a clean quit. With the finished index of 598,234 items: 21 MB of private memory; 0.1 s of processor time in 30 s without use.
 - Not run live in it: opening VS Code, a terminal or a new Explorer window, the Explorer bar, visited folders, C: and G: switched on, the links of the About page, a screen reader.
 
-- Unreleased (SF-38, 2026-12-26): 500 tests passed, 0 failed, 21 ignored; clippy without warnings; the window pictures with their key and mouse checks passed on Windows 11.
+- New in 0.4.0 (SF-38, 2026-12-26): 500 tests passed, 0 failed, 21 ignored; clippy without warnings; the window pictures with their key and mouse checks passed on Windows 11.
 - Live run of it on a hidden Windows 11 desktop, a debug build with a data folder and files of its own: ticking with Shift and Ctrl and the arrow keys, Esc, "Copy to" a folder with its question (the files were there afterwards), tagging two items, `tag:work` and the list of tags, an update from a local server and its message in the bottom right corner. This was before the fixes of the review; after them only the tests and window checks ran.
 - Not run live in it: a drag with a real mouse into another program, "Move to", "Choose a folder", that the message leaves the keyboard alone (a hidden desktop counts as busy, so the wait for full-screen programs was switched off for that run), and `scripts/test-live.ps1` and `scripts/test-update.ps1`, which were adapted.
 
