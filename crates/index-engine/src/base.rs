@@ -12,6 +12,7 @@ use rayon::prelude::*;
 use search_core::pinyin;
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, Sender, SyncSender};
@@ -22,7 +23,11 @@ pub const NONE: u32 = u32::MAX;
 const MAGIC: u64 = u64::from_le_bytes(*b"FYNDIDX1");
 /// 2: older snapshots may hold names from a turbo scan that this user may not list.
 /// 3: sections are written one by one and checksummed in blocks.
-const VERSION: u64 = 3;
+/// 4: closed folders and program packages (two record flags); older indexes hold their content.
+const VERSION: u64 = 4;
+/// The oldest format that still can be read: 4 only added flags. Its rules never equal the present ones,
+/// so it serves searches until the next scan has replaced it.
+const OLDEST: u64 = 3;
 /// The content checksum is taken over blocks of this size.
 const BLOCK: usize = 1 << 20;
 /// Elements that [`Writer::gather`] makes and writes together.
@@ -91,6 +96,69 @@ pub struct Base {
     sect: [(usize, usize); SECTIONS],
     /// See [`Base::han_blocks`]; not part of the file.
     han: OnceLock<Vec<bool>>,
+    /// See [`NameMap`]; not part of the file.
+    map_of_names: OnceLock<NameMap>,
+}
+
+/// Which three-letter pieces the names of each block of records have, as one small Bloom filter per
+/// block. A search leaves out the blocks that can not hold its text: they are not read from the disk
+/// again after Windows took their memory. About 1 byte per record.
+pub struct NameMap {
+    bits: Vec<[u64; MAP_WORDS]>,
+}
+
+/// Records per filter. A folder and what is in it lie together, so a block has few different pieces.
+pub const MAP_BLOCK: u32 = 1024;
+const MAP_WORDS: usize = 128;
+
+/// Bit of a piece in a filter.
+#[inline]
+fn piece_bit(a: u8, b: u8, c: u8) -> (usize, u64) {
+    let h = u32::from_le_bytes([a, b, c, 0]).wrapping_mul(0x9E37_79B1) >> 19;
+    (h as usize / 64, 1 << (h % 64))
+}
+
+impl NameMap {
+    fn new(v: &View) -> NameMap {
+        let n = v.name_off.len().saturating_sub(1);
+        let block = MAP_BLOCK as usize;
+        let at = |record: usize| v.name_off.get(record.min(n)).map(|&o| o as usize);
+        let filter = |b: usize| {
+            let names = at(b * block).zip(at((b + 1) * block));
+            let Some(names) = names.and_then(|(from, to)| v.folded.get(from..to)) else {
+                return [u64::MAX; MAP_WORDS];
+            };
+            let mut bits = [0u64; MAP_WORDS];
+            for w in names.windows(3) {
+                let (word, bit) = piece_bit(w[0], w[1], w[2]);
+                bits[word] |= bit;
+            }
+            bits
+        };
+        NameMap { bits: (0..n.div_ceil(block)).map(filter).collect() }
+    }
+
+    /// The parts of `range` whose names may contain `text`; everything for a text below three bytes.
+    pub fn parts(&self, range: Range<u32>, text: &[u8], mut found: impl FnMut(Range<u32>)) {
+        let wanted: Vec<(usize, u64)> = text.windows(3).map(|w| piece_bit(w[0], w[1], w[2])).collect();
+        let may = |block: u32| {
+            let bits = self.bits.get(block as usize);
+            bits.is_none_or(|bits| wanted.iter().all(|&(word, bit)| bits[word] & bit != 0))
+        };
+        // Neighbours are handed out in one piece.
+        let mut open: Option<Range<u32>> = None;
+        let mut from = range.start;
+        while from < range.end {
+            let to = (from / MAP_BLOCK + 1).saturating_mul(MAP_BLOCK).min(range.end);
+            if may(from / MAP_BLOCK) {
+                open = Some(open.map_or(from, |r| r.start)..to);
+            } else if let Some(r) = open.take() {
+                found(r);
+            }
+            from = to;
+        }
+        open.into_iter().for_each(found);
+    }
 }
 
 /// Records per entry of [`Base::han_blocks`].
@@ -317,6 +385,16 @@ impl Writer {
 }
 
 impl Base {
+    /// The map, once somebody has called [`Base::map_names`].
+    pub fn name_map(&self) -> Option<&NameMap> {
+        self.map_of_names.get()
+    }
+
+    /// Reads all names once. For background threads.
+    pub fn map_names(&self) {
+        self.map_of_names.get_or_init(|| NameMap::new(&self.view()));
+    }
+
     /// Which blocks of [`HAN_BLOCK`] records may hold a name with a Chinese character. Looked for
     /// once, at the first search that needs it.
     pub fn han_blocks(&self) -> &[bool] {
@@ -362,7 +440,7 @@ impl Base {
         for (w, b) in words.iter_mut().zip(map.as_chunks::<8>().0) {
             *w = u64::from_le_bytes(*b);
         }
-        if words[W_MAGIC] != MAGIC || words[W_VERSION] != VERSION {
+        if words[W_MAGIC] != MAGIC || !(OLDEST..=VERSION).contains(&words[W_VERSION]) {
             return Err(corrupt("unknown format"));
         }
         if words[W_HEADER_SUM] != checksum(0, bytes_of(&words[..W_HEADER_SUM])) {
@@ -393,6 +471,7 @@ impl Base {
             path: path.to_path_buf(),
             delete_on_drop: AtomicBool::new(false),
             han: OnceLock::new(),
+            map_of_names: OnceLock::new(),
             meta: Meta {
                 key: words[W_KEY],
                 root_id: words[W_ROOT_ID],
@@ -540,6 +619,15 @@ pub fn pack_time(t: Option<i64>) -> u32 {
 }
 pub fn unpack_time(p: u32) -> Option<i64> {
     (p != 0).then_some(p as i64)
+}
+
+/// Makes the header sum right again after a test changed the header.
+#[cfg(test)]
+pub fn sign_header(file: &mut [u8]) {
+    let words: Vec<u64> =
+        file[..8 * W_HEADER_SUM].as_chunks::<8>().0.iter().map(|b| u64::from_le_bytes(*b)).collect();
+    let sum = checksum(0, bytes_of(&words[..]));
+    file[8 * W_HEADER_SUM..8 * W_HEADER_SUM + 8].copy_from_slice(&sum.to_le_bytes());
 }
 
 #[cfg(test)]

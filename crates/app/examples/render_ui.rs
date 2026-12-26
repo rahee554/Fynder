@@ -453,6 +453,23 @@ fn deep_states(dir: &Path) {
         detail: "Remove a filter or try fewer words.".into(),
     });
     s.save(dir, "deep-none");
+
+    // "Modified": the list open, then a time chosen, also in the smallest window.
+    for (dark, name) in [(false, "light"), (true, "dark"), (false, "contrast")] {
+        let (mut s, _) = deep(dark, 1.0, 12_408, &[1]);
+        s.ui.global::<Theme>().set_high_contrast(name == "contrast");
+        s.ui.set_date_filter(2);
+        s.chord(Key::Control, "m");
+        s.key(Key::DownArrow);
+        s.save(dir, &format!("deep-dates-{name}"));
+        s.key(Key::Escape);
+        s.resize(640.0, 320.0);
+        s.save(dir, &format!("deep-dates-small-{name}"));
+    }
+    let (mut s, _) = deep(false, 2.0, 12_408, &[]);
+    s.ui.global::<Theme>().set_font_scale(1.3);
+    s.chord(Key::Control, "m");
+    s.save(dir, "deep-dates-text-130@2");
 }
 
 const PAGES: [&str; 9] =
@@ -472,9 +489,36 @@ fn settings_states(dir: &Path) {
     }
     filter_states(dir);
     update_states(dir);
+    about_states(dir);
     let mut w = Stage::new(WidgetWindow::new(), 2.0);
     w.resize(240.0, 40.0);
     w.save(dir, "widget-light@2");
+}
+
+/// The whole About page, its smallest window and the largest text.
+fn about_states(dir: &Path) {
+    for (dark, name) in [(false, "light"), (true, "dark"), (false, "contrast")] {
+        let page = |scale, text: f32, width, height| {
+            let mut s = Stage::new(SettingsWindow::new(), scale);
+            theme(&s.ui, dark);
+            s.ui.global::<Theme>().set_high_contrast(name == "contrast");
+            s.ui.global::<Theme>().set_font_scale(text);
+            fill_settings(&s.ui);
+            s.ui.set_page(8);
+            s.ui.set_fact_items("1,284,032".into());
+            s.ui.set_fact_index("96.4 MB".into());
+            s.ui.set_fact_memory("38.2 MB".into());
+            s.ui.set_fact_search("2 ms".into());
+            slint::platform::update_timers_and_animations();
+            s.resize(width, height);
+            s.draw_all();
+            s
+        };
+        page(1.0, 1.0, 820.0, 900.0).save(dir, &format!("about-full-{name}"));
+        page(2.0, 1.0, 820.0, 900.0).save(dir, &format!("about-full-{name}@2"));
+        page(1.0, 1.0, 700.0, 420.0).save(dir, &format!("about-small-{name}"));
+        page(1.0, 1.3, 700.0, 1080.0).save(dir, &format!("about-text-130-{name}"));
+    }
 }
 
 /// The custom filters at the end of the Search page: the list, then the editor refusing an entry.
@@ -607,6 +651,8 @@ fn keyboard_checks() {
     s.ui.on_complete(move |i| e(format!("complete:{i}")));
     let e = log();
     s.ui.on_scope_removed(move || e("scope-removed".into()));
+    let e = log();
+    s.ui.on_shortcut(move |i, id| e(format!("shortcut:{i}:{id}")));
     s.ui.set_actions(model(actions()));
 
     s.key("r");
@@ -655,6 +701,16 @@ fn keyboard_checks() {
     s.ui.set_scope("E:".into());
     s.key(Key::Backspace);
     assert_eq!(take(), "scope-removed");
+    s.key(Key::Escape);
+    assert_eq!(take(), "scope-removed", "Esc leaves the drive before it closes the window");
+    s.ui.set_places_open(true);
+    s.key(Key::Escape);
+    assert_eq!(take(), "dismissed", "Places close at once");
+    s.ui.set_places_open(false);
+    s.ui.set_scope("".into());
+    s.key(Key::F2);
+    s.chord(Key::Control, "t");
+    assert_eq!(take(), "shortcut:0:rename shortcut:0:terminal");
     fit(&mut s);
     s.draw();
     s.click(300.0, 57.0 + 6.0 + 44.0 + 20.0);
@@ -769,6 +825,86 @@ fn places_checks() {
     check!(launcher(false, 1.0, ""));
     check!(bar(false, 1.0, "", |_| vec![]));
     println!("places checks passed");
+}
+
+/// "Modified" in deep search: Ctrl+M, the arrows and Enter; the focus never leaves the field.
+fn date_checks() {
+    let events: Log = Default::default();
+    let take = || std::mem::take(&mut *events.borrow_mut()).join(" ");
+    let (mut s, _) = deep(false, 1.0, 100, &[1]);
+    let e = events.clone();
+    s.ui.on_date_chosen(move |i| e.borrow_mut().push(format!("date:{i}")));
+    let e = events.clone();
+    s.ui.on_query_changed(move |t| e.borrow_mut().push(format!("query:{t}")));
+    let e = events.clone();
+    s.ui.on_select(move |i, _, _| e.borrow_mut().push(format!("select:{i}")));
+    let e = events.clone();
+    s.ui.on_dismissed(move || e.borrow_mut().push("dismissed".into()));
+
+    s.chord(Key::Control, "m");
+    assert!(s.ui.get_date_open());
+    s.key(Key::DownArrow);
+    s.key(Key::DownArrow);
+    s.key(Key::Return);
+    assert_eq!(take(), "date:2", "the table below does not move");
+    assert!(!s.ui.get_date_open());
+    s.chord(Key::Control, "m");
+    for _ in 0..9 {
+        s.key(Key::DownArrow);
+    }
+    s.key(Key::Return);
+    assert_eq!(take(), "date:4", "the list stops at its end");
+    s.chord(Key::Control, "m");
+    s.key(Key::Escape);
+    assert!(!s.ui.get_date_open());
+    s.chord(Key::Control, "m");
+    s.chord(Key::Control, "m");
+    assert!(!s.ui.get_date_open());
+    assert_eq!(take(), "", "Esc and Ctrl+M only close");
+    s.chord(Key::Control, "m");
+    s.key("x");
+    assert!(!s.ui.get_date_open());
+    assert_eq!(take(), "query:reportx", "typing closes the list and goes on");
+    // A press beside the open list only closes it.
+    s.chord(Key::Control, "m");
+    s.draw_all();
+    s.click(200.0, 300.0);
+    assert!(!s.ui.get_date_open());
+    assert_eq!(take(), "");
+    println!("date filter: all checks passed");
+}
+
+/// The link and the buttons of the About page are reached with Tab.
+fn about_checks(dir: &Path) {
+    let events: Log = Default::default();
+    let take = || std::mem::take(&mut *events.borrow_mut()).join(" ");
+    let mut s = Stage::new(SettingsWindow::new(), 1.0);
+    fill_settings(&s.ui);
+    s.ui.set_page(8);
+    slint::platform::update_timers_and_animations();
+    s.resize(820.0, 900.0);
+    s.draw_all();
+    let e = events.clone();
+    s.ui.on_open_website(move || e.borrow_mut().push("website".into()));
+    let e = events.clone();
+    s.ui.on_open_changelog(move || e.borrow_mut().push("changelog".into()));
+    let e = events.clone();
+    s.ui.on_open_studio(move || e.borrow_mut().push("studio".into()));
+    for _ in 0..6 {
+        s.key(Key::Tab);
+        if take().is_empty() {
+            s.draw_all();
+        }
+    }
+    s.save(dir, "about-link-focus-light");
+    s.key(Key::Return);
+    assert_eq!(take(), "studio");
+    for _ in 0..4 {
+        s.key(Key::Backtab);
+    }
+    s.key(Key::Return);
+    assert_eq!(take(), "changelog");
+    println!("about: all checks passed");
 }
 
 fn prompt_checks() {
@@ -1031,6 +1167,8 @@ fn main() {
         keyboard_checks();
         places_checks();
         prompt_checks();
+        date_checks();
+        about_checks(&dir);
     }
     timings();
 }

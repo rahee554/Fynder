@@ -179,6 +179,11 @@ fn normalize(path: &str) -> io::Result<String> {
     Ok(p.to_owned())
 }
 
+/// The key that [`folder_root`] gives this folder, without a look at the disk.
+pub fn folder_key(path: &str) -> Option<u64> {
+    normalize(path).ok().map(|root| key_of(&root))
+}
+
 /// A custom root: any absolute local or UNC folder.
 pub fn folder_root(path: &str) -> io::Result<VolumeInfo> {
     let root = normalize(path)?;

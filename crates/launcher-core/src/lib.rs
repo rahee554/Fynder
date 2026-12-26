@@ -10,6 +10,7 @@ pub mod compose;
 pub mod history;
 pub mod settings;
 pub mod update;
+pub mod visited;
 pub mod web;
 
 mod clean;

@@ -13,6 +13,9 @@ export component ExplorerBar inherits Window {
     in property <int> max-rows: 8;
     /// Name of the folder shown in Explorer. Empty (This PC, home page): all drives are searched.
     in property <string> folder;
+    /// `folder` was chosen with Tab: Esc goes back to the folder of the window.
+    in property <bool> scoped;
+    in property <bool> scope-is-drive;
     in property <Status> status;
     /// The list of places is shown.
     in property <bool> places-open;
@@ -44,6 +47,10 @@ export component ExplorerBar inherits Window {
     callback favorite(index: int);
     /// Alt+Up, Alt+Down: moves a favorite by one row.
     callback move-row(index: int, delta: int);
+    /// F2, Ctrl+T, Ctrl+Shift+C: this action for this row, if it has it.
+    callback shortcut(index: int, id: string);
+    /// Esc or Backspace in an empty field while `scoped`.
+    callback scope-removed();
     /// Esc (closes at once: the user typed into a file list, not into a search box) or Backspace in an
     /// empty field. Hide the window and give Explorer the focus back.
     callback dismissed();
@@ -90,6 +97,10 @@ export component ExplorerBar inherits Window {
             if (e.text == Key.RightArrow || e.text == Key.Tab || e.text == Key.Backtab) { return accept; }
             return reject;
         }
+        if (root.scoped && !root.places-open && (e.text == Key.Escape || (e.text == Key.Backspace && field.text == ""))) {
+            root.scope-removed();
+            return accept;
+        }
         if (e.text == Key.Escape || (e.text == Key.Backspace && field.text == "")) { root.dismissed(); return accept; }
         // Alt+Up and Alt+Down also are list keys, so they come first.
         if (Nav.ctrl(e, "b")) { root.places(); return accept; }
@@ -99,6 +110,12 @@ export component ExplorerBar inherits Window {
         }
         if (e.modifiers.alt && !e.modifiers.control && (e.text == Key.UpArrow || e.text == Key.DownArrow)) {
             if (rows.length > 0) { root.move-row(list.selected, e.text == Key.UpArrow ? -1 : 1); }
+            return accept;
+        }
+        if (e.text == Key.F2) { if (rows.length > 0) { root.shortcut(list.selected, "rename"); } return accept; }
+        if (Nav.ctrl(e, "t")) { if (rows.length > 0) { root.shortcut(list.selected, "terminal"); } return accept; }
+        if (e.modifiers.control && e.modifiers.shift && !e.modifiers.alt && e.text.to-lowercase() == "c") {
+            if (rows.length > 0) { root.shortcut(list.selected, "copy-path"); }
             return accept;
         }
         if (Nav.step(e, root.max-rows) != 0) {
@@ -120,7 +137,7 @@ export component ExplorerBar inherits Window {
             return accept;
         }
         if (e.text == Key.Tab || e.text == Key.Backtab) {
-            if (e.text == Key.Tab && rows.length > 0) { root.complete(list.selected); }
+            if (e.text == Key.Tab) { root.complete(list.selected); }
             return accept;
         }
         reject
@@ -193,7 +210,11 @@ export component ExplorerBar inherits Window {
             spacing: 12px;
             VerticalLayout {
                 alignment: center;
-                Icon { name: IconName.search; size: 16px * Theme.font-scale; color: Theme.text-dim; }
+                Icon {
+                    name: !root.scoped ? IconName.search : root.scope-is-drive ? IconName.drive : IconName.folder;
+                    size: 16px * Theme.font-scale;
+                    color: root.scoped ? Theme.text-accent : Theme.text-dim;
+                }
             }
             field := QueryField {
                 horizontal-stretch: 1;

@@ -78,8 +78,8 @@ Worst case over ten accents (six presets, plus #ffd400, #00ff66, #111111, #fffff
 |---|---|---|---|---|
 | `LauncherWindow` | 640 wide, sets its own height | `rows`, `max-rows`, `scope`, `places-open`, `goes-there`, `status`, `notice`, `actions`, `actions-title`, `preview`, `square-border` | `query`, `selected`, `actions-open`, `preview-open` | `query-changed`, `activate(index, mods)`, `selection-changed`, `actions-requested(index)`, `action-chosen(index, id)`, `preview-requested(index)`, `complete(index)`, `places`, `favorite(index)`, `move-row(index, delta)`, `scope-removed`, `open-settings`, `open-deep-search`, `dismissed` |
 | `ExplorerBar` | 440 wide, height set by Rust | `rows`, `max-rows`, `folder`, `places-open`, `status`, `notice`, `actions`, `actions-title`, `enter-selects`, `square-border` | `query`, `selected`, `actions-open` | as the launcher, plus `wanted-height-changed(height)`; no preview, scope or settings |
-| `DeepSearchWindow` | 960x620, resizable, framed | `rows`, `scope`, `filters`, `active-filter`, `sort-column`, `sort-descending`, `summary`, `selection-summary`, `status`, `notice`, `preview`, `prompt`, `prompt-error`; out `prompt-open` | `query`, `preview-open`, `current`, `list-active`, four column widths | `query-changed`, `filter-chosen`, `sort-by(column)`, `select(index, ctrl, shift)`, `select-all`, `activate`, `context-menu(index, x, y)`, `command(id)`, `preview-requested`, `scope-removed`, `save-search`, `open-settings`, `prompt-accepted(text)`, `prompt-cancelled`, `dismissed` |
-| `SettingsWindow` | 820x600, resizable, framed | `volumes`, `extra-folders`, `exclusions`, `excluded-programs`, `hotkeys`, `keywords`, `status`, `accents`, `windows-accent`, `turbo-available`, `version`, `data-folder`, `message` | `settings`, `page` | `changed` (read `settings`), `volume-*`, `turbo-scan`, `folder-*`, `exclusion-*`, `program-*`, `hotkey-captured(index, key, mods)`, `hotkey-cleared`, `keyword-*`, `clear-history`, `export-settings`, `import-settings`, `open-*`, `dismissed` |
+| `DeepSearchWindow` | 960x620, resizable, framed | `rows`, `scope`, `filters`, `active-filter`, `date-filter`, `sort-column`, `sort-descending`, `summary`, `selection-summary`, `status`, `notice`, `preview`, `prompt`, `prompt-error`; out `prompt-open`, `date-open` | `query`, `preview-open`, `current`, `list-active`, four column widths | `query-changed`, `filter-chosen`, `date-chosen(index)`, `sort-by(column)`, `select(index, ctrl, shift)`, `select-all`, `activate`, `context-menu(index, x, y)`, `command(id)`, `preview-requested`, `scope-removed`, `save-search`, `open-settings`, `prompt-accepted(text)`, `prompt-cancelled`, `dismissed` |
+| `SettingsWindow` | 820x600, resizable, framed | `volumes`, `extra-folders`, `exclusions`, `excluded-programs`, `hotkeys`, `keywords`, `status`, `accents`, `windows-accent`, `turbo-available`, `version`, `data-folder`, `message` | `settings`, `page` | `changed` (read `settings`), `volume-*`, `turbo-scan`, `folder-*`, `exclusion-*`, `program-*`, `hotkey-captured(index, key, mods)`, `hotkey-cleared`, `keyword-*`, `clear-history`, `export-settings`, `import-settings`, `open-*` (`open-changelog`, `open-studio`, `open-website`, `open-licenses`, `open-data-folder`), `about-opened`, `dismissed` |
 | `WidgetWindow` | 240x40 | `hint`, `square-border` | | `started(text)`, `open-launcher`, `dismissed` |
 
 ### What the controller has to know
@@ -98,6 +98,23 @@ Worst case over ten accents (six presets, plus #ffd400, #00ff66, #111111, #fffff
 An empty `folder` (This PC, home page) means all drives: the placeholder is "Search all drives", otherwise "Search in <folder>". Sections are "This folder", "This drive", "Other drives"; the blank launcher has "Favorites", "Recent files", "Recent folders", "Apps". `wanted-height` includes the headings, so `max-rows` rows are visible under any number of them.
 
 `enter-selects` of the bar has no visible effect any more, because the bar shows no key hints.
+
+### Modified (deep search)
+A compact choice in the query row, left of the three buttons: **Any time**, **Last 24 hours**, **Last 7 days**, **Last 30 days**, **Last year** (365 days). It is quiet while it says "Any time" and takes the selection colour once a time is chosen. It is not in the row of the kind chips, which has no room left in the smallest window.
+
+- It holds together with the text, the scope and the kind chip, through `Query.filters.modified`. A date typed in the field (`modified:`) wins.
+- Without text there is no best match, so the newest come first and the "Modified" header says so. A header click picks another order as usual.
+- Ctrl+M opens the list, Up and Down move, Enter or Space chooses, Esc or Ctrl+M closes. Any other key closes it and acts as usual. A press beside the list only closes it. The focus stays in the text field.
+- A newly opened search starts with "Any time". A saved search does not contain the choice.
+
+### About page
+From top to bottom: identity (mark, name, version, one line), the buttons "Website", "What's new" (the changelog page) and "Licenses", the section "Updates", the section "On this PC", the section "Credits".
+
+"On this PC" is four plain rows without charts: files and folders that can be searched, size of the index on disk, memory in use now (private working set) and a typical search time (the median of five searches for everyday words). They are measured on a worker thread when the page opens, without a timer, and are neither stored nor sent. A value that can not be had reads "not measured": an empty index, or a Windows before 10 22H2 for the memory.
+
+Credits has two rows: "Powered by" with the link **Artflow Studio** (https://artflow.pk; accent ink, underlined, hand cursor, a tab stop with the focus ring, role button because Slint has no link role) and "Made with Slint" with the `AboutSlint` widget. All addresses are constants in `settings_ui.rs`.
+
+The royalty-free licence of Slint (2.0, section 2) asks to show the `AboutSlint` widget on an "About" screen reachable from the top level menu, or else the badge on a public web page. The widget is therefore used as it is: it brings its own light or dark logo, version line and click to slint.dev. It only gets a width; a fixed height would clip it.
 
 ### Places and favorites
 Ctrl+B in the launcher or the Explorer bar replaces the results by **Places**: "Favorites" (folders), "Drives" and "Recent folders". It is a mode of the same window (`app/src/places.rs`), not a window of its own. The launcher shows it as the scope "Places", the bar as "Search in Places". Ctrl+B again, or Backspace in the empty launcher field, brings back the search with its text. In the launcher the bookmark button in the footer does the same.
@@ -125,6 +142,7 @@ Focus stays in the text field. Keys go through its `key-pressed`, so typing, IME
 | Ctrl+D | favorite on or off | |
 | Alt+Up, Alt+Down | move a favorite | |
 | Alt+P | preview (launcher only) | preview pane |
+| Ctrl+M | | "Modified" list |
 | Ctrl+A, C, X, Delete, Home, End | edit the text | the list after an arrow key or click, the text after typing |
 | Ctrl+Shift+C, F2, Ctrl+S | | copy path, rename, save search |
 | Ctrl+F, Ctrl+, | deep search, settings (launcher) | settings |

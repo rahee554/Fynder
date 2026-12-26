@@ -34,6 +34,7 @@
       <a href="privacy.html">Privacy</a>
       <a href="faq.html">FAQ</a>
       <a href="contribute.html">Contribute</a>
+      <a href="changelog.html">Changelog</a>
       <a href="https://github.com/rahee554/Fynder">GitHub</a>
     </nav>
   </header>
@@ -88,7 +89,7 @@ cargo run --release -p fynder</code></pre></li>
 </tbody></table>
 </section>
 <section id="first-index" aria-labelledby="first-index-h"><h2 id="first-index-h">The first index</h2>
-<p>On the first start, Fynder reads the names, sizes and dates in every folder you can open, on all fixed drives. It does this with your own rights, so there is no administrator prompt. You can search while it runs. The launcher shows the progress in its bottom line.</p>
+<p>On the first start, Fynder reads the names, sizes and dates in every folder you can open, on the fixed drives. Drive C: is the exception: only your personal folders on it (Downloads, Desktop, Documents, Pictures, Music, Videos) are read, unless you switch C: on in <a href="#settings">Settings &gt; Indexing</a>. It does this with your own rights, so there is no administrator prompt. You can search while it runs. The launcher shows the progress in its bottom line.</p>
 <p>After that it follows the change journal that NTFS keeps anyway. New, renamed and deleted files show up without another scan. Drives without a journal, such as exFAT, are watched for changes instead.</p>
 <p>USB and network drives are left out until you <a href="#settings">allow them</a>.</p>
 <h3>Turbo scan</h3>
@@ -102,12 +103,14 @@ cargo run --release -p fynder</code></pre></li>
 <ul class="dots">
 <li>In a folder, matches in it and below come first, then this drive, then other drives.</li>
 <li>On the desktop, in This PC and in Home, all drives are searched alike.</li>
-<li>A place that you type, such as <code>E: report</code>, wins over the folder on screen.</li>
+<li>A place that you type, such as <code>E: report</code>, wins over the folder on screen. Typing only <code>E:</code> shows the drive first, with its icon and free space. <span class="keys"><kbd>Enter</kbd></span> opens it, and <span class="keys"><kbd>Tab</kbd></span> searches inside it.</li>
 <li><span class="keys"><kbd>Enter</kbd></span> opens a file. A folder opens in the same window.</li>
 <li><span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span> opens the folder of the selected row and selects the item there.</li>
 <li><span class="keys"><kbd>Tab</kbd></span> on a folder searches inside it.</li>
 <li><code>mkdir name</code> and <code>touch name</code> make a folder or an empty file right here. <code>..</code> goes up one folder.</li>
-<li><span class="keys"><kbd>Esc</kbd></span> closes the bar. So does <span class="keys"><kbd>Backspace</kbd></span> when it is empty.</li>
+<li>After <span class="keys"><kbd>Tab</kbd></span> into a folder, type <code>cmd</code>, <code>terminal</code> or <code>powershell</code> and press <span class="keys"><kbd>Enter</kbd></span> to open it there.</li>
+<li><span class="keys"><kbd>Esc</kbd></span> steps back: first the text, then the drive or folder chosen with Tab, and only then the bar closes. <span class="keys"><kbd>Backspace</kbd></span> closes the bar when it is empty.</li>
+<li>A right click on a result shows the actions for it.</li>
 </ul>
 <p>Fynder reacts only when a file list has the keyboard focus. It leaves the address bar, the Explorer search box, menus and renaming alone. The desktop and standard open and save dialogs work the same way. In a dialog, Enter fills in the file name and you press Open or Save yourself.</p>
 </section>
@@ -128,6 +131,7 @@ cargo run --release -p fynder</code></pre></li>
 </ul>
 <h3>Actions</h3>
 <p>For files and folders: open, show in folder, open with, run as administrator (programs), open terminal here, copy path, copy name, copy, cut, add to favorites, properties, the Windows menu, rename, and move to the Recycle Bin after a question.</p>
+<p>For folders there are also: open in new window (<span class="keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></span>), open in VS Code, open terminal here (<span class="keys"><kbd>Ctrl</kbd> + <kbd>T</kbd></span>) and rename (<span class="keys"><kbd>F2</kbd></span>). VS Code is listed only if it is installed. It is listed for text and code files too.</p>
 </section>
 <section id="deep-search" aria-labelledby="deep-search-h"><h2 id="deep-search-h">Deep search</h2>
 <p>A full window with a table. <span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span> in the launcher takes your search there. So does tapping <span class="keys"><kbd>Ctrl</kbd></span> twice again. The tray menu opens it empty.</p>
@@ -148,7 +152,7 @@ cargo run --release -p fynder</code></pre></li>
 <tr><th scope="row"><code>*.pdf</code> <code>img_??.jpg</code></th><td>Wildcards: <code>*</code> is any text, <code>?</code> is one character</td></tr>
 <tr><th scope="row"><code>work\client\note</code></th><td>“note” inside folders that match “work” and “client”</td></tr>
 </tbody></table>
-<p>If exact text does not fill the list, Fynder also tries abbreviations: <code>qrep</code> finds “Quarterly report”.</p>
+<p>If exact text does not fill the list, Fynder also tries abbreviations: <code>qrep</code> finds “Quarterly report”. When nothing matches, it looks for similar names and lists them under “Similar names”: a name with one letter wrong, missing, extra or swapped, or with only some of the words.</p>
 <table><caption>Where</caption><thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead><tbody>
 <tr><th scope="row"><code>E: report</code></th><td>Only drive E</td></tr>
 <tr><th scope="row"><code>D:\Work invoice</code></th><td>Only this folder and everything below it</td></tr>
@@ -158,9 +162,11 @@ cargo run --release -p fynder</code></pre></li>
 <p>The place must come first. If that drive is not in the index, Fynder says so and does not search elsewhere.</p>
 <table><caption>What</caption><thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead><tbody>
 <tr><th scope="row"><code>folder:</code> <code>file:</code></th><td>Only folders, or only files</td></tr>
-<tr><th scope="row"><code>doc:</code> <code>pic:</code> <code>video:</code> <code>audio:</code></th><td>A kind of file</td></tr>
+<tr><th scope="row"><code>doc:</code> <code>pic:</code> <code>video:</code> <code>audio:</code></th><td>A kind of file. <code>pic:</code> includes CorelDRAW <code>.cdr</code> files; <code>video:</code> leaves out <code>.ts</code> files, which are mostly TypeScript</td></tr>
+<tr><th scope="row"><code>image:</code> <code>images:</code> <code>img:</code> <code>photo:</code> <code>videos:</code> <code>music:</code> <code>document:</code> <code>documents:</code> <code>docs:</code></th><td>The same kinds, under other names. A kind with nothing behind it, such as <code>video:</code>, lists the newest files first</td></tr>
 <tr><th scope="row"><code>app:</code></th><td>Installed apps</td></tr>
 <tr><th scope="row"><code>recent:</code></th><td>Things you opened lately</td></tr>
+<tr><th scope="row"><code>hidden:</code></th><td>Hidden files, and what is inside hidden folders. Without it, hidden folders are listed by name only, and their content appears when no other name has your words</td></tr>
 <tr><th scope="row"><code>fav:</code></th><td>Your favorites</td></tr>
 <tr><th scope="row"><code>ext:pdf</code> <code>ext:rs;toml</code></th><td>These extensions. <code>-ext:tmp</code> leaves one out</td></tr>
 </tbody></table>
@@ -199,7 +205,10 @@ cargo run --release -p fynder</code></pre></li>
 <tr><th scope="row"><span class="keys"><kbd>Tab</kbd></span></th><td>Go into a folder, or complete the text</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span></th><td>Preview (launcher only)</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span></th><td>Settings (launcher only)</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Esc</kbd></span></th><td>Launcher: close the preview, clear the text, then close. Bar: close</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Esc</kbd></span></th><td>Launcher: close the preview, clear the text, then close. Bar: clear the text, leave the drive or folder chosen with Tab, then close</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></span></th><td>Open a folder in a new window</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>T</kbd></span></th><td>Open a terminal in the folder</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>F2</kbd></span></th><td>Rename</td></tr>
 </tbody></table>
 <p>Double <span class="keys"><kbd>Ctrl</kbd></span> can be turned off, and other shortcuts can be set, in <a href="#settings">the settings</a>.</p>
 </section>
@@ -208,7 +217,7 @@ cargo run --release -p fynder</code></pre></li>
 <table><caption>Commands</caption><thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead><tbody>
 <tr><th scope="row"><code>cmd</code> <code>psh</code> <code>terminal</code></th><td>Command prompt, PowerShell, Windows Terminal, in the Explorer folder if there is one</td></tr>
 <tr><th scope="row"><code>cmda</code> <code>psha</code></th><td>Command prompt or PowerShell as administrator. Windows asks first</td></tr>
-<tr><th scope="row"><code>mkdir name</code> <code>touch name</code></th><td>New folder or empty file in the Explorer folder</td></tr>
+<tr><th scope="row"><code>mkdir name</code> <code>touch name</code></th><td>New folder or empty file in the Explorer folder. In the Explorer bar, also <code>cmd</code>, <code>terminal</code> and <code>powershell</code> after Tab into a folder</td></tr>
 <tr><th scope="row"><code>..</code></th><td>Parent folder</td></tr>
 <tr><th scope="row"><code>lock</code> <code>sleep</code></th><td>Lock or sleep</td></tr>
 <tr><th scope="row"><code>shutdown</code> <code>restart</code> <code>signout</code></th><td>Fynder asks first</td></tr>
@@ -275,6 +284,10 @@ cargo run --release -p fynder</code></pre></li>
 <tr><th scope="row"><code>hotkeys.<wbr>quick_<wbr>switch</code></th><td><code>Ctrl+G</code></td></tr>
 <tr><th scope="row"><code>hotkeys.<wbr>disable_<wbr>in_<wbr>fullscreen</code></th><td><code>true</code></td></tr>
 <tr><th scope="row"><code>hotkeys.<wbr>excluded_<wbr>apps</code></th><td>Empty. Programs such as <code>game.exe</code></td></tr>
+<tr><th scope="row">Drive C:, Indexing page</th><td>Off by default: only the personal folders on it are indexed. Turn it on there; an earlier choice of yours stays</td></tr>
+<tr><th scope="row">Personal folders, Indexing page</th><td>Downloads, Desktop, Documents, Pictures, Music and Videos, each with a switch, all on</td></tr>
+<tr><th scope="row">Index folders I open, Indexing page</th><td>On. A folder you stay in with Explorer and that is not in the index is added in the background, up to 16</td></tr>
+<tr><th scope="row">Skip clutter, Indexing page</th><td>On. Folders such as <code>node_modules</code>, <code>.git</code> and build output are found by name, but not what is in them; libraries (DLL) in program folders are left out</td></tr>
 <tr><th scope="row"><code>explorer.<wbr>type_<wbr>to_<wbr>search</code></th><td><code>true</code>. Also <code>desktop</code> and <code>dialogs</code></td></tr>
 <tr><th scope="row"><code>explorer.<wbr>enter_<wbr>on_<wbr>file</code></th><td><code>open</code>, or <code>select</code> to show the file in the window</td></tr>
 <tr><th scope="row"><code>explorer.<wbr>auto_<wbr>quick_<wbr>switch</code></th><td><code>false</code></td></tr>
@@ -321,6 +334,7 @@ cargo run --release -p fynder</code></pre></li>
       <a href="privacy.html">Privacy</a>
       <a href="faq.html">FAQ</a>
       <a href="contribute.html">Contribute</a>
+      <a href="changelog.html">Changelog</a>
         <a href="https://github.com/rahee554/Fynder">GitHub</a>
         <a href="https://github.com/rahee554/Fynder/releases">Releases</a>
         <a href="https://github.com/rahee554/Fynder/issues">Issues</a>

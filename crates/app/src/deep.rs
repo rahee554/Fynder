@@ -46,12 +46,16 @@ const SIZE_INLINE: usize = 500;
 struct State {
     chips: Vec<(String, Chip, bool)>,
     active: usize,
+    /// The choice of "Modified", 0 for any time.
+    age: usize,
     saved: Vec<Saved>,
     /// The file of saved searches could not be read, so `saved` is not all of them.
     saved_unread: bool,
     scope: Option<String>,
     sort: SortKey,
     descending: bool,
+    /// The order of the rows on screen, which the headers show. See `query::order`.
+    shown: (SortKey, bool),
     /// Number of the newest request.
     asked: u64,
     /// A request is under way.
@@ -196,6 +200,7 @@ impl Deep {
         let row = |i: i32| i.max(0) as usize;
         on!(on_query_changed, |d, _text| d.submit(false));
         on!(on_filter_chosen, |d, i| d.choose_filter(row(i)));
+        on!(on_date_chosen, |d, i| d.choose_date(row(i)));
         on!(on_sort_by, |d, column| d.sort_by(column));
         on!(on_select, |d, i, ctrl, shift| d.select(|s| s.click(row(i), ctrl, shift)));
         on!(on_select_all, |d| d.select(selection::Selection::all));
@@ -226,11 +231,13 @@ impl Deep {
             {
                 let mut s = self.state.borrow_mut();
                 s.scope = scope;
-                (s.active, s.sort, s.descending) = (0, SortKey::Relevance, false);
+                (s.active, s.age) = (0, 0);
+                (s.sort, s.descending, s.shown) = (SortKey::Relevance, false, (SortKey::Relevance, false));
             }
             self.show_scope();
             self.show_sort();
             self.window.set_active_filter(0);
+            self.window.set_date_filter(0);
             self.window.invoke_set_query(text.into(), false);
             self.window.set_list_active(false);
             self.submit(false);
@@ -377,10 +384,7 @@ impl Deep {
     }
 
     fn show_sort(&self) {
-        let (sort, descending) = {
-            let s = self.state.borrow();
-            (s.sort, s.descending)
-        };
+        let (sort, descending) = self.state.borrow().shown;
         self.window.set_sort_column(match sort {
             SortKey::Relevance => Column::None,
             SortKey::Name => Column::Name,
@@ -418,6 +422,12 @@ impl Deep {
         self.submit(false);
     }
 
+    fn choose_date(&self, index: usize) {
+        self.state.borrow_mut().age = index;
+        self.window.set_date_filter(index as i32);
+        self.submit(false);
+    }
+
     fn remove_scope(&self) {
         self.state.borrow_mut().scope = None;
         self.show_scope();
@@ -427,7 +437,8 @@ impl Deep {
     fn sort_by(&self, column: Column) {
         {
             let mut s = self.state.borrow_mut();
-            (s.sort, s.descending) = next_sort((s.sort, s.descending), column_key(column));
+            s.shown = next_sort(s.shown, column_key(column));
+            (s.sort, s.descending) = s.shown;
         }
         self.show_sort();
         self.submit(true);
@@ -480,6 +491,7 @@ impl Deep {
                 text: self.window.get_query().into(),
                 scope: s.scope.clone(),
                 chip,
+                age: s.age,
                 sort: s.sort,
                 descending: s.descending,
                 keep,
@@ -503,8 +515,10 @@ impl Deep {
             }
             s.typing = false;
             s.message = answer.message;
+            s.shown = answer.order;
             s.waiting.take()
         };
+        self.show_sort();
         let count = answer.hits.len();
         let current = self.window.get_current().max(0) as usize;
         self.rows.set_results(answer.hits, answer.terms);

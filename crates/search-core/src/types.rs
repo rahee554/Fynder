@@ -13,6 +13,12 @@ pub mod flags {
     /// Only on entries that a scan hands to the engine: a folder that the user can not list. The
     /// engine keeps its name, drops everything below it and never stores or reports this bit.
     pub const UNLISTED: u8 = 32;
+    /// Set by the engine on a folder: it is found, what is in it is not indexed.
+    pub const CLOSED: u8 = 64;
+    /// Set by the engine on a folder of a program package: run-time files in it are not indexed.
+    pub const PACKAGE: u8 = 128;
+    /// The bits that only the engine sets. A scan or change can not bring them.
+    pub const ENGINE: u8 = CLOSED | PACKAGE;
 }
 
 /// Points at one record of one index generation. Cheap, `Copy`, and **not** stable: compaction or a

@@ -107,7 +107,7 @@ Fynder is one small program without a background service. Measured with the rele
 ## Install
 
 1. Download **[Fynder-Setup.exe](https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe)** and run it. It installs for you, into `%LOCALAPPDATA%\Programs\Fynder`, without an administrator prompt.
-2. Fynder indexes your drives once. From then on it starts with Windows and waits in the notification area.
+2. Fynder indexes your drives once. The drive that holds Windows (C:) is left out until you switch it on in Settings, Indexing; your personal folders (Downloads, Desktop, Documents, Pictures, Music, Videos) are always found, and so is any folder you stay in. From then on it starts with Windows and waits in the notification area.
 3. Tap <kbd>Ctrl</kbd> twice, or type in any Explorer window.
 
 The first dialog of Setup also offers **for all users**, which installs to `C:\Program Files\Fynder` with one administrator prompt. Choose it for several accounts, or for the faster turbo scan. Windows then asks once for each update. A copy that is already in Program Files stays there.

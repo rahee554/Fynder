@@ -360,6 +360,7 @@ fn exclusions_and_skip_leave_contents_unread() {
     let exclusions = Exclusions {
         paths: vec![format!(r"{}\build\", info.root.to_uppercase())],
         names: vec!["NODE_MODULES".into()],
+        ..Default::default()
     };
     let skip = |name: &[u16], depth: usize| depth == 0 && name == wide("skipme");
     let opts = WalkOptions { exclusions: &exclusions, skip: Some(&skip), ..Default::default() };
@@ -389,7 +390,8 @@ fn one_subfolder_can_be_walked() {
     t.file(r"a\b\node_modules\x");
     t.file("outside");
     let info = t.info();
-    let exclusions = Exclusions { paths: Vec::new(), names: vec!["node_modules".into()] };
+    let exclusions =
+        Exclusions { paths: Vec::new(), names: vec!["node_modules".into()], ..Default::default() };
     let opts = WalkOptions { exclusions: &exclusions, ..Default::default() };
     let folder = t.0.join(r"a\b");
     let id = true_id(&folder);
@@ -410,6 +412,51 @@ fn one_subfolder_can_be_walked() {
         &CancelToken::never(),
     );
     assert!(other.is_err());
+}
+
+#[test]
+fn closed_folders_are_not_read() {
+    let t = Temp::new("closed");
+    for file in [
+        r"web\node_modules\dep\index.js",
+        r"web\.git\HEAD",
+        r"rust\Cargo.toml",
+        r"rust\target\debug\x.exe",
+        r"rust\src\main.rs",
+        r"plain\target\notes.txt",
+        r"env\pyvenv.cfg",
+        r"env\Lib\m.py",
+    ] {
+        t.file(file);
+    }
+    let info = t.info();
+    let listed = |opts: &WalkOptions| -> Vec<String> {
+        run(&info, opts, Method::default()).0.paths(info.root_id).into_keys().collect()
+    };
+    assert_eq!(
+        listed(&WalkOptions::default()),
+        [
+            "env",
+            // Seen while the folder is listed; the engine leaves them out.
+            r"env\Lib",
+            r"env\pyvenv.cfg",
+            "plain",
+            r"plain\target",
+            r"plain\target\notes.txt",
+            "rust",
+            r"rust\Cargo.toml",
+            r"rust\src",
+            r"rust\src\main.rs",
+            r"rust\target",
+            "web",
+            r"web\.git",
+            r"web\node_modules",
+        ]
+    );
+    let off = Exclusions { smart: false, ..Default::default() };
+    let all = listed(&WalkOptions { exclusions: &off, ..Default::default() });
+    assert!(all.contains(&r"web\node_modules\dep\index.js".to_string()));
+    assert!(all.contains(&r"rust\target\debug\x.exe".to_string()));
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -599,7 +646,8 @@ fn watcher_without_extended_records() {
 fn watcher_leaves_excluded_folders_out() {
     let t = Temp::new("watchx");
     t.file(r"node_modules\a");
-    let exclusions = Exclusions { paths: Vec::new(), names: vec!["node_modules".into()] };
+    let exclusions =
+        Exclusions { paths: Vec::new(), names: vec!["node_modules".into()], ..Default::default() };
     let mut w = Watch::new(&t, exclusions, true);
     t.file(r"node_modules\b");
     t.file("seen");
@@ -609,6 +657,26 @@ fn watcher_leaves_excluded_folders_out() {
     fs::rename(t.0.join("node_modules"), t.0.join("vendor")).unwrap();
     let c = w.changes();
     assert!(upserted(&c, r"vendor\a") && upserted(&c, r"vendor\b"), "{c:?}");
+}
+
+#[test]
+fn watcher_stays_out_of_closed_folders() {
+    let t = Temp::new("watchc");
+    t.file(r"node_modules\a");
+    t.file(r"build\kept.txt");
+    let mut w = Watch::new(&t, Exclusions::default(), true);
+    t.file(r"node_modules\b");
+    t.file("seen");
+    let c = w.changes();
+    assert!(upserted(&c, "seen") && !upserted(&c, r"node_modules\b"), "{c:?}");
+    // Renamed to an ordinary name, what was never indexed is listed.
+    fs::rename(t.0.join("node_modules"), t.0.join("plain")).unwrap();
+    let c = w.changes();
+    assert!(upserted(&c, r"plain\a") && upserted(&c, r"plain\b"), "{c:?}");
+    // So is a folder that may have been closed by what was beside it.
+    fs::rename(t.0.join("build"), t.0.join("output")).unwrap();
+    let c = w.changes();
+    assert!(upserted(&c, r"output\kept.txt"), "{c:?}");
 }
 
 #[test]

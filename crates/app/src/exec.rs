@@ -10,6 +10,7 @@ use windows_platform::shell::apps;
 use windows_platform::shell::cmdline::preview_command_line;
 use windows_platform::shell::cmdline::{CustomAction, CustomContext};
 use windows_platform::shell::commands::{self as system, SystemProgram};
+use windows_platform::shell::editor;
 
 use crate::core::Core;
 use crate::item::{Item, Kind};
@@ -56,6 +57,19 @@ fn elevatable(path: &Path) -> bool {
     })
 }
 
+/// Whether a code editor is of any use for this file: not for programs, media and Office documents.
+fn is_text(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()).map(str::to_lowercase) else { return true };
+    let ext = ext.as_str();
+    const OTHER: [&str; 12] =
+        ["zip", "7z", "rar", "gz", "iso", "dll", "sys", "bin", "dat", "db", "idx", "woff2"];
+    const DOCUMENTS: [&str; 5] = ["txt", "md", "csv", "log", "tex"];
+    use search_core::kinds;
+    let text = DOCUMENTS.contains(&ext) || matches!(ext, "svg" | "bat" | "cmd");
+    let lists = [kinds::DOC, kinds::PIC, kinds::VIDEO, kinds::AUDIO, kinds::APP];
+    text || !(OTHER.contains(&ext) || lists.iter().any(|l| l.contains(&ext)))
+}
+
 /// The actions of a result, the default one first.
 pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
     use IconName as I;
@@ -81,13 +95,21 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
         Kind::Path { .. } if item.is_drive() => {
             out.push(entry("open", open, I::Open, "Enter"));
             out.push(entry("scope", "Search in this drive", I::Search, "Tab"));
-            out.push(entry("terminal", "Open terminal here", I::Terminal, ""));
+            out.push(entry("new-window", "Open in new window", I::Plus, "Shift+Enter"));
+            out.push(entry("terminal", "Open terminal here", I::Terminal, "Ctrl+T"));
             out.push(ActionItem { divider: true, ..entry("copy-path", "Copy path", I::Copy, "") });
             out.push(entry("properties", "Properties", I::Info, ""));
             out.push(entry("menu", "Windows menu", I::Plus, ""));
         }
         Kind::Path { path, is_dir, .. } => {
             out.push(entry("open", open, I::Open, "Enter"));
+            if *is_dir {
+                out.push(entry("new-window", "Open in new window", I::Plus, "Shift+Enter"));
+            }
+            if (*is_dir || is_text(path)) && editor::vs_code().is_some() {
+                out.push(entry("vs-code", "Open in VS Code", I::App, ""));
+            }
+            out.push(entry("terminal", "Open terminal here", I::Terminal, "Ctrl+T"));
             out.push(entry("reveal", "Show in folder", I::Folder, "Ctrl+Enter"));
             if *is_dir {
                 out.push(entry("scope", "Search in this folder", I::Search, "Tab"));
@@ -97,8 +119,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
             if elevatable(path) {
                 out.push(entry("admin", "Run as administrator", I::Shield, "Ctrl+Shift+Enter"));
             }
-            out.push(entry("terminal", "Open terminal here", I::Terminal, ""));
-            let mut copy = entry("copy-path", "Copy path", I::Copy, "");
+            let mut copy = entry("copy-path", "Copy path", I::Copy, "Ctrl+Shift+C");
             copy.divider = true;
             out.push(copy);
             out.push(entry("copy-name", "Copy name", I::Copy, ""));
@@ -117,7 +138,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
             }
             out.push(entry("properties", "Properties", I::Info, ""));
             out.push(entry("menu", "Windows menu", I::Plus, ""));
-            let mut rename = entry("rename", "Rename", I::Grip, "");
+            let mut rename = entry("rename", "Rename", I::Grip, "F2");
             rename.divider = true;
             out.push(rename);
             let mut delete = entry("recycle", "Move to Recycle Bin", I::Trash, "");
@@ -306,6 +327,8 @@ pub fn shell_action(id: &str) -> Option<Action> {
         "recycle" => Action::Recycle,
         "properties" => Action::Properties,
         "terminal" => Action::OpenTerminal,
+        "new-window" => Action::OpenNewWindow,
+        "vs-code" => Action::OpenIn { program: editor::vs_code()? },
         _ => return None,
     })
 }
@@ -375,6 +398,16 @@ fn builtin(core: &Core, id: CommandId, argument: Option<&str>, context: &Context
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_editor_is_offered_for_text() {
+        for yes in ["main.rs", "a.TXT", "Makefile", "x.json", "logo.svg", "run.bat"] {
+            assert!(is_text(Path::new(yes)), "{yes}");
+        }
+        for no in ["a.exe", "a.mp4", "photo.JPG", "a.docx", "a.zip", "x.dll"] {
+            assert!(!is_text(Path::new(no)), "{no}");
+        }
+    }
 
     #[test]
     fn program_and_arguments() {

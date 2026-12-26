@@ -35,6 +35,81 @@ component FilterChip inherits Rectangle {
     }
 }
 
+/// The choice of "Modified" in the query row: quiet until a time is chosen.
+component DateChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <bool> open;
+    callback clicked <=> ta.clicked;
+    height: 28px * Theme.font-scale;
+    horizontal-stretch: 0;
+    border-radius: Theme.r-small;
+    background: on ? Theme.selection : open || ta.has-hover ? Theme.control-hover : Theme.control;
+    border-width: Theme.high-contrast && !on ? 1px : 0px;
+    border-color: Theme.outline;
+    accessible-role: button;
+    accessible-label: "Modified: " + root.text + " (Ctrl+M)";
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => { ta.clicked(); }
+    ta := TouchArea { }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 8px;
+        spacing: 6px;
+        Label {
+            text: "Modified";
+            color: root.on ? Theme.selection-text-dim : Theme.text-dim;
+            font-size: Theme.t-caption;
+            accessible-role: none;
+        }
+        Label {
+            text: root.text;
+            color: root.on ? Theme.selection-text : Theme.text;
+            font-size: Theme.t-caption;
+            font-weight: root.on ? 600 : 400;
+            accessible-role: none;
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon { name: IconName.chevron-down; size: 11px; weight: 1.8; color: root.on ? Theme.selection-text : Theme.text-dim; }
+        }
+    }
+}
+
+component DateItem inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    /// The keyboard is on this item.
+    in property <bool> cursor;
+    callback clicked <=> ta.clicked;
+    height: 30px * Theme.font-scale;
+    border-radius: Theme.r-small;
+    background: cursor ? Theme.selection : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checked: root.on;
+    accessible-action-default => { ta.clicked(); }
+    ta := TouchArea { }
+    if cursor: Rectangle {
+        x: 0;
+        width: 3px;
+        height: 14px;
+        border-radius: 1.5px;
+        background: Theme.high-contrast ? Theme.selection-text : Theme.fill;
+    }
+    Label {
+        x: 14px;
+        width: parent.width - self.x - 28px;
+        text: root.text;
+        color: root.cursor ? Theme.selection-text : Theme.text;
+        font-weight: root.on ? 600 : 400;
+        overflow: elide;
+        accessible-role: none;
+    }
+    if on: Icon { x: parent.width - 22px; name: IconName.check; size: 14px; color: root.cursor ? Theme.selection-text : Theme.text-accent; }
+}
+
 component HeaderCell inherits Rectangle {
     in property <string> text;
     in property <bool> sorted;
@@ -85,6 +160,11 @@ export component DeepSearchWindow inherits Window {
     in property <string> scope;
     in property <[Filter]> filters;
     in property <int> active-filter;
+    /// The choice of "Modified", 0 for any time. The labels are matched by `AGES` in `deep/query.rs`.
+    in property <int> date-filter;
+    property <[string]> dates: ["Any time", "Last 24 hours", "Last 7 days", "Last 30 days", "Last year"];
+    out property <bool> date-open;
+    property <int> date-cursor;
     in property <Column> sort-column;
     in property <bool> sort-descending;
     /// `12,408 results in 6 ms`
@@ -115,6 +195,7 @@ export component DeepSearchWindow inherits Window {
     // Events --------------------------------------------------------------------------------------
     callback query-changed(text: string);
     callback filter-chosen(index: int);
+    callback date-chosen(index: int);
     callback sort-by(column: Column);
     /// Click or arrow key. ctrl: toggle this row; shift: extend from the anchor, which Rust keeps.
     /// Rust answers by updating `selected` in the rows.
@@ -143,7 +224,7 @@ export component DeepSearchWindow inherits Window {
     /// Modal. Bytes 0..select-end of `text` are selected (what `str::rfind('.')` returns).
     public function open-prompt(text: string, select-end: int) { ask.show(text, select-end); }
     public function close-prompt() { ask.hide(); field.focus(); }
-    public function prepare() { field.focus(); field.select-all(); }
+    public function prepare() { root.date-open = false; field.focus(); field.select-all(); }
 
     /// First visible row.
     in-out property <int> top;
@@ -177,7 +258,30 @@ export component DeepSearchWindow inherits Window {
         root.preview-open = !root.preview-open;
         if (root.preview-open && rows.length > 0) { root.preview-requested(root.current); }
     }
+    function toggle-dates() {
+        root.date-cursor = root.date-filter;
+        root.date-open = !root.date-open;
+        field.focus();
+    }
+    function choose-date(i: int) {
+        root.date-open = false;
+        field.focus();
+        if (i != root.date-filter) { root.date-chosen(i); }
+    }
     function handle(e: KeyEvent) -> EventResult {
+        // The open list takes the keys that move in it; any other key closes it and acts as usual.
+        if (root.date-open) {
+            if (e.text == Key.Escape) { root.date-open = false; return accept; }
+            if (Nav.step(e, root.dates.length) != 0) {
+                root.date-cursor = clamp(root.date-cursor + Nav.step(e, root.dates.length), 0, root.dates.length - 1);
+                return accept;
+            }
+            if (e.text == Key.Return || e.text == " ") { root.choose-date(root.date-cursor); return accept; }
+            if (e.text == Key.Control || e.text == Key.Shift || e.text == Key.Alt) { return reject; }
+            root.date-open = false;
+            if (Nav.ctrl(e, "m")) { return accept; }
+        }
+        if (Nav.ctrl(e, "m")) { root.toggle-dates(); return accept; }
         if (e.text == Key.Escape) {
             if (root.preview-open) { root.preview-open = false; }
             else if (field.text != "") { root.list-active = false; field.clear(); }
@@ -255,6 +359,15 @@ export component DeepSearchWindow inherits Window {
             label: "Search";
             edited(t) => { root.list-active = false; root.query-changed(t); }
             key(e) => { root.handle(e) }
+        }
+        VerticalLayout {
+            alignment: center;
+            date-chip := DateChip {
+                text: root.dates[root.date-filter];
+                on: root.date-filter != 0;
+                open: root.date-open;
+                clicked => { root.toggle-dates(); }
+            }
         }
         VerticalLayout {
             alignment: center;
@@ -475,6 +588,33 @@ export component DeepSearchWindow inherits Window {
         accessible-role: text;
         accessible-live-region: polite;
         accessible-label: rows.length == 0 || !root.list-active ? "" : rows[root.current].name + ", " + rows[root.current].folder-head + rows[root.current].folder-tail;
+    }
+    if date-open: TouchArea {
+        // A press beside the list closes it.
+        clicked => { root.date-open = false; }
+        scroll-event(e) => { accept }
+    }
+    if date-open: Rectangle {
+        // Under the chip, which ends left of the three buttons.
+        x: root.width - 10px - 108px - self.width;
+        y: 44px * Theme.font-scale;
+        width: 172px * Theme.font-scale;
+        height: list.preferred-height;
+        background: Theme.raised;
+        border-radius: Theme.r-panel;
+        border-width: 1px;
+        border-color: Theme.high-contrast ? Theme.text : Theme.line;
+        accessible-role: radio-group;
+        accessible-label: "Modified";
+        list := VerticalLayout {
+            padding: 4px;
+            for d[i] in root.dates: DateItem {
+                text: d;
+                on: i == root.date-filter;
+                cursor: i == root.date-cursor;
+                clicked => { root.choose-date(i); }
+            }
+        }
     }
     ask := PromptOverlay {
         prompt: root.prompt;

@@ -1,4 +1,5 @@
 //! The settings window. Owner: SF-13c.
+mod facts;
 mod model;
 
 use index_engine::{VolumeState as Indexing, VolumeStatus};
@@ -23,6 +24,9 @@ use crate::{HotkeyRow, KeywordRow, SettingsData, SettingsWindow, VolumeRow, Volu
 
 const WEBSITE: &str = "https://github.com/rahee554/Fynder";
 const LICENSES: &str = "https://github.com/rahee554/Fynder/blob/main/LICENSE";
+const CHANGELOG: &str = "https://rahee554.github.io/Fynder/changelog.html";
+const STUDIO: &str = "https://artflow.pk";
+const ABOUT: i32 = 8;
 const SETTINGS_FILE: pick::Kind = ("Fynder settings", "json");
 
 pub struct SettingsUi {
@@ -32,6 +36,8 @@ pub struct SettingsUi {
     /// Volume key of each row.
     keys: RefCell<Vec<u64>>,
     extra_folders: Rc<VecModel<SharedString>>,
+    /// Folders the user stayed in, with a remove button.
+    visited: Rc<VecModel<SharedString>>,
     exclusions: Rc<VecModel<SharedString>>,
     programs: Rc<VecModel<SharedString>>,
     hotkeys: Rc<VecModel<HotkeyRow>>,
@@ -40,6 +46,8 @@ pub struct SettingsUi {
     /// Why the last key press of a hotkey row was not taken.
     rejected: RefCell<[String; 4]>,
     placed: Cell<bool>,
+    /// The facts of the About page are being measured.
+    measuring: Cell<bool>,
 }
 
 /// Runs a callback of the window on a later turn of the event loop, where the app can be reached.
@@ -67,7 +75,8 @@ fn strings<'a>(list: impl IntoIterator<Item = &'a String>) -> Vec<SharedString> 
     list.into_iter().map(|s| s.as_str().into()).collect()
 }
 
-fn volume_row(m: &Mounted, status: Option<&VolumeStatus>) -> VolumeRow {
+/// `off` is the text of a drive that is not indexed.
+fn volume_row(m: &Mounted, status: Option<&VolumeStatus>, off: &str) -> VolumeRow {
     let info = &m.info;
     let name = if info.is_drive() {
         let label = match info.label.as_str() {
@@ -82,7 +91,7 @@ fn volume_row(m: &Mounted, status: Option<&VolumeStatus>) -> VolumeRow {
     };
     let mut progress = -1.0;
     let (state, detail) = match status {
-        None => (VolumeState::Off, "Not indexed".to_string()),
+        None => (VolumeState::Off, off.to_string()),
         Some(v) => {
             let items = format::plural(v.records, "item", "items");
             let ready = if info.file_system.is_empty() {
@@ -126,6 +135,7 @@ impl SettingsUi {
             volumes: Rc::default(),
             keys: RefCell::default(),
             extra_folders: Rc::default(),
+            visited: Rc::default(),
             exclusions: Rc::default(),
             programs: Rc::default(),
             hotkeys: Rc::default(),
@@ -133,10 +143,12 @@ impl SettingsUi {
             filters: Rc::default(),
             rejected: RefCell::default(),
             placed: Cell::new(false),
+            measuring: Cell::new(false),
         };
         let w = &ui.window;
         w.set_volumes(ModelRc::from(ui.volumes.clone()));
         w.set_extra_folders(ModelRc::from(ui.extra_folders.clone()));
+        w.set_visited_folders(ModelRc::from(ui.visited.clone()));
         w.set_exclusions(ModelRc::from(ui.exclusions.clone()));
         w.set_excluded_programs(ModelRc::from(ui.programs.clone()));
         w.set_hotkeys(ModelRc::from(ui.hotkeys.clone()));
@@ -201,6 +213,10 @@ impl SettingsUi {
 
         w.on_folder_added(|text| later(move |app, ui| ui.edit(app, |s| model::add_folder(s, &text))));
         w.on_folder_browse(|| later(|_, ui| ui.browse()));
+        // By name: the order changes with each visit.
+        w.on_visited_removed(|path| {
+            later(move |app, ui| ui.change(app, |s| s.index.visited.retain(|v| v.path != path.as_str())))
+        });
         w.on_folder_removed(|i| {
             later(move |app, ui| {
                 ui.change(app, |s| {
@@ -271,6 +287,9 @@ impl SettingsUi {
         });
         w.on_open_website(|| later(|_, ui| ui.shell(|| commands::open_url(WEBSITE))));
         w.on_open_licenses(|| later(|_, ui| ui.shell(|| commands::open_url(LICENSES))));
+        w.on_open_changelog(|| later(|_, ui| ui.shell(|| commands::open_url(CHANGELOG))));
+        w.on_open_studio(|| later(|_, ui| ui.shell(|| commands::open_url(STUDIO))));
+        w.on_about_opened(|| later(|_, ui| ui.measure()));
     }
 
     /// Shows the window on a page and brings it to the front.
@@ -285,6 +304,10 @@ impl SettingsUi {
         }
         if let Err(e) = w.show() {
             return self.core.tell("The settings could not be opened", &e.to_string());
+        }
+        // A window that was already on About does not report a change of page.
+        if page == ABOUT {
+            self.measure();
         }
         // The native window may only exist after a turn of the event loop. It starts out inactive.
         let weak = w.as_weak();
@@ -332,6 +355,31 @@ impl SettingsUi {
         self.window.window().set_position(PhysicalPosition::new(x, y));
     }
 
+    /// Fills "On this PC" of the About page, once each time the page is opened. Nothing is kept and no
+    /// timer runs.
+    fn measure(&self) {
+        if self.measuring.replace(true) {
+            return;
+        }
+        let w = &self.window;
+        w.set_fact_search("measuring".into());
+        let core = self.core.clone();
+        let started = self.core.try_run("about", move || {
+            let facts = facts::measure(&core);
+            later(move |_, ui| {
+                ui.measuring.set(false);
+                ui.window.set_fact_items(facts.items.into());
+                ui.window.set_fact_index(facts.index.into());
+                ui.window.set_fact_memory(facts.memory.into());
+                ui.window.set_fact_search(facts.search.into());
+            });
+        });
+        if !started {
+            self.measuring.set(false);
+            w.set_fact_search("not measured".into());
+        }
+    }
+
     fn load(&self) {
         let s = self.core.settings();
         let w = &self.window;
@@ -340,6 +388,7 @@ impl SettingsUi {
             w.set_windows_accent(slint::Color::from_rgb_u8(r, g, b));
         }
         fill(&self.extra_folders, strings(&s.index.extra_folders));
+        fill(&self.visited, strings(s.index.visited.iter().map(|v| &v.path)));
         fill(&self.exclusions, strings(model::exclusions(&s)));
         fill(&self.programs, strings(&model::programs(&s)));
         self.fill_keywords(&s);
@@ -382,13 +431,23 @@ impl SettingsUi {
 
     fn fill_volumes(&self) {
         let status = self.core.engine.status();
-        let mounted = self.core.volumes();
+        let settings = self.core.settings();
+        // The Downloads folder has its own switch on this page, so it gets no row here.
+        let elsewhere = Core::hidden_rows(&settings);
+        let mounted: Vec<Mounted> =
+            self.core.volumes().into_iter().filter(|m| !elsewhere(&m.info.root)).collect();
         let keys: Vec<u64> = mounted.iter().map(|m| m.info.key).collect();
         let rows: Vec<VolumeRow> = mounted
             .iter()
             .map(|m| {
                 let status = m.slot.and_then(|slot| status.iter().find(|v| v.slot == slot));
-                volume_row(m, status)
+                // The drive of Windows is off by default: its row says what is still found on it.
+                let off = if Core::is_system_drive(&m.info) && settings.index.personal_folders.any() {
+                    "Only personal folders"
+                } else {
+                    "Not indexed"
+                };
+                volume_row(m, status, off)
             })
             .collect();
         if *self.keys.borrow() == keys {

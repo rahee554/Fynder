@@ -133,7 +133,8 @@ pub fn scan(records: u64, changed: u64, dir: &Path, o: &Options) -> Result<Value
 fn engine(dir: &Path) -> Result<Engine, String> {
     let config = EngineConfig {
         data_dir: dir.to_path_buf(),
-        exclusions: Exclusions::default(),
+        // Every generated record is wanted: results stay comparable with earlier ones.
+        exclusions: Exclusions { smart: false, ..Default::default() },
         high_priority: Vec::new(),
         low_priority: Vec::new(),
         search_threads: 0,

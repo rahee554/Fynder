@@ -8,11 +8,13 @@ use crate::provider::{
 use crate::rescan::{Compare, Scanned, APPLY_BATCH};
 use crate::rules::{self, Rules};
 use crate::search::{self, Ranked, SearchOptions, Target};
+use crate::smart::{self, Census};
 use crate::state::State;
 use crossbeam_channel::{unbounded, Receiver, RecvTimeoutError, Sender};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use search_core::cancel::CancelSource;
 use search_core::{text, CancelToken, Hit, Query, RecordRef, Scope, StableId};
+use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -96,6 +98,12 @@ pub struct SearchResults {
     /// Number of matches, of which `hits` holds the best.
     pub total: usize,
     pub scope: ScopeStatus,
+    /// Nothing matched; `hits` only have similar names (`SearchOptions::loose`).
+    pub loose: bool,
+    /// Only hidden items matched (`SearchOptions::hidden_last`).
+    pub hidden: bool,
+    /// Hidden items with the words in their names, while `hits` are only abbreviations of them.
+    pub aside: Vec<Ranked>,
     /// Slots of the volumes that were read.
     pub touched: Vec<u16>,
     pub elapsed: Duration,
@@ -242,6 +250,7 @@ impl Engine {
             dirty: false,
             saved_size: 0,
             due: false,
+            outdated: false,
             full: false,
             checking: false,
             replacement: None,
@@ -271,6 +280,16 @@ impl Engine {
             if let Ok(store) = Store::new(&self.config.lock().data_dir, v.info.key) {
                 store.remove_all();
             }
+        }
+    }
+
+    /// Deletes the index files of a volume that is not in use here, left from an earlier start.
+    pub fn forget(&self, key: u64) {
+        if self.volumes.read().iter().any(|v| v.info.key == key) {
+            return;
+        }
+        if let Ok(store) = Store::new(&self.config.lock().data_dir, key) {
+            store.remove_all();
         }
     }
 
@@ -356,7 +375,9 @@ impl Engine {
             let view = state.base.view();
             let dirs: Vec<u32> = folders.iter().filter_map(|f| state.lookup(&view, f)).collect();
             if !dirs.is_empty() {
-                targets.push(Target { slot: *slot, state, dirs });
+                // One folder that the user is in, not those of a custom filter.
+                let near = (query.scope != Scope::Global && query.within.is_empty()).then(|| dirs[0]);
+                targets.push(Target { slot: *slot, state, dirs, near });
             }
         }
         if targets.is_empty() {
@@ -367,7 +388,9 @@ impl Engine {
         }
         out.touched = targets.iter().map(|t| t.slot).collect();
         let found = self.pool.install(|| search::run(&targets, query, opts, cancel));
-        (out.hits, out.total, out.elapsed) = (found.hits, found.total, started.elapsed());
+        (out.hits, out.total) = (found.hits, found.total);
+        (out.loose, out.hidden, out.aside) = (found.loose, found.hidden, found.aside);
+        out.elapsed = started.elapsed();
         out
     }
 
@@ -472,6 +495,11 @@ fn hit(st: &State, v: &base::View, record: RecordRef, (rel, name_at): (Vec<u8>, 
     }
 }
 
+/// Beside the worker, which has changes to follow. Searches do without the map until it is there.
+fn map_names(base: Arc<base::Base>) {
+    let _ = std::thread::Builder::new().name("name map".into()).spawn(move || base.map_names());
+}
+
 /// The volume that covers `path` most closely, and the components below its root.
 fn owner(volumes: &[Arc<Volume>], path: &str) -> Option<(Arc<Volume>, Vec<Vec<u8>>)> {
     let covering = volumes.iter().filter_map(|v| Some((v, rules::components_below(&v.info.root, path)?)));
@@ -549,6 +577,8 @@ struct Worker {
     saved_size: usize,
     /// The volume's own scan is wanted and has not succeeded yet.
     due: bool,
+    /// The index was built with other rules, before this start: nothing can be compared with it.
+    outdated: bool,
     /// A rebuild was asked for: the next scan does not compare with the index.
     full: bool,
     /// The running scan compares with the index.
@@ -567,6 +597,7 @@ struct Worker {
 impl Worker {
     fn run(mut self) {
         self.volume.interrupter.install();
+        smart::install(self.rules.policy.clone());
         self.load();
         while !self.stopped {
             if self.due || self.replacement.is_some() {
@@ -597,9 +628,9 @@ impl Worker {
         (self.on_event)(EngineEvent::Status(self.volume.slot));
     }
 
-    fn new_state(&self, base: Arc<base::Base>) -> State {
+    fn new_state(&self, base: Arc<base::Base>, rules: Rules) -> State {
         let generation = self.generations.fetch_add(1, Relaxed);
-        State::new(self.volume.info.clone(), base, self.rules.clone(), generation)
+        State::new(self.volume.info.clone(), base, rules, generation)
     }
 
     /// Makes `state` the current one and drops the snapshot it replaces.
@@ -622,14 +653,19 @@ impl Worker {
         self.due = true;
         let Some((base, seq)) = found else { return };
         let same_root = base.meta.root_id == self.volume.info.root_id;
-        if !same_root || base.meta.rules != self.rules.hash {
+        if !same_root {
             drop(base);
             self.store.remove(seq);
             return;
         }
+        // Built with other rules, by an older version for example: better than nothing for the hours
+        // that a full scan may take. The differing hash makes that scan a full one.
+        self.outdated = base.meta.rules != self.rules.hash;
+        let mut rules = self.rules.clone();
+        rules.hash = base.meta.rules;
         self.seq = seq;
         self.cursor = base.meta.cursor;
-        let mut state = self.new_state(Arc::new(base));
+        let mut state = self.new_state(Arc::new(base), rules);
         if let Some(cursor) = self.store.load_delta(seq, &mut state) {
             self.cursor = cursor;
         }
@@ -643,8 +679,10 @@ impl Worker {
             self.store.remove(seq);
             return;
         }
+        // Its pages were just read, so this costs little now.
+        map_names(base);
         // Without a persistent change stream nobody knows what happened since the last run.
-        self.due = self.cursor.is_none();
+        self.due = self.outdated || self.cursor.is_none();
     }
 
     fn command(&mut self, c: Command) {
@@ -663,6 +701,7 @@ impl Worker {
             Command::ScanWith(f) => self.replacement = Some(f),
             Command::Rules(r) => {
                 if r.hash != self.rules.hash {
+                    smart::install(r.policy.clone());
                     (self.rules, self.due) = (r, true);
                 }
             }
@@ -720,7 +759,7 @@ impl Worker {
             .state
             .read()
             .clone()
-            .filter(|st| own_scan && !self.full && st.rules.hash == self.rules.hash);
+            .filter(|st| own_scan && !self.full && !self.outdated && st.rules.hash == self.rules.hash);
         self.checking = indexed.is_some();
         self.set(VolumeState::Scanning);
         let progress = |n: u64| {
@@ -757,20 +796,24 @@ impl Worker {
                 if let Err(e) = self.write(entries, outcome.cursor) {
                     return self.after_failed_scan(Some(e), own_scan, &token);
                 }
-                self.full = false;
+                (self.full, self.due) = (false, false);
             }
             Scanned::Diff(diff) => {
-                let changed = diff.apply(&volume.state);
+                let mut reopened = Vec::new();
+                let changed = diff.apply(&volume.state, &mut reopened);
                 if changed {
                     let generation = self.generations.fetch_add(1, Relaxed);
                     self.change(|st| st.generation = generation);
                 }
                 self.dirty |= changed || outcome.cursor != self.saved;
                 self.cursor = outcome.cursor;
+                // Listing may be cut short by a command, which asks for a scan again.
+                self.due = false;
+                self.fill_new_folders(reopened);
                 self.save_delta();
             }
         }
-        (self.due, self.rescan_at, self.scanned_at) = (false, None, Some(Instant::now()));
+        (self.rescan_at, self.scanned_at) = (None, Some(Instant::now()));
         {
             let mut s = volume.status.lock();
             (s.last_scan, s.skipped) = (Some(started.elapsed()), outcome.skipped);
@@ -825,11 +868,15 @@ impl Worker {
             entries.write(&path, &meta, &self.rules, self.volume.info.is_drive()).inspect_err(|_| {
                 let _ = std::fs::remove_file(&path);
             })?;
-        let state = self.new_state(Arc::new(base));
+        let state = self.new_state(Arc::new(base), self.rules.clone());
+        let base = state.base.clone();
         self.publish(state);
+        // The pages are still warm from writing it.
+        map_names(base);
         self.store.remove_delta(self.seq);
         (self.seq, self.next_seq) = (seq, seq.wrapping_add(1).max(1));
         (self.cursor, self.saved, self.saved_size, self.dirty) = (cursor, cursor, 0, false);
+        self.outdated = false;
         Ok(())
     }
 
@@ -871,7 +918,8 @@ impl Worker {
                     let node = st.current(node)?;
                     let r = RecordRef { generation: st.generation, slot: self.volume.slot, index: node };
                     let h = hit(st, &v, r, st.rel_path(&v, node)?);
-                    (!st.has_children(&v, node)).then_some((h.path_wide, h.id.file))
+                    let closed = st.meta(&v, node).flags & search_core::flags::CLOSED != 0;
+                    (!closed && !st.has_children(&v, node)).then_some((h.path_wide, h.id.file))
                 })
             };
             let Some((path, id)) = known else { continue };
@@ -887,6 +935,26 @@ impl Worker {
             for batch in found.0.chunks(APPLY_BATCH) {
                 self.change(|st| batch.iter().cloned().for_each(|c| st.apply(c, &mut Vec::new())));
             }
+            if self.rules.smart() {
+                self.find_packages(&found.0);
+            }
+        }
+    }
+
+    /// A folder that was listed may be a program package, or hold some.
+    fn find_packages(&mut self, found: &[Change]) {
+        let mut folders: HashMap<u64, Census> = HashMap::new();
+        for c in found {
+            if let Change::Upsert(e) = c {
+                if e.flags & search_core::flags::DIR == 0 {
+                    let mut name = Vec::new();
+                    text::wide_to_wtf8(&e.name, &mut name);
+                    folders.entry(e.parent).or_default().add(&name);
+                }
+            }
+        }
+        for (id, _) in folders.into_iter().filter(|(_, c)| c.is_package()) {
+            self.change(|st| st.package_folder(id));
         }
     }
 

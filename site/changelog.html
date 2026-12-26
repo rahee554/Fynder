@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changelog: Fynder</title>
+<meta name="description" content="What changed in each Fynder version, newest first, with the unreleased changes that are not in a download yet.">
+<link rel="canonical" href="https://rahee554.github.io/Fynder/changelog.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Fynder">
+<meta property="og:title" content="Changelog: Fynder">
+<meta property="og:description" content="What changed in each Fynder version, newest first, with the unreleased changes that are not in a download yet.">
+<meta property="og:url" content="https://rahee554.github.io/Fynder/changelog.html">
+<meta property="og:image" content="https://rahee554.github.io/Fynder/img/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Fynder. Type a few letters. Open the file.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#1f5ae0" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b3b9b" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="preload" href="fonts/outfit-semibold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<div class="field">
+  <header class="top wrap">
+    <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="153" height="40" alt=""></a>
+    <nav aria-label="Main">
+      <a href="features.html">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contribute.html">Contribute</a>
+      <a href="changelog.html" aria-current="page">Changelog</a>
+      <a href="https://github.com/rahee554/Fynder">GitHub</a>
+    </nav>
+  </header>
+  <div class="title wrap"><h1>Changelog</h1><p>What changed in each version, newest first. Unreleased changes are not in a download yet.</p></div>
+</div>
+
+<main id="main">
+<div class="wrap doc">
+<nav class="toc" aria-labelledby="toc-h"><h2 id="toc-h">On this page</h2><ul>
+<li><a href="#unreleased">Unreleased</a>
+<ul><li><a href="#unreleased-added">Added</a></li><li><a href="#unreleased-changed">Changed</a></li><li><a href="#unreleased-fixed">Fixed</a></li></ul></li>
+<li><a href="#v0.2.0">0.2.0, 2026-12-25</a></li>
+<li><a href="#v0.1.0">0.1.0, 2026-12-25</a></li>
+</ul></nav>
+<div class="log">
+<section class="release next" id="unreleased" aria-labelledby="unreleased-h">
+<div class="rel"><h2 id="unreleased-h">Unreleased</h2> <span class="tag">Not in a download yet</span></div>
+<p class="sum">These changes are made but not in a release. They come with the next version. <a href="https://github.com/rahee554/Fynder/compare/v0.2.0...HEAD">See them on GitHub</a>.</p>
+<div class="new">
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-indexing-dark.png"><img src="img/shots/settings-indexing-light.png" width="820" height="820" alt="The Indexing page: drive C: is off with the note Only personal folders, the other drives are on." loading="lazy" decoding="async"></picture><figcaption>You choose what is indexed.</figcaption></figure>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/deep-search-dates-dark.png"><img src="img/shots/deep-search-dates-light.png" width="960" height="620" alt="The deep search window with the Modified list open: any time, last 24 hours, 7 days, 30 days, last year." loading="lazy" decoding="async"></picture><figcaption>Deep search by date.</figcaption></figure>
+</div>
+<div class="group added" id="unreleased-added">
+<h3>Added</h3>
+<ul>
+<li><h4>Drives</h4><p>Typing a drive (<code>E:</code>) shows the drive itself first, with a drive icon and its free space. Enter opens it. Tab searches inside it: the search field then names the drive (“Data (E:)”) with its icon. Results from the other drives follow under “Everywhere else”.</p></li>
+<li><h4>Esc steps back</h4><p>First it clears the text, then it leaves the drive or folder you search in, and only then it closes the window. In the Explorer bar too, Esc leaves a drive or folder chosen with Tab before it closes the bar.</p></li>
+<li><h4>More filter names</h4><p><code>image:</code> finds pictures, as <code>pic:</code> does; also <code>images:</code>, <code>img:</code>, <code>photo:</code>, <code>videos:</code>, <code>music:</code>, <code>document:</code>, <code>documents:</code> and <code>docs:</code>. A filter with nothing behind it, such as <code>video:</code>, lists the newest files first.</p></li>
+<li><h4>Actions for folders</h4><p>Open in new window (Shift+Enter), Open in VS Code (only if VS Code is installed; for text and code files too), Open terminal here (Ctrl+T), Copy path (Ctrl+Shift+C), Rename (F2). A right click on a result shows them all.</p></li>
+<li><h4>Commands in a folder</h4><p>Commands work in the folder you search in: Tab into a folder, type <code>cmd</code>, <code>terminal</code>, <code>powershell</code> or <code>mkdir name</code>, press Enter.</p></li>
+<li><h4>Typing errors</h4><p>When no name has all your words, Fynder looks for names with one wrong, missing, extra or swapped letter, or with only some of the words. <code>rsut projects</code> finds Rust Projects. They are listed under “Similar names”, apps too.</p></li>
+<li><h4>Hidden files on request</h4><p><code>hidden:</code> searches only hidden files and what is inside hidden folders.</p></li>
+<li><h4>Personal folders</h4><p>Downloads, Desktop, Documents, Pictures, Music and Videos are indexed on their own, wherever Windows keeps them, also if their drive is off. Each has a switch in Settings &gt; Indexing.</p></li>
+<li><h4>Folders you open</h4><p>Folders you stay in while browsing with Explorer are indexed in the background if they are not in the index yet: up to 16, on built-in drives, never Windows, program or hidden folders. Settings &gt; Indexing lists them and has the switch “Index folders I open”. It is off while the history is off.</p></li>
+<li><h4>Folders outside the index</h4><p>In a folder on a built-in drive that is not indexed, the Explorer bar still finds the files you see: it reads that one folder directly.</p></li>
+<li><h4>Search by date</h4><p>Deep search has a “Modified” filter (Ctrl+M): the last 24 hours, 7 days, 30 days or year.</p></li>
+<li><h4>A fuller About page</h4><p>It shows What’s new, the size of the index, memory in use, the time of a typical search, and credits.</p></li>
+<li><h4>Changelog online</h4><p>This changelog is also a page on the website.</p></li>
+</ul>
+</div>
+<div class="group changed" id="unreleased-changed">
+<h3>Changed</h3>
+<ul>
+<li><h4>Drive C: is off</h4><p>Drive C: is no longer indexed by default, only the personal folders on it. The first index is faster and smaller. Settings &gt; Indexing turns C: on, and an earlier choice of yours stays. Whoever has not touched the switch for C: gets this with the update, and the old index of C: is deleted. When nothing is found, Fynder says which drive it does not search.</p></li>
+<li><h4>Skip clutter</h4><p>Folders full of generated files, such as <code>node_modules</code>, <code>.git</code>, <code>__pycache__</code> or the <code>target</code> folder of a Rust project, are found by their name, but what is in them is not indexed. In program folders, libraries such as DLL files are left out. A folder of your own that only happens to be called <code>target</code> or <code>bin</code> is indexed as before. Settings &gt; Indexing turns this off.</p></li>
+<li><h4>Hidden folders</h4><p>They appear by their name, but what is inside them no longer mixes with other results. If no other name has your words, it is shown under “Found in hidden folders”. Inside a hidden folder that you opened, search works as anywhere else. Settings &gt; Search &gt; “Always show hidden and system files” lists everything.</p></li>
+<li><h4>Faster while you type</h4><p>A small map of the names in memory lets Fynder skip most of the index. The bar shows what is in the open folder first and adds the other places when they are ready.</p></li>
+<li><h4>One new scan</h4><p>After this update each drive is read once more in the background, because the index holds less now. Search works with the old index until the new one is ready.</p></li>
+<li><h4>Video and picture types</h4><p><code>video:</code> no longer lists <code>.ts</code> files, which are mostly TypeScript. <code>pic:</code> includes CorelDRAW <code>.cdr</code> files.</p></li>
+</ul>
+</div>
+<div class="group fixed" id="unreleased-fixed">
+<h3>Fixed</h3>
+<ul>
+<li><h4>The right folder first</h4><p>A folder or file with all the words of the search in its name comes before names that have only one of them and lie in a folder with the other. <code>Rust Projects</code> finds the folder Rust Projects first.</p></li>
+<li><h4>The open folder first</h4><p>When you type in Explorer, items directly in the open folder come before items deeper down.</p></li>
+<li><h4>About page in dark contrast</h4><p>The version under the Slint logo was black on black in a dark contrast theme.</p></li>
+</ul>
+</div>
+</section>
+
+<section class="release" id="v0.2.0" aria-labelledby="v0.2.0-h">
+<div class="rel"><h2 id="v0.2.0-h">0.2.0</h2> <time class="date" datetime="2026-12-25">2026-12-25</time></div>
+<p class="sum">Fynder now updates itself. Whoever has 0.1.0 installs this version by hand once; later versions come by themselves. <a href="https://github.com/rahee554/Fynder/releases/tag/v0.2.0">Release page on GitHub</a></p>
+<div class="group added" id="v0.2.0-added">
+<h3>Added</h3>
+<ul>
+<li><p>Chinese names are found by their Pinyin: <code>beijing</code>, <code>bj</code> and <code>beij</code> find 北京.</p></li>
+<li><p>An editor for your own search filters, such as <code>src:</code> for <code>rs;toml</code>, in Settings &gt; Search.</p></li>
+<li><p>Places (Ctrl+B): favorite folders, drives with their free space, and recent folders in one list. Enter takes the Explorer window or file dialog there, Tab searches in it, and a letter picks a drive.</p></li>
+<li><p>Ctrl+D adds a result to the favorites or removes it. Alt+Up and Alt+Down change their order.</p></li>
+<li><p>Fynder updates itself: once a day it asks the project’s website for a new version, downloads and checks it, and installs it. Settings &gt; About turns that off. A copy for all users offers “Update now”, because Windows asks for permission.</p></li>
+</ul>
+</div>
+<div class="group changed" id="v0.2.0-changed">
+<h3>Changed</h3>
+<ul>
+<li><p>Setup installs for you, into <code>%LOCALAPPDATA%\Programs\Fynder</code>, without an administrator prompt. “For all users” in its first dialog installs to <code>C:\Program Files\Fynder</code>, which the turbo scan needs. A copy that is already there stays there.</p></li>
+</ul>
+</div>
+<div class="group fixed" id="v0.2.0-fixed">
+<h3>Fixed</h3>
+<ul>
+<li><p>Deep search: the button of a filter with one letter, such as <code>c:</code>, filters instead of doing nothing, and the chosen filter stays when another one is removed.</p></li>
+<li><p>A file icon that Windows does not give at the first try is asked for again.</p></li>
+</ul>
+</div>
+</section>
+
+<section class="release" id="v0.1.0" aria-labelledby="v0.1.0-h">
+<div class="rel"><h2 id="v0.1.0-h">0.1.0</h2> <time class="date" datetime="2026-12-25">2026-12-25</time></div>
+<p class="sum">The first public version. It is a preview: the main features work, and reports from real machines are welcome. <a href="https://github.com/rahee554/Fynder/releases/tag/v0.1.0">Release page on GitHub</a></p>
+<div class="group">
+<h3>Search</h3>
+<ul>
+<li><p>Launcher with two taps of Ctrl: files, folders, apps, commands, web searches, sums and units in one list.</p></li>
+<li><p>Type in a File Explorer window, on the desktop or in an open or save dialog, and results appear in the corner of that window: this folder first, then this drive, then all others.</p></li>
+<li><p>Deep search window with a sortable table, filters, preview, multiple selection and saved searches.</p></li>
+<li><p>First letters (<code>qrep</code> for “Quarterly report”), a left out letter, phrases, exclusions, <code>ext:</code>, <code>size:</code>, <code>modified:</code>, file kinds, a drive or a folder as the scope.</p></li>
+<li><p>Files you opened and folders you visited rank higher. One switch turns that off and clears it.</p></li>
+</ul>
+</div>
+<div class="group">
+<h3>Working with results</h3>
+<ul>
+<li><p>Enter opens, Ctrl+Enter shows the file in its folder, Ctrl+1 to 9 opens a result directly.</p></li>
+<li><p>Actions: open with, copy file or path, rename, terminal here, recycle, run as administrator, properties, the Windows menu, and your own commands.</p></li>
+<li><p>Quick Switch: Ctrl+G takes an open or save dialog to the folder that is open in Explorer.</p></li>
+<li><p>Preview of pictures, text files and folder contents.</p></li>
+</ul>
+</div>
+<div class="group">
+<h3>Index</h3>
+<ul>
+<li><p>Every drive is indexed once, without administrator rights. After that Fynder follows the changes from the NTFS change journal; drives without a journal are compared with the index at the start.</p></li>
+<li><p>Optional faster first index that asks for administrator rights once. No service is installed.</p></li>
+<li><p>NTFS, exFAT and FAT drives, folders you choose and network shares; exclusions by path or name.</p></li>
+</ul>
+</div>
+<div class="group">
+<h3>Program</h3>
+<ul>
+<li><p>Light and dark theme, Windows contrast themes, accent colour, text size, any monitor scale.</p></li>
+<li><p>Tray icon with menu, settings window, optional desktop search box, start with Windows.</p></li>
+<li><p>Installer for <code>C:\Program Files\Fynder</code> with start with Windows, shortcuts and an uninstaller, and a portable zip.</p></li>
+<li><p>No account, no telemetry, no network access of its own.</p></li>
+</ul>
+</div>
+<div class="group">
+<h3>Known limits</h3>
+<ul>
+<li><p>The files are not code signed, so Windows SmartScreen may ask before the first start.</p></li>
+<li><p>Only File Explorer and the standard file dialogs are supported, not other file managers.</p></li>
+<li><p>The interface is in English only.</p></li>
+<li><p>What is still missing compared with similar programs is listed in <a href="https://github.com/rahee554/Fynder/blob/main/docs/PARITY.md">docs/PARITY.md</a>.</p></li>
+</ul>
+</div>
+</section>
+</div>
+</div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-row">
+      <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="153" height="40" alt=""></a>
+      <nav aria-label="Footer">
+      <a href="features.html">Features</a>
+      <a href="docs.html">Docs</a>
+      <a href="privacy.html">Privacy</a>
+      <a href="faq.html">FAQ</a>
+      <a href="contribute.html">Contribute</a>
+      <a href="changelog.html">Changelog</a>
+        <a href="https://github.com/rahee554/Fynder">GitHub</a>
+        <a href="https://github.com/rahee554/Fynder/releases">Releases</a>
+        <a href="https://github.com/rahee554/Fynder/issues">Issues</a>
+      </nav>
+    </div>
+    <p>Free and open source under the <a href="https://github.com/rahee554/Fynder/blob/main/LICENSE">MIT licence</a>. The interface is made with <a href="https://slint.dev">Slint</a>. Headings are set in Outfit, under the <a href="fonts/OFL.txt">SIL Open Font License</a>.</p>
+    <p>Fynder is an independent project, not affiliated with Listary or voidtools. Windows is a trademark of Microsoft.</p>
+  </div>
+</footer>
+</body>
+</html>

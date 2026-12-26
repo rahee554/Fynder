@@ -9,19 +9,31 @@ use crate::rules::{self, BIAS_SCALE};
 use crate::state::State;
 use memchr::memmem::Finder;
 use rayon::prelude::*;
-use search_core::matcher::{self, Needle, TIER_SUBSTR};
+use search_core::matcher::{self, Needle, TIER_SUBSTR, TIER_WORD};
 use search_core::{flags, kinds, pinyin, CancelToken, Query, RecordRef, StableId, TermKind};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 /// Records per unit of parallel work: about 1.5 MB of names.
 const CHUNK: u32 = 64 * 1024;
 /// Terms beyond this number are ignored (they are tracked in a 32-bit set).
 const MAX_TERMS: usize = 24;
-/// Taken off for every term that only matches a parent folder.
-const PARENT_MATCH_PENALTY: i32 = 1_200;
+/// Taken off for every further term that only matches a parent folder.
+const PARENT_MATCH_PENALTY: i32 = 300;
+/// Added to a quarter of the score when a term only matches a parent folder.
+const PARENT_MATCH_BASE: i32 = 1_200;
+/// For what lies directly in the folder that is searched: it is in sight there, so it goes before
+/// everything deeper down. More than the distance between any two match tiers.
+pub const NEAR_BONUS: i32 = 7_000;
+/// Minutes that one point of a place weighs in a list by date: junk folders fall back by months.
+const PLACE_MINUTES: i32 = 144;
 const DIR_BONUS: i32 = 60;
+/// For similar names with the words in the order they were typed.
+const ORDER_BONUS: i32 = 600;
+/// Puts typing errors in a single word below the names it may abbreviate.
+const SINGLE_TYPO_PENALTY: i32 = 3_000;
 /// Fuzzy matching runs only when a query finds fewer exact-substring results than this.
 const FUZZY_BELOW: usize = 24;
 /// Longest parent chain that is followed.
@@ -49,7 +61,13 @@ pub struct SearchOptions {
     /// Restrict the search to these items (`recent:`, `fav:`).
     pub only: Option<Vec<StableId>>,
     pub fuzzy: bool,
-    pub include_hidden: bool,
+    pub hidden: Hidden,
+    /// When nothing matches, look among the hidden items that `hidden` left out.
+    pub hidden_last: bool,
+    /// Without a text: the newest first. For `Relevance` only.
+    pub newest: bool,
+    /// When nothing matches, look for similar names: one letter off, or only some of the words.
+    pub loose: bool,
 }
 
 impl Default for SearchOptions {
@@ -61,9 +79,23 @@ impl Default for SearchOptions {
             boosts: Vec::new(),
             only: None,
             fuzzy: true,
-            include_hidden: true,
+            hidden: Hidden::All,
+            hidden_last: false,
+            newest: false,
+            loose: false,
         }
     }
+}
+
+/// What a search does with hidden items. A folder that the search is limited to counts as open: what
+/// is in it is not hidden by the folder itself or those above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hidden {
+    All,
+    /// Hidden folders by their name, but neither hidden files nor anything inside a hidden folder.
+    Folders,
+    /// Only hidden items and what is inside hidden folders.
+    Only,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,12 +110,20 @@ pub(crate) struct Target<'a> {
     pub state: &'a State,
     /// Original node numbers of the folders to search below; `[0]` for everything.
     pub dirs: Vec<u32>,
+    /// The folder the user searches in (original node), see [`NEAR_BONUS`].
+    pub near: Option<u32>,
 }
 
 #[derive(Default)]
 pub(crate) struct Found {
     pub hits: Vec<Ranked>,
     pub total: usize,
+    /// Nothing matched; these names are only similar.
+    pub loose: bool,
+    /// Only hidden items matched, see `SearchOptions::hidden_last`.
+    pub hidden: bool,
+    /// Hidden items with the words in their names, while `hits` are only abbreviations.
+    pub aside: Vec<Ranked>,
 }
 
 enum Kind {
@@ -157,7 +197,12 @@ struct Plan<'q> {
     negatives: Vec<CTerm>,
     exts: Vec<Vec<u8>>,
     not_exts: Vec<Vec<u8>>,
-    include_hidden: bool,
+    hidden: Hidden,
+    /// Something matched but was left out as hidden.
+    left_out: AtomicBool,
+    newest: bool,
+    /// Several plain or quoted terms, which may stand side by side in a name.
+    run: bool,
     /// Union of the masks of all terms, for the fuzzy pass.
     mask: u32,
 }
@@ -259,6 +304,8 @@ struct Best {
     floor: i32,
     items: Vec<Ranked>,
     total: usize,
+    /// How many matched without an abbreviation. Set by [`everywhere`].
+    literal: usize,
 }
 
 fn better(a: &Ranked, b: &Ranked) -> Ordering {
@@ -268,7 +315,7 @@ fn better(a: &Ranked, b: &Ranked) -> Ordering {
 
 impl Best {
     fn new(cap: usize) -> Best {
-        Best { cap: cap.max(1), floor: i32::MIN, items: Vec::new(), total: 0 }
+        Best { cap: cap.max(1), floor: i32::MIN, items: Vec::new(), total: 0, literal: 0 }
     }
     #[inline]
     fn push(&mut self, record: RecordRef, score: i32) {
@@ -288,6 +335,26 @@ impl Best {
             self.items.truncate(self.cap);
         }
     }
+    /// Like `merge`, for results that may have records in common: the better score counts.
+    fn join(mut self, other: Best) -> Best {
+        let mut at: HashMap<RecordRef, usize> =
+            self.items.iter().enumerate().map(|(i, r)| (r.record, i)).collect();
+        self.total += other.total;
+        for r in other.items {
+            match at.get(&r.record) {
+                Some(&i) => {
+                    self.items[i].score = self.items[i].score.max(r.score);
+                    self.total -= 1;
+                }
+                None => {
+                    at.insert(r.record, self.items.len());
+                    self.items.push(r);
+                }
+            }
+        }
+        self.cut();
+        self
+    }
     fn merge(mut self, other: Best) -> Best {
         self.total += other.total;
         self.items.extend(other.items);
@@ -302,6 +369,8 @@ struct Eval<'a> {
     vol: &'a Volume<'a>,
     /// Direct-mapped: original folder number -> terms found in the names on its path, or `GONE`.
     parents: Vec<(u32, u32)>,
+    /// Direct-mapped: original folder number -> is it, or a folder above it, hidden?
+    buried: Vec<(u32, bool)>,
 }
 
 const GONE: u32 = u32::MAX;
@@ -309,7 +378,7 @@ const PARENT_CACHE: usize = 1024;
 
 impl<'a> Eval<'a> {
     fn new(plan: &'a Plan<'a>, vol: &'a Volume<'a>) -> Self {
-        Eval { plan, vol, parents: Vec::new() }
+        Eval { plan, vol, parents: Vec::new(), buried: Vec::new() }
     }
 
     /// Everything except the terms: liveness, type, extension, size, date, exclusions.
@@ -327,9 +396,6 @@ impl<'a> Eval<'a> {
         };
         let is_dir = flags & flags::DIR != 0;
         if f.dirs.is_some_and(|d| d != is_dir) {
-            return false;
-        }
-        if !self.plan.include_hidden && flags & (flags::HIDDEN | flags::SYSTEM) != 0 {
             return false;
         }
         if !vol.ext.is_empty() {
@@ -363,12 +429,55 @@ impl<'a> Eval<'a> {
         self.plan.negatives.iter().all(|n| n.find(folded).is_none())
     }
 
+    /// Whether `Plan::hidden` lets a record through. For records that match otherwise: this looks at
+    /// the folders above.
+    fn visible(&mut self, node: u32) -> bool {
+        if self.plan.hidden == Hidden::All {
+            return true;
+        }
+        let vol = self.vol;
+        let flags = vol.st.meta(&vol.v, node).flags;
+        let own = flags & (flags::HIDDEN | flags::SYSTEM) != 0;
+        let inside = self.is_buried(vol.st.parent(&vol.v, node), 0);
+        if self.plan.hidden == Hidden::Only {
+            return own || inside;
+        }
+        let folder = flags & flags::DIR != 0 && flags & flags::SYSTEM == 0;
+        let shown = !inside && (!own || folder);
+        if !shown {
+            self.plan.left_out.store(true, AtomicOrdering::Relaxed);
+        }
+        shown
+    }
+
+    fn is_buried(&mut self, dir: u32, depth: usize) -> bool {
+        if dir == 0 || self.vol.target.dirs.contains(&dir) || depth >= MAX_DEPTH {
+            return false;
+        }
+        if self.buried.is_empty() {
+            self.buried = vec![(NONE, false); PARENT_CACHE];
+        }
+        let at = dir as usize % PARENT_CACHE;
+        if self.buried[at].0 == dir {
+            return self.buried[at].1;
+        }
+        let vol = self.vol;
+        let buried = vol.st.current(dir).is_some_and(|cur| {
+            vol.st.meta(&vol.v, cur).flags & flags::HIDDEN != 0
+                || self.is_buried(vol.st.parent(&vol.v, cur), depth + 1)
+        });
+        self.buried[at] = (dir, buried);
+        buried
+    }
+
     /// Ranking share of the place and kind of a record.
     fn place(&self, node: u32) -> i32 {
         let vol = self.vol;
         let flags = vol.st.meta(&vol.v, node).flags;
         let dir = if flags & flags::DIR != 0 { DIR_BONUS } else { 0 };
-        vol.st.bias(&vol.v, node) as i32 * BIAS_SCALE + dir - rules::flag_penalty(flags)
+        let near = vol.target.near.is_some_and(|n| n == vol.st.parent(&vol.v, node));
+        let near = if near { NEAR_BONUS } else { 0 };
+        vol.st.bias(&vol.v, node) as i32 * BIAS_SCALE + dir + near - rules::flag_penalty(flags)
     }
 
     /// Terms contained in the names on the path from this folder up to the root.
@@ -439,6 +548,14 @@ impl<'a> Eval<'a> {
         }
         let (plan, vol) = (self.plan, self.vol);
         if plan.terms.is_empty() {
+            if !self.visible(node) {
+                return None;
+            }
+            if plan.newest {
+                let changed = unpack_time(vol.st.meta(&vol.v, node).modified).unwrap_or(0);
+                let minutes = (changed / 60).clamp(0, i64::from(i32::MAX / 2)) as i32;
+                return Some(minutes + self.place(node) * PLACE_MINUTES);
+            }
             return Some(TIER_SUBSTR + self.place(node));
         }
         let orig = vol.st.name(&vol.v, node);
@@ -480,8 +597,15 @@ impl<'a> Eval<'a> {
                 return None;
             }
         }
-        let penalty = missing.count_ones() as i32 * PARENT_MATCH_PENALTY;
-        Some(min + (sum / named - min) / 16 - penalty + self.place(node))
+        let mut score = min + (sum / named - min) / 16;
+        if missing != 0 {
+            // Below every name that has all the words, but still in the order of the tiers.
+            score = score / 4 + PARENT_MATCH_BASE - (missing.count_ones() as i32 - 1) * PARENT_MATCH_PENALTY;
+        } else if plan.run {
+            let run = matcher::score_run(folded, orig, plan.terms.iter().map(|t| &t.needle));
+            score = score.max(run.unwrap_or(0));
+        }
+        self.visible(node).then(|| score + self.place(node))
     }
 
     /// Like `score`, but plain terms may also match as abbreviations; `None` when no term needs that,
@@ -503,15 +627,78 @@ impl<'a> Eval<'a> {
             min = min.min(s);
             sum += s;
         }
-        if !used || !self.passes(node, folded) || self.score(node, folded, None).is_some() {
+        if !used
+            || !self.passes(node, folded)
+            || self.score(node, folded, None).is_some()
+            || !self.visible(node)
+        {
             return None;
         }
         Some(min + (sum / self.plan.terms.len() as i32 - min) / 16 + self.place(node))
     }
 
+    /// For a search that found nothing: terms may be one letter off. `all`: every term has to be
+    /// there somehow, otherwise most of them are enough.
+    fn score_loose(&mut self, node: u32, folded: &[u8], mask: u32, all: bool) -> Option<i32> {
+        let (plan, vol) = (self.plan, self.vol);
+        let orig = vol.st.name(&vol.v, node);
+        // `solid`: words long enough to say something on their own.
+        let (mut sum, mut found, mut solid, mut above) = (0, 0i32, 0, None);
+        let (mut last, mut in_order) = (None, true);
+        for t in &plan.terms {
+            let contained = (t.needle.mask & !mask == 0).then(|| t.find(folded)).flatten();
+            let own = match contained {
+                Some(pos) => Some((pos, t.score(folded, orig, pos))),
+                None if matches!(t.kind, Kind::Contiguous { fuzzy: true }) => {
+                    matcher::score_typo(folded, orig, mask, &t.needle)
+                }
+                None => None,
+            };
+            match own {
+                Some((pos, s)) => {
+                    sum += s;
+                    found += 1;
+                    in_order &= last < Some(pos);
+                    last = Some(pos);
+                    solid += usize::from(t.needle.text.len() > 2);
+                }
+                None if all => {
+                    let bits = *above.get_or_insert_with(|| {
+                        // Only for names that have something themselves: most have nothing.
+                        self.parent_terms(vol.st.parent(&vol.v, node), 0)
+                    });
+                    let k = plan.terms.iter().position(|x| std::ptr::eq(x, t))?;
+                    if bits == GONE || bits & 1 << k == 0 {
+                        return None;
+                    }
+                }
+                None => {}
+            }
+        }
+        if solid == 0
+            || 2 * found < plan.terms.len() as i32
+            || !self.passes(node, folded)
+            || !self.visible(node)
+        {
+            return None;
+        }
+        let order = if in_order && found > 1 { ORDER_BONUS } else { 0 };
+        Some(found * 3_000 + sum / (4 * found) + order + self.place(node))
+    }
+
     /// Reports every matching record of `range` whose name contains the text of term `k`.
     /// `dedupe`: the other terms get a scan of their own, see `score`.
     fn scan_term(&mut self, k: usize, dedupe: bool, range: Range<u32>, best: &mut Best) {
+        let plan = self.plan;
+        match self.vol.st.base.name_map() {
+            Some(map) => {
+                map.parts(range, &plan.terms[k].needle.text, |r| self.scan_names(k, dedupe, r, best))
+            }
+            None => self.scan_names(k, dedupe, range, best),
+        }
+    }
+
+    fn scan_names(&mut self, k: usize, dedupe: bool, range: Range<u32>, best: &mut Best) {
         let (v, plan) = (self.vol.v, self.plan);
         let (first, end) = (range.start as usize, range.end as usize);
         let (Some(&from), Some(&to)) = (v.name_off.get(first), v.name_off.get(end)) else { return };
@@ -530,7 +717,7 @@ impl<'a> Eval<'a> {
             rec = record_at(v.name_off, rec, end, pos);
             let (folded, node) = (v.folded(rec), rec as u32);
             let score = if single {
-                self.passes(node, folded).then(|| {
+                (self.passes(node, folded) && self.visible(node)).then(|| {
                     let inside = pos.saturating_sub(v.name_off[rec]) as usize;
                     matcher::score_substring(folded, v.name(rec), inside, &term.needle) + self.place(node)
                 })
@@ -598,6 +785,18 @@ impl<'a> Eval<'a> {
     }
 }
 
+impl Eval<'_> {
+    fn scan_loose(&mut self, all: bool, range: Range<u32>, best: &mut Best) {
+        let vol = self.vol;
+        let Some(masks) = vol.v.mask.get(range.start as usize..range.end as usize) else { return };
+        for (node, &mask) in range.zip(masks) {
+            if let Some(score) = self.score_loose(node, vol.v.folded(node as usize), mask, all) {
+                best.push(vol.record(node), score);
+            }
+        }
+    }
+}
+
 /// The record whose name contains blob offset `pos`, searching forward from `lo` in `[lo, hi)`.
 #[inline]
 fn record_at(off: &[u32], mut lo: usize, hi: usize, pos: u32) -> usize {
@@ -617,6 +816,9 @@ enum Pass {
     All,
     Pinyin,
     Fuzzy,
+    Loose {
+        all: bool,
+    },
 }
 
 /// Runs the query. Volumes that are not in `targets` are not touched at all.
@@ -626,21 +828,79 @@ pub(crate) fn run(targets: &[Target], query: &Query, opts: &SearchOptions, cance
         exts.extend(kinds::APP.iter().map(|e| e.as_bytes().to_vec()));
     }
     let terms: Vec<CTerm> = query.terms.iter().take(MAX_TERMS).map(CTerm::new).collect();
-    let plan = Plan {
+    let mut plan = Plan {
         query,
+        run: terms.len() > 1 && terms.iter().all(|t| t.contiguous() && !t.needle.text.is_empty()),
+        newest: opts.newest && opts.sort == SortKey::Relevance,
         mask: terms.iter().fold(0, |m, t| m | t.needle.mask),
         negatives: query.negatives.iter().take(MAX_TERMS).map(CTerm::new).collect(),
         terms,
         exts,
         not_exts: query.filters.not_exts.iter().map(|e| e.clone().into_bytes()).collect(),
-        include_hidden: opts.include_hidden,
+        hidden: match opts.only {
+            _ if query.filters.hidden => Hidden::Only,
+            // What the user opened or marked himself is shown wherever it is.
+            Some(_) => Hidden::All,
+            None => opts.hidden,
+        },
+        left_out: AtomicBool::new(false),
     };
     let volumes: Vec<Volume> = targets.iter().map(|t| Volume::new(t, &plan)).collect();
     let cap = if opts.sort == SortKey::Relevance { opts.limit } else { usize::MAX };
 
+    let (mut loose, mut hidden, mut aside) = (false, false, Vec::new());
     let best = match &opts.only {
         Some(ids) => listed(&plan, &volumes, ids, opts, cap),
-        None => everywhere(&plan, &volumes, opts, cap, cancel),
+        None => {
+            let mut best = everywhere(&plan, &volumes, opts, cap, cancel);
+            if opts.hidden_last
+                && plan.hidden == Hidden::Folders
+                && best.literal == 0
+                && plan.left_out.load(AtomicOrdering::Relaxed)
+                && !cancel.is_cancelled()
+            {
+                plan.hidden = Hidden::Only;
+                if best.items.is_empty() {
+                    best = everywhere(&plan, &volumes, opts, cap, cancel);
+                    hidden = !best.items.is_empty();
+                } else {
+                    // Some name can nearly always be read as an abbreviation. That does not keep a
+                    // hidden file with this very name from being found.
+                    let literal = SearchOptions { fuzzy: false, ..opts.clone() };
+                    aside = everywhere(&plan, &volumes, &literal, cap, cancel).items;
+                }
+                plan.hidden = Hidden::Folders;
+            }
+            // A quoted phrase is meant literally.
+            let may = opts.loose
+                && opts.sort == SortKey::Relevance
+                && plan.terms.iter().any(|t| matches!(t.kind, Kind::Contiguous { fuzzy: true }))
+                && plan.terms.iter().all(CTerm::contiguous);
+            // In a large index some name can nearly always be read as an abbreviation of the words, or
+            // has one in the middle of another word (`usersUtils`) and the rest in a folder above. Such
+            // hits alone do not keep a typing error from being found.
+            let several = plan.terms.len() > 1;
+            let weak = several
+                && best.total < FUZZY_BELOW
+                && best.items.iter().all(|r| r.score < TIER_WORD / 4 + PARENT_MATCH_BASE);
+            if may && (best.literal == 0 || weak) && !hidden && aside.is_empty() && !cancel.is_cancelled() {
+                let mut similar = scan(&plan, &volumes, &[Pass::Loose { all: true }], false, cap, cancel);
+                let abbreviated = !best.items.is_empty();
+                if abbreviated && !several {
+                    // One word: `qrep` is rather short for something than a wrong `prep`.
+                    similar.items.iter_mut().for_each(|r| r.score -= SINGLE_TYPO_PENALTY);
+                }
+                // The search with typing errors finds the real matches again; those are not similar names.
+                let known: HashSet<RecordRef> = best.items.iter().map(|r| r.record).collect();
+                loose = similar.items.iter().any(|r| !known.contains(&r.record)) && (several || !abbreviated);
+                best = best.join(similar);
+            }
+            if may && several && best.items.is_empty() && !cancel.is_cancelled() {
+                best = scan(&plan, &volumes, &[Pass::Loose { all: false }], false, cap, cancel);
+                loose = !best.items.is_empty();
+            }
+            best
+        }
     };
     if cancel.is_cancelled() {
         return Found::default();
@@ -648,7 +908,9 @@ pub(crate) fn run(targets: &[Target], query: &Query, opts: &SearchOptions, cance
     let Best { items: mut hits, total, .. } = best;
     sort(&volumes, &mut hits, opts);
     hits.truncate(opts.limit);
-    Found { hits, total }
+    sort(&volumes, &mut aside, opts);
+    aside.truncate(opts.limit);
+    Found { hits, total, loose, hidden, aside }
 }
 
 fn everywhere(
@@ -676,6 +938,7 @@ fn everywhere(
         passes.push(Pass::Pinyin);
     }
     let mut best = scan(plan, volumes, &passes, all_contiguous, cap, cancel);
+    let literal = best.total;
 
     let too_few = best.total < FUZZY_BELOW.min(opts.limit);
     let worth_it = |t: &CTerm| matches!(t.kind, Kind::Contiguous { fuzzy: true }) && t.needle.text.len() > 1;
@@ -683,7 +946,9 @@ fn everywhere(
     if fuzzy && !cancel.is_cancelled() {
         best = best.merge(scan(plan, volumes, &[Pass::Fuzzy], false, cap, cancel));
     }
-    boost(plan, volumes, opts, best, fuzzy)
+    best = boost(plan, volumes, opts, best, fuzzy);
+    best.literal = literal;
+    best
 }
 
 fn scan(
@@ -718,6 +983,7 @@ fn scan(
                 Pass::All => eval.scan_all(range.clone(), &mut best),
                 Pass::Pinyin => eval.scan_pinyin(range.clone(), &mut best),
                 Pass::Fuzzy => eval.scan_fuzzy(range.clone(), &mut best),
+                Pass::Loose { all } => eval.scan_loose(all, range.clone(), &mut best),
             }
         }
         best
@@ -729,16 +995,16 @@ fn scan(
         split.fold(|| Best::new(cap), run).reduce(|| Best::new(cap), Best::merge)
     };
     // Changed records one by one: there are few.
-    let fuzzy = matches!(passes, [Pass::Fuzzy]);
     for vol in volumes {
         let mut eval = Eval::new(plan, vol);
         let whole = vol.target.dirs == [0];
         for (s, slot) in vol.st.slots.iter().enumerate().filter(|(_, s)| s.alive) {
             let node = vol.st.n() + s as u32;
-            let score = match fuzzy {
-                true if plan.mask & !slot.mask != 0 => None,
-                true => eval.score_fuzzy(node, slot.folded()),
-                false => eval.score(node, slot.folded(), None),
+            let score = match passes {
+                [Pass::Fuzzy] if plan.mask & !slot.mask != 0 => None,
+                [Pass::Fuzzy] => eval.score_fuzzy(node, slot.folded()),
+                [Pass::Loose { all }] => eval.score_loose(node, slot.folded(), slot.mask, *all),
+                _ => eval.score(node, slot.folded(), None),
             };
             if let Some(score) = score.filter(|_| whole || vol.in_scope(node)) {
                 best.push(vol.record(node), score);

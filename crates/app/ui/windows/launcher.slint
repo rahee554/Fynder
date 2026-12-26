@@ -43,6 +43,7 @@ export component LauncherWindow inherits Window {
     in property <int> max-rows: 8;
     /// `E:` or a folder name. Empty: everywhere.
     in property <string> scope;
+    in property <bool> scope-is-drive;
     in property <Status> status;
     /// The list of places is shown.
     in property <bool> places-open;
@@ -83,6 +84,8 @@ export component LauncherWindow inherits Window {
     callback favorite(index: int);
     /// Alt+Up, Alt+Down: moves a favorite by one row.
     callback move-row(index: int, delta: int);
+    /// F2, Ctrl+T, Ctrl+Shift+C: this action for this row, if it has it.
+    callback shortcut(index: int, id: string);
     callback scope-removed();
     callback open-settings();
     callback open-deep-search();
@@ -145,6 +148,8 @@ export component LauncherWindow inherits Window {
         if (e.text == Key.Escape) {
             if (root.preview-open) { root.preview-open = false; }
             else if (field.text != "") { field.clear(); }
+            // One step back: from the chosen folder or drive to everything.
+            else if (root.scope != "" && !root.places-open) { root.scope-removed(); }
             else { root.dismissed(); }
             return accept;
         }
@@ -156,6 +161,12 @@ export component LauncherWindow inherits Window {
         }
         if (e.modifiers.alt && !e.modifiers.control && (e.text == Key.UpArrow || e.text == Key.DownArrow)) {
             if (rows.length > 0) { root.move-row(list.selected, e.text == Key.UpArrow ? -1 : 1); }
+            return accept;
+        }
+        if (e.text == Key.F2) { if (rows.length > 0) { root.shortcut(list.selected, "rename"); } return accept; }
+        if (Nav.ctrl(e, "t")) { if (rows.length > 0) { root.shortcut(list.selected, "terminal"); } return accept; }
+        if (e.modifiers.control && e.modifiers.shift && !e.modifiers.alt && e.text.to-lowercase() == "c") {
+            if (rows.length > 0) { root.shortcut(list.selected, "copy-path"); }
             return accept;
         }
         if (Nav.step(e, root.max-rows) != 0) { select-by(Nav.step(e, root.max-rows)); return accept; }
@@ -173,7 +184,7 @@ export component LauncherWindow inherits Window {
             return accept;
         }
         if (e.text == Key.Tab || e.text == Key.Backtab) {
-            if (e.text == Key.Tab && rows.length > 0) { root.complete(list.selected); }
+            if (e.text == Key.Tab) { root.complete(list.selected); }
             return accept;
         }
         if (e.modifiers.alt && !e.modifiers.control && e.text.to-lowercase() == "p") {
@@ -226,7 +237,7 @@ export component LauncherWindow inherits Window {
         }
         if root.scope != "": VerticalLayout {
             alignment: center;
-            ScopeChip { text: root.scope; removed => { root.scope-removed(); field.focus(); } }
+            ScopeChip { text: root.scope; drive: root.scope-is-drive; removed => { root.scope-removed(); field.focus(); } }
         }
         field := QueryField {
             horizontal-stretch: 1;
@@ -301,6 +312,7 @@ export component LauncherWindow inherits Window {
             if root.ctrl-hints && root.can-star: KeyHint { keys: "Ctrl+D"; label: "Favorite"; }
             if root.ctrl-hints: KeyHint { keys: "Ctrl+F"; label: "Deep search"; }
             if !root.ctrl-hints && !root.actions-open && rows.length > 0: KeyHint { keys: "Enter"; label: kind == RowKind.calculator ? "Copy" : kind == RowKind.add ? "Add" : root.goes-there && (kind == RowKind.folder || kind == RowKind.drive) ? "Go" : "Open"; }
+            if !root.ctrl-hints && !root.actions-open && rows.length > 0 && (kind == RowKind.folder || kind == RowKind.drive): KeyHint { keys: "Tab"; label: "Search inside"; }
             if !root.ctrl-hints && !root.actions-open && rows.length > 0: KeyHint { keys: "→"; label: "Actions"; }
             if root.actions-open: KeyHint { keys: "Enter"; label: "Run"; }
             if root.actions-open: KeyHint { keys: "←"; label: "Back"; }

@@ -18,7 +18,6 @@ use windows_platform::update::Installation;
 
 use crate::core::{Core, Notice, Summary};
 use crate::deep::{Deep, View};
-use crate::format;
 use crate::item::{Item, Kind};
 use crate::overlay::{Mode, Overlay, Panel};
 use crate::places;
@@ -213,6 +212,10 @@ macro_rules! callbacks {
         w.on_move_row(move |i, by| call(&|a| a.move_row(&a.$field, i.max(0) as usize, by)));
         let call = with.clone();
         w.on_dismissed(move || call(&|a| a.dismiss(&a.$field, true)));
+        let call = with.clone();
+        w.on_scope_removed(move || call(&|a| a.leave_scope(&a.$field)));
+        let call = with.clone();
+        w.on_shortcut(move |i, id| call(&|a| a.shortcut(&a.$field, i.max(0) as usize, &id)));
         with
     }};
 }
@@ -254,8 +257,6 @@ impl App {
 
         let with = callbacks!(&app, launcher);
         let l = &app.launcher.window;
-        let call = with.clone();
-        l.on_scope_removed(move || call(&|a| a.remove_scope()));
         let call = with.clone();
         l.on_open_settings(move || {
             call(&|a| {
@@ -698,15 +699,6 @@ impl App {
         self.core.change_settings(|s| s.general.launcher_position = place);
     }
 
-    fn remove_scope(&self) {
-        if self.launcher.state.borrow().places.is_some() {
-            return self.toggle_places(&self.launcher);
-        }
-        self.launcher.state.borrow_mut().go_there = false;
-        self.set_scope(&self.launcher, None);
-        self.ask(&self.launcher);
-    }
-
     /// The search goes on in the big window.
     fn launcher_to_deep(&self) {
         let (text, scope) = {
@@ -726,9 +718,12 @@ impl App {
         match surface {
             Surface::Launcher => {
                 let s = self.launcher.state.borrow();
-                let scope = if s.places.is_some() { Some(places::TITLE) } else { s.scope.as_deref() };
+                let scope = s.scope.as_deref().filter(|_| s.places.is_none());
                 let w = &self.launcher.window;
-                w.set_scope(format::folder_name(scope.unwrap_or_default()).into());
+                let title = scope.map(|path| places::title_of(&self.core, path));
+                let title = title.or(s.places.as_ref().map(|_| places::TITLE.into()));
+                w.set_scope(title.unwrap_or_default().into());
+                w.set_scope_is_drive(scope.is_some_and(places::is_drive_path));
                 w.set_places_open(s.places.is_some());
                 w.set_goes_there(s.go_there && s.behind.is_some());
             }
@@ -782,6 +777,7 @@ impl App {
         }
         o.redraw(self);
         o.window.set_folder(Default::default());
+        o.window.set_scoped(false);
         o.window.ready();
         o.window.set_text(text, false);
         let Some(monitor) = window::monitor_rect_for_window(target.top) else { return };
@@ -848,7 +844,13 @@ impl App {
             Some(_) => Some(places::TITLE),
             None => s.scope.as_deref().or(s.folder.as_deref().filter(|_| !desktop)),
         };
-        self.bar.window.set_folder(format::folder_name(folder.unwrap_or_default()).into());
+        let title = match (&s.places, folder) {
+            (None, Some(path)) => places::title_of(&self.core, path),
+            (_, folder) => folder.unwrap_or_default().to_string(),
+        };
+        self.bar.window.set_folder(title.into());
+        self.bar.window.set_scoped(s.scope.is_some() && s.places.is_none());
+        self.bar.window.set_scope_is_drive(s.scope.as_deref().is_some_and(places::is_drive_path));
         self.bar.window.set_places_open(s.places.is_some());
     }
 

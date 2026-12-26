@@ -110,3 +110,48 @@ pub fn provider(info: VolumeInfo, exclusions: Exclusions) -> Box<dyn Provider> {
     }
     Box::new(WalkProvider::new(info, exclusions))
 }
+
+/// A provider whose scans always run as background work, as the checks do: low I/O and CPU priority,
+/// and it waits for the full scans of its disk. Used for folders the user stayed in.
+struct Background(Box<dyn Provider>);
+
+impl Provider for Background {
+    fn info(&self) -> &VolumeInfo {
+        self.0.info()
+    }
+    fn quiet(&mut self, _checking_only: bool) {
+        // The engine tells this for a scan that compares; a first scan is background work too.
+        self.0.quiet(true);
+    }
+    fn scan(
+        &mut self,
+        sink: &mut dyn EntrySink,
+        progress: &dyn Fn(u64),
+        cancel: &CancelToken,
+    ) -> io::Result<ScanOutcome> {
+        self.0.scan(sink, progress, cancel)
+    }
+    fn poll(
+        &mut self,
+        cursor: &mut Cursor,
+        out: &mut Vec<Change>,
+        timeout: Duration,
+        cancel: &CancelToken,
+    ) -> io::Result<PollOutcome> {
+        self.0.poll(cursor, out, timeout, cancel)
+    }
+    fn scan_folder(
+        &mut self,
+        path: &[u16],
+        id: FileId,
+        sink: &mut dyn EntrySink,
+        cancel: &CancelToken,
+    ) -> io::Result<()> {
+        self.0.scan_folder(path, id, sink, cancel)
+    }
+}
+
+/// Wraps `provider` so that its scans run in the background.
+pub fn background(provider: Box<dyn Provider>) -> Box<dyn Provider> {
+    Box::new(Background(provider))
+}

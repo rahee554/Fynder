@@ -46,6 +46,12 @@ pub enum Action {
     Properties,
     OpenTerminal,
     OpenTerminalAdmin,
+    /// A folder in an Explorer window of its own.
+    OpenNewWindow,
+    /// In this program, which gets the path as its only argument. See `editor::vs_code`.
+    OpenIn {
+        program: PathBuf,
+    },
     /// The single target is the folder to create in.
     NewFolder {
         name: String,
@@ -265,6 +271,13 @@ fn run(action: &Action, targets: &[Target], dirs: &[bool], owner: isize) -> Resu
             let dir = if dirs[0] { t.as_path() } else { t.parent().unwrap_or(t) };
             open_terminal(dir, matches!(action, Action::OpenTerminalAdmin), owner)?;
         }
+        Action::OpenNewWindow => {
+            // A verb of Windows itself; where it was removed, the ordinary way still opens the folder.
+            if open_item(&targets[0].path, Some("opennewwindow"), owner).is_err() {
+                open_item(&targets[0].path, None, owner)?;
+            }
+        }
+        Action::OpenIn { program } => open_in(program, &targets[0].path, owner)?,
         Action::NewFolder { name } | Action::NewFile { name } => {
             valid_name(name)?;
             if !dirs[0] {
@@ -693,6 +706,23 @@ fn terminal_command(dir: &Path, admin: bool, wt: Option<PathBuf>, system: &Path)
     let params =
         if admin { format!("/K cd /d \"{}\"", dir.display()).encode_utf16().collect() } else { Vec::new() };
     (system.join("cmd.exe"), params)
+}
+
+fn open_in(program: &Path, path: &Path, owner: isize) -> Result<(), ActionError> {
+    if !program.is_absolute() || !program.is_file() {
+        return Err(ActionError::NotFound(program.into()));
+    }
+    let mut params = cmdline::join_args(&[path.as_os_str()]);
+    params.push(0);
+    // Starts in its own folder, so that nothing beside the opened file is loaded by name.
+    let dir = program.parent().map(wide);
+    let program = wide(program);
+    let mut info = execute_info(owner, None, dir.as_deref());
+    info.lpFile = PCWSTR(program.as_ptr());
+    info.lpParameters = PCWSTR(params.as_ptr());
+    // SAFETY: every string is NUL terminated and outlives the call.
+    unsafe { ShellExecuteExW(&mut info)? };
+    Ok(())
 }
 
 fn open_terminal(dir: &Path, admin: bool, owner: isize) -> Result<(), ActionError> {

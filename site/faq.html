@@ -34,6 +34,7 @@
       <a href="privacy.html">Privacy</a>
       <a href="faq.html" aria-current="page">FAQ</a>
       <a href="contribute.html">Contribute</a>
+      <a href="changelog.html">Changelog</a>
       <a href="https://github.com/rahee554/Fynder">GitHub</a>
     </nav>
   </header>
@@ -73,9 +74,9 @@
 </section>
 <section id="results" aria-labelledby="results-h"><h2 id="results-h">Results and the index</h2>
 <div class="faq">
-<details><summary>A file is missing</summary><ul class="dots"><li>If the bottom line says “Indexing”, wait until it is done.</li><li>Hidden files are left out unless you set <code>search.show_hidden</code>.</li><li>USB and network drives have to be allowed.</li><li>A place at the start limits the search: <code>E:</code> looks at drive E only.</li><li>Type <code>rebuild</code> in the launcher to scan again.</li></ul></details>
+<details><summary>A file is missing</summary><ul class="dots"><li>If the bottom line says “Indexing”, wait until it is done.</li><li>Hidden files, and files in hidden folders, appear only when no other name has your words. Type <code>hidden:</code> before the name to look for them.</li><li>What is inside folders such as <code>node_modules</code> or <code>.git</code> is not indexed. “Skip clutter” in Settings &gt; Indexing turns that off.</li><li>USB and network drives have to be allowed.</li><li>Of drive C:, only your personal folders (Downloads, Desktop, Documents, Pictures, Music, Videos) are indexed by default. Switch C: on in Settings &gt; Indexing to find the rest.</li><li>A place at the start limits the search: <code>E:</code> looks at drive E only.</li><li>Type <code>rebuild</code> in the launcher to scan again.</li></ul></details>
 <details><summary>“E: is not in the index”</summary><p>The drive is a USB or network drive that is not allowed, or it is switched off in the settings. Fynder tells you this instead of searching somewhere else.</p></details>
-<details><summary>The order seems odd</summary><p>Exact names come first, then names that start with your text, then the rest. What you open often and the folders you visit move up. In the Explorer bar, the folder on screen comes first. Turn history off on the Privacy page of the settings to rank without it.</p></details>
+<details><summary>The order seems odd</summary><p>Exact names come first, then names that start with your text, then the rest. A name with all the words of your search comes before one with only some of them. What you open often and the folders you visit move up. In the Explorer bar, the folder on screen comes first. Turn history off on the Privacy page of the settings to rank without it.</p></details>
 <details><summary>How do I start over?</summary><p>Quit Fynder and delete <code>%LOCALAPPDATA%\Fynder</code>. To keep your settings, delete only the <code>index</code> folder in it. The portable version uses its <code>fynder-data</code> folder instead; delete what is in it.</p></details>
 </div>
 </section>
@@ -103,6 +104,7 @@
       <a href="privacy.html">Privacy</a>
       <a href="faq.html">FAQ</a>
       <a href="contribute.html">Contribute</a>
+      <a href="changelog.html">Changelog</a>
         <a href="https://github.com/rahee554/Fynder">GitHub</a>
         <a href="https://github.com/rahee554/Fynder/releases">Releases</a>
         <a href="https://github.com/rahee554/Fynder/issues">Issues</a>

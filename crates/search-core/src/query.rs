@@ -50,6 +50,8 @@ pub struct Filters {
     pub favorite: bool,
     /// `app:`: only launchable applications.
     pub app: bool,
+    /// `hidden:`: only hidden items and what is inside hidden folders.
+    pub hidden: bool,
 }
 
 impl Filters {

@@ -120,9 +120,11 @@ export component QueryField inherits Rectangle {
 /// The active scope (`E:`, a folder), removable by click or Backspace in an empty field.
 export component ScopeChip inherits Rectangle {
     in property <string> text;
+    /// Draws the glyph of a drive in front.
+    in property <bool> drive;
     callback removed();
     height: 28px * Theme.font-scale;
-    width: min(180px, lay.preferred-width);
+    width: min(220px, lay.preferred-width);
     border-radius: Theme.r-small;
     background: Theme.selection;
     accessible-role: button;
@@ -133,6 +135,11 @@ export component ScopeChip inherits Rectangle {
         padding-left: 10px;
         padding-right: 7px;
         spacing: 5px;
+        if root.drive: VerticalLayout {
+            alignment: center;
+            padding-right: 2px;
+            Icon { name: IconName.drive; size: 15px * Theme.font-scale; color: Theme.selection-text; }
+        }
         Text {
             text: root.text;
             color: Theme.selection-text;

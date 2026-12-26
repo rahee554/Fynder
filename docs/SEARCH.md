@@ -23,7 +23,9 @@ Grammar checked against `crates/search-core/src/parser.rs` at 96756b7. Items mar
   - While a path is being typed, its last part is a normal word (`E:\Proj` scopes to `E:\` and searches for `Proj`).
 - **Filters** (`key:value`):
   - Kinds: `folder:` (or `dir:`), `file:`, `doc:`, `pic:`, `video:`, `audio:`, and `ext:` with a list such as `ext:rs;toml`.
-  - Flags: `app:`, `recent:`, `fav:`. They take no value.
+  - Other words for the kinds (`kinds::alias`): `image images img photo photos picture pictures pics` for `pic:`; `videos movie movies` for `video:`; `music song songs sound` for `audio:`; `document documents docs` for `doc:`; `folders files apps`. A custom filter with the same keyword goes first.
+  - A filter with no words lists the newest files first. `.ts` is not a video (TypeScript); `.mts` is.
+  - Flags: `app:`, `recent:`, `fav:`, `hidden:`. They take no value. `hidden:` looks only among hidden items and inside hidden folders (a custom filter with that name goes first).
   - Custom filters: a keyword of the user's own that stands for a list of extensions, for example `src:` for `rs;toml`. See "Custom filters" below.
   - Unknown key: the whole word is searched as a literal name. Nothing widens the scope silently.
   - `size:` takes a bare size (`size:10mb`, about 10 % either way), a comparison (`>`, `<`), an exact value (`=10mb`), a range (`1mb..10mb`) and `empty`. Units: `b`, `kb`, `mb`, `gb`, `tb`. A bare number means megabytes. Reversed range ends are swapped.
@@ -57,6 +59,26 @@ Grammar checked against `crates/search-core/src/parser.rs` at 96756b7. Items mar
 - Negative terms exclude after the search.
 - No regex.
 
+- All words of the query in the name, in order and with only separators between them, count as one term: `rust projects` is an exact match for `Rust Projects` (`score_run`). A record that has one of its words only in a parent folder ranks below all records with every word in the name.
+- Items directly in the searched folder get `NEAR_BONUS` (7000), so what the open Explorer window shows comes before items deeper down.
+- Similar names: only if nothing matches, a second pass allows one wrong, missing, extra or swapped letter at the start of a word (words of 4 bytes or more), or names with only some of the words. They stand under "Similar names". Quoted phrases and exclusions stay strict.
+
+## Hidden folders (owner decision, SF-36)
+- Hidden folders and what is in them are in the index. A search lists a hidden folder by its name, but not hidden files, hidden system folders, or anything inside a hidden folder.
+- If no name has the words, a second pass looks among what was left out; the results stand under "Found in hidden folders", before similar names are tried. Names that only fit as an abbreviation do not stop it: they stay on top, and up to five hidden results follow. The pass also runs for a drive or folder chosen with Tab. The pass runs only if the first one left something out.
+- `hidden:` asks for them directly. `recent:` and `fav:` show items wherever they are.
+- A search inside a hidden folder (opened in Explorer, or chosen with Tab) is an ordinary search.
+- Settings > Search > "Always show hidden and system files" lists everything as before.
+
+## Fast while typing: the name map (SF-31)
+- Per snapshot, in memory only, a Bloom filter of the three-byte pieces of each block of 1024 names (`NameMap` in `crates/index-engine/src/base.rs`), about 1 byte per item. A search reads only blocks that can hold all pieces of a word. It can name a block too many, never one too few; a test compares results with and without it.
+- Built by a thread of its own after the snapshot is loaded or written. Until it is there, searches read all names, as before. The index files are unchanged, so nothing is indexed again for it.
+
+## Results that come in parts (SF-31)
+- After Tab into a drive or folder, the launcher searches there first and shows that; then it searches everything and adds the rest under "Everywhere else".
+- The Explorer bar waits 40 ms for all sections together; if the other drives need longer, "This folder" is shown first. A selection the user made stays on its row.
+- If the open folder is not in the index, its own entries are read directly from disk (fixed drives only, at most 5000 entries and 100 ms).
+
 ## Pinyin (SF-24, after 0.1.0)
 - A plain word with a Latin letter also finds Chinese names by Pinyin (`crates/search-core/src/pinyin.rs`): full syllables (`beijing` finds 北京), first letters (`bj`), both mixed (`beij`, `bjing`), the last syllable possibly half typed. `ü` is typed `v` (`lue` also works for `lüe`). `zh`, `ch` and `sh` are not one first letter inside a word: use `z`, `c`, `s`.
 - The match is one contiguous run of the name; other characters match as written (`bjrep` finds `北京report`). Up to 4 readings per character. Only U+4E00..U+9FFF.
@@ -70,7 +92,6 @@ Grammar checked against `crates/search-core/src/parser.rs` at 96756b7. Items mar
 Parse, then scan the partitions that the scope selects, then score, then return the best hits. What an offline drive or share shows is not verified on Windows. An offline extra folder keeps its index, but is not searchable after a restart until it is back (SF-19 M5).
 
 **Target, not met or not checked:**
-- Top 8 to 12 results shown immediately and incremental display.
 - Snapshots and cancellation by generation ID (cancellation exists in the app's `Searcher`; not checked in depth).
 - Hot cache for query prefixes, folder children and icons, with budgets of 8 MiB each. The SF-19 review found no query or folder-children cache at a5ae8e7; not re-checked since.
 - Stable result IDs across renames.

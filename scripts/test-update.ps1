@@ -158,7 +158,9 @@ function Count-Requests([string]$Name) {
 }
 
 # ---- Fynder -------------------------------------------------------------------------------------------
-# Only a small tree is indexed: a first index of the whole runner takes too long.
+# Only a small tree is indexed: a first index of the whole runner takes too long. The tree is on the
+# system drive, which is not indexed by default, so that drive is switched on, and the personal folders and
+# the folders the user stays in are left out.
 $tree = 'C:\FynderUpdate'
 New-Item -ItemType Directory -Force $tree | Out-Null
 'kept' | Set-Content "$tree\kumquat.txt"
@@ -173,7 +175,7 @@ function New-Data([string]$Path) {
     foreach ($name in 'update', 'index', 'settings.json', 'history.json') {
         if (Test-Path "$Path\$name") { Remove-Item "$Path\$name" -Recurse -Force }
     }
-    $settings = @{ version = 1; index = @{ exclusions = @{ paths = @($others + $marker); names = @() } } }
+    $settings = @{ version = 1; index = @{ system_drive = $true; personal_folders = @{ downloads = $false; desktop = $false; documents = $false; pictures = $false; music = $false; videos = $false }; visited_folders = $false; exclusions = @{ paths = @($others + $marker); names = @() } } }
     [IO.File]::WriteAllText("$Path\settings.json", ($settings | ConvertTo-Json -Depth 5))
 }
 function Get-Processes {

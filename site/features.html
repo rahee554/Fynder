@@ -34,6 +34,7 @@
       <a href="privacy.html">Privacy</a>
       <a href="faq.html">FAQ</a>
       <a href="contribute.html">Contribute</a>
+      <a href="changelog.html">Changelog</a>
       <a href="https://github.com/rahee554/Fynder">GitHub</a>
     </nav>
   </header>
@@ -43,8 +44,8 @@
 <main id="main">
   <section class="wrap feat wide" id="explorer" aria-labelledby="explorer-h">
     <div class="side"><h2 id="explorer-h">Type in Explorer</h2>
-      <p>Click into a folder and type. The bar opens in the bottom-right corner of that window. Matches from this folder and everything below it come first, then this drive, then the others. On the desktop, in This PC and in Home, all drives are searched alike.</p>
-      <p>Enter opens a file. On a folder it takes the same window there. <span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span> shows the item in its folder.</p>
+      <p>Click into a folder and type. The bar opens in the bottom-right corner of that window. Matches from this folder and everything below it come first, then this drive, then the others. On the desktop, in This PC and in Home, all drives are searched alike. Type only <code>E:</code> to see the drive first; Tab searches inside it. Esc steps back, and only then closes the bar.</p>
+      <p>Enter opens a file. On a folder it takes the same window there. A right click on a result shows its actions, such as open in a new window, open in VS Code (if installed), terminal here and rename.</p> <span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span> shows the item in its folder.</p>
       <p>It works on the desktop and in standard open and save dialogs too. In a dialog, Enter puts the file name in, and you still press Open yourself.</p>
     </div>
     <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/explorer-dark.png"><img src="img/shots/explorer-light.png" width="900" height="560" alt="A file manager window with the Fynder bar in its bottom-right corner, listing matches for rep in sections from near to far."></picture><figcaption>The window behind the bar is a drawing. File names in the pictures are made up.</figcaption></figure></div>
@@ -52,7 +53,7 @@
   <section class="wrap feat" id="launcher" aria-labelledby="launcher-h">
     <div class="side"><h2 id="launcher-h">The launcher</h2>
       <p>Tap <span class="keys"><kbd>Ctrl</kbd></span> twice, anywhere. Files, folders, apps, commands, web searches and sums share one list.</p>
-      <p>Part of a name is enough. So are the first letters of its words: <code>qrep</code> finds “Quarterly report”. The letters that matched are marked.</p>
+      <p>Part of a name is enough. So are the first letters of its words: <code>qrep</code> finds “Quarterly report”. The letters that matched are marked. When nothing matches, similar names are listed, with one letter wrong, missing, extra or swapped.</p>
       <p>Before you type, it lists your favorites, recent files, recent folders and apps. <span class="keys"><kbd>Tab</kbd></span> on a folder limits the search to it.</p>
     </div>
     <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-dark.png"><img src="img/shots/launcher-light.png" width="640" height="454" alt="The launcher with results for report, matching letters in colour." loading="lazy" decoding="async"></picture></figure><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-start-dark.png"><img src="img/shots/launcher-start-light.png" width="640" height="558" alt="The empty launcher with sections for favorites, recent items and apps." loading="lazy" decoding="async"></picture><figcaption>Before anything is typed.</figcaption></figure></div>
@@ -96,7 +97,7 @@
   </section>
   <section class="wrap feat" id="settings" aria-labelledby="settings-h">
     <div class="side"><h2 id="settings-h">Settings</h2>
-      <p>Pick the drives to index, leave folders out, change shortcuts, colours and text size.</p>
+      <p>Pick the drives to index, leave folders out, change shortcuts, colours and text size. Drive C: is off by default; only your personal folders on it, such as Downloads and Documents, are indexed until you switch it on.</p>
       <p>Everything applies at once. The settings are kept in <a href="docs.html#settings">a file</a> that you can copy to another computer.</p>
     </div>
     <div class="pics"><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-indexing-dark.png"><img src="img/shots/settings-indexing-light.png" width="820" height="820" alt="The Indexing page with a list of drives, extra folders and exclusions." loading="lazy" decoding="async"></picture><figcaption>Indexing, with sample drives.</figcaption></figure><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-hotkeys-dark.png"><img src="img/shots/settings-hotkeys-light.png" width="820" height="600" alt="The Hotkeys page." loading="lazy" decoding="async"></picture><figcaption>Hotkeys. The shortcuts shown are examples, not the defaults.</figcaption></figure><figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-appearance-dark.png"><img src="img/shots/settings-appearance-light.png" width="820" height="600" alt="The Appearance page with theme, accent and text size." loading="lazy" decoding="async"></picture><figcaption>Appearance.</figcaption></figure></div>
@@ -131,6 +132,7 @@
       <a href="privacy.html">Privacy</a>
       <a href="faq.html">FAQ</a>
       <a href="contribute.html">Contribute</a>
+      <a href="changelog.html">Changelog</a>
         <a href="https://github.com/rahee554/Fynder">GitHub</a>
         <a href="https://github.com/rahee554/Fynder/releases">Releases</a>
         <a href="https://github.com/rahee554/Fynder/issues">Issues</a>

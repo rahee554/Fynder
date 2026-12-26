@@ -2,25 +2,28 @@
 use index_engine::{index_dir, Engine, EngineEvent, VolumeState, VolumeStatus};
 use index_engine::{EngineConfig, Exclusions, VolumeInfo};
 use launcher_core::history::{self, History};
-use launcher_core::settings::{Settings, VolumeSetting};
+use launcher_core::settings::{PersonalFolders, Settings, VolumeSetting};
+use launcher_core::visited;
 use launcher_core::LoadNote;
 use parking_lot::{Mutex, RwLock};
 use search_core::matcher::{self, Needle};
 use search_core::usage::UsageEntry;
 use search_core::{pinyin, text, Hit, StableId};
 use std::io;
+use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 use windows_platform::events::RawHwnd;
 use windows_platform::explorer::ExplorerService;
+use windows_platform::fs;
 use windows_platform::input::{window, Controller};
 use windows_platform::ntfs::elevated::{self, Session};
 use windows_platform::shell::apps::{self, AppEntry};
 use windows_platform::shell::icons::{IconCache, IconKey};
 use windows_platform::shell::recent;
-use windows_platform::{fs, sys};
+use windows_platform::sys::{self, KnownFolder};
 
 use crate::format;
 use crate::item::{app_id, Item};
@@ -122,19 +125,111 @@ impl Drop for UserJob {
 }
 
 fn engine_exclusions(s: &Settings) -> Exclusions {
-    Exclusions { paths: s.index.exclusions.paths.clone(), names: s.index.exclusions.names.clone() }
+    Exclusions {
+        paths: s.index.exclusions.paths.clone(),
+        names: s.index.exclusions.names.clone(),
+        smart: s.index.smart_folders,
+    }
 }
 
-/// The user's own folders rank higher than the rest of the disk.
+/// The user's own folders rank higher than the rest of the disk. Downloads is where the user's
+/// Downloads folder is, also when it was moved; the profile folder is only the fallback.
 fn priority_folders(s: &Settings) -> Vec<String> {
     let mut out = s.index.priority_folders.clone();
     out.extend(sys::desktop_folder());
-    if let Some(home) = std::env::var_os("USERPROFILE") {
-        for name in ["Desktop", "Documents", "Downloads"] {
-            out.push(PathBuf::from(&home).join(name).to_string_lossy().into_owned());
+    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+    out.extend(
+        sys::known_folder(KnownFolder::Downloads)
+            .or_else(|| home.as_ref().map(|h| h.join("Downloads").to_string_lossy().into_owned())),
+    );
+    if let Some(home) = &home {
+        for name in ["Desktop", "Documents"] {
+            out.push(home.join(name).to_string_lossy().into_owned());
         }
     }
     out
+}
+
+/// The personal folders the user keeps indexed, as Windows knows them now.
+fn personal_wanted(settings: &Settings) -> Vec<String> {
+    personal_kinds(&settings.index.personal_folders).into_iter().filter_map(sys::known_folder).collect()
+}
+
+fn personal_kinds(p: &PersonalFolders) -> Vec<KnownFolder> {
+    [
+        (p.downloads, KnownFolder::Downloads),
+        (p.desktop, KnownFolder::Desktop),
+        (p.documents, KnownFolder::Documents),
+        (p.pictures, KnownFolder::Pictures),
+        (p.music, KnownFolder::Music),
+        (p.videos, KnownFolder::Videos),
+    ]
+    .into_iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, kind)| kind)
+    .collect()
+}
+
+/// The places that visited folders are checked against. `None` when Windows does not tell them.
+fn places() -> Option<visited::Places> {
+    let profile = sys::known_folder(KnownFolder::Profile)?;
+    let windows = sys::windows_folder()?;
+    let program_data = sys::known_folder(KnownFolder::ProgramData)?;
+    let program_files = [KnownFolder::ProgramFiles, KnownFolder::ProgramFilesX86]
+        .into_iter()
+        .filter_map(sys::known_folder)
+        .collect();
+    Some(visited::Places::new(&profile, &windows, program_files, &program_data))
+}
+
+/// Visited folders that may be indexed now. Nothing while history is off.
+fn visited_wanted(settings: &Settings) -> Vec<String> {
+    if !settings.index.visited_folders || !settings.privacy.history_enabled {
+        return Vec::new();
+    }
+    match places() {
+        Some(places) => visited::allowed(&settings.index.visited, &places, &settings.index.exclusions),
+        None => Vec::new(),
+    }
+}
+
+/// Whether `root` lies inside one of `roots`, which are indexed. Its files are found through that one.
+fn inside_other(root: &str, roots: &[String]) -> bool {
+    roots.iter().any(|r| !same_folder(r, root) && visited::is_within(root, r))
+}
+
+/// A folder that has a row of its own only when the user listed it; the rest have their own
+/// switches (personal folders) or their own list (visited folders).
+fn hidden_row_in(settings: &Settings, root: &str, personal: &[String]) -> bool {
+    let listed = settings.index.extra_folders.iter().any(|f| same_folder(f, root));
+    let by_switch = personal.iter().any(|p| same_folder(p, root));
+    let visited = settings.index.visited.iter().any(|v| same_folder(&v.path, root));
+    !listed && (by_switch || visited)
+}
+
+/// A folder that was deleted, not one on a drive that can not be read now.
+fn is_gone(folder: &str) -> bool {
+    let drive = folder.get(..2).map(|d| format!("{d}\\"));
+    !Path::new(folder).is_dir() && drive.is_some_and(|d| std::fs::read_dir(d).is_ok())
+}
+
+/// Whether the folder or one above it is hidden. The root of a drive is always marked as hidden.
+fn in_hidden(folder: &str) -> bool {
+    let marked = |p: &Path| p.metadata().is_ok_and(|m| m.file_attributes() & ATTR_HIDDEN_OR_SYSTEM != 0);
+    Path::new(folder).ancestors().filter(|p| p.parent().is_some()).any(marked)
+}
+
+/// The key of a folder that was in the list of visited folders, if nothing wants its index any more.
+fn dropped(folder: &str, now: &Settings) -> Option<u64> {
+    let wanted = now.index.visited.iter().any(|v| same_folder(&v.path, folder))
+        || now.index.extra_folders.iter().any(|f| same_folder(f, folder))
+        || personal_wanted(now).iter().any(|p| same_folder(p, folder));
+    (!wanted).then(|| fs::folder_key(folder)).flatten()
+}
+
+/// Same folder, ignoring case and a trailing separator.
+fn same_folder(a: &str, b: &str) -> bool {
+    a.trim_end_matches('\\').eq_ignore_ascii_case(b.trim_end_matches('\\'))
 }
 
 /// The stored settings, and whether the file may be written again. A file that is only locked, by a
@@ -260,7 +355,9 @@ impl Core {
             core.save_settings();
             let (a, b) = (&before.index, &after.index);
             core.apply_in_order(|now| {
-                if a.exclusions != b.exclusions || a.priority_folders != b.priority_folders {
+                if engine_exclusions(&before) != engine_exclusions(&after)
+                    || a.priority_folders != b.priority_folders
+                {
                     core.engine.configure(|c| {
                         c.exclusions = engine_exclusions(now);
                         c.high_priority = priority_folders(now);
@@ -268,6 +365,10 @@ impl Core {
                 }
                 if a != b {
                     core.sync_volumes();
+                }
+                // Also of folders that were not in use since the start. What is in use stays.
+                for key in a.visited.iter().filter_map(|v| dropped(&v.path, now)) {
+                    core.engine.forget(key);
                 }
             });
         });
@@ -381,9 +482,14 @@ impl Core {
             self.updates.tick(self);
             self.note_folder(&mut visit);
             let mask = sys::drive_mask();
-            if mask != drives || (looked.elapsed() > Duration::from_secs(60) && self.missing_folders()) {
+            let changed = mask != drives;
+            let missing = !changed && looked.elapsed() > Duration::from_secs(60) && self.missing_folders();
+            if changed || missing {
                 drives = mask;
                 self.sync_volumes();
+                if missing {
+                    self.forget_gone_visited();
+                }
             }
             if looked.elapsed() > Duration::from_secs(60) {
                 looked = Instant::now();
@@ -403,7 +509,7 @@ impl Core {
 
     /// Remembers the folder in the front Explorer window once it was there for two rounds, so that
     /// folders which are only passed through do not count.
-    fn note_folder(&self, last: &mut Visit) {
+    fn note_folder(self: &Arc<Self>, last: &mut Visit) {
         let now = window::explorer_in_front();
         if now != last.window {
             *last = Visit { window: now, noted: false };
@@ -416,7 +522,38 @@ impl Core {
         }
         if let Ok(Some(folder)) = self.explorer.active_folder(*hwnd) {
             self.record_visit(&folder, format::now());
+            self.note_visited(&folder);
         }
+    }
+
+    /// A folder the user stays in, that the index does not know, is indexed in the background from
+    /// then on (docs/DECISIONS.md, 2026-12-26). Only with history on, and only fixed local folders
+    /// that the rules in `launcher_core::visited` allow.
+    fn note_visited(self: &Arc<Self>, folder: &str) {
+        let settings = self.settings();
+        if !settings.index.visited_folders || !settings.privacy.history_enabled {
+            return;
+        }
+        let Some(places) = places() else { return };
+        let Ok(info) = fs::folder_root(folder) else { return };
+        if info.network || info.removable {
+            return;
+        }
+        let known = settings.index.visited.iter().any(|v| same_folder(&v.path, folder));
+        if !known {
+            if visited::refusal(folder, &places, &settings.index.exclusions, in_hidden(folder)).is_some() {
+                return;
+            }
+            // Inside a drive or a folder that is indexed already: found through it.
+            let indexed = self.volumes().into_iter().filter(|m| m.slot.is_some()).map(|m| m.info.root);
+            if indexed.into_iter().any(|root| visited::is_within(folder, &root)) {
+                return;
+            }
+        }
+        let now = format::now();
+        self.change_settings(|s| {
+            visited::visit(&mut s.index.visited, folder, now);
+        });
     }
 
     /// Takes over files and folders that Windows lists as recently used since the last time. What was
@@ -466,22 +603,55 @@ impl Core {
 
     // ---- volumes ------------------------------------------------------------------------------
 
-    /// Whether a volume is indexed with these settings when the user has not decided otherwise.
+    /// Whether a volume is indexed with these settings when the user has not decided otherwise. The
+    /// drive that holds Windows follows `index.system_drive`, and is off by default.
     pub fn wants(settings: &Settings, info: &VolumeInfo, extra: bool) -> bool {
-        match settings.index.volumes.iter().find(|v| v.key == info.key) {
-            Some(v) => v.enabled,
-            None => extra || (!info.network && (!info.removable || settings.index.removable_allowed)),
-        }
+        wants_on(settings, info, extra, &system_drive())
+    }
+
+    /// The drive that holds Windows.
+    pub fn is_system_drive(info: &VolumeInfo) -> bool {
+        info.is_drive() && info.root.eq_ignore_ascii_case(&system_drive())
+    }
+
+    /// Built-in drives that are not indexed, such as "C:" or "C:, F:".
+    pub fn unsearched(&self) -> Option<String> {
+        let off = |m: &Mounted| m.slot.is_none() && m.info.is_drive() && !m.info.removable && !m.info.network;
+        let drives: Vec<String> =
+            self.volumes.read().iter().filter(|m| off(m)).map(|m| m.info.root.clone()).collect();
+        (!drives.is_empty()).then(|| drives.join(", "))
+    }
+
+    /// Tells which folders the drive list leaves out: they have their own switch or list instead.
+    pub fn hidden_rows(settings: &Settings) -> impl Fn(&str) -> bool + '_ {
+        let personal = personal_wanted(settings);
+        move |root| hidden_row_in(settings, root, &personal)
     }
 
     fn missing_folders(&self) -> bool {
         let settings = self.settings();
         let mounted = self.mounted.lock();
-        settings
+        let missing = |folder: &str| !mounted.iter().any(|m| same_folder(&m.info.root, folder));
+        settings.index.extra_folders.iter().any(|f| missing(f))
+            || personal_wanted(&settings).iter().any(|p| missing(p))
+            || visited_wanted(&settings).iter().any(|v| missing(v))
+            // A visited folder that was deleted is looked for: it leaves the list.
+            || settings.index.visited.iter().any(|v| is_gone(&v.path))
+    }
+
+    /// Removes visited folders that were deleted. Called when the check above finds some.
+    fn forget_gone_visited(self: &Arc<Self>) {
+        let gone: Vec<String> = self
+            .settings()
             .index
-            .extra_folders
+            .visited
             .iter()
-            .any(|f| !mounted.iter().any(|m| m.info.root.eq_ignore_ascii_case(f.trim_end_matches('\\'))))
+            .filter(|v| is_gone(&v.path))
+            .map(|v| v.path.clone())
+            .collect();
+        if !gone.is_empty() {
+            self.change_settings(|s| s.index.visited.retain(|v| !gone.contains(&v.path)));
+        }
     }
 
     /// Brings the engine's volumes in line with the drives and the settings. Blocks on the disk.
@@ -493,9 +663,17 @@ impl Core {
         let _one_at_a_time = self.syncing.lock();
         let settings = self.settings();
         let mut found: Vec<(VolumeInfo, bool)> = fs::list_volumes().into_iter().map(|v| (v, false)).collect();
-        for folder in &settings.index.extra_folders {
+        // Personal and visited folders are mounted like extra folders. A folder that is listed twice
+        // has one key, and one entry is kept.
+        let mut folders = settings.index.extra_folders.clone();
+        folders.extend(personal_wanted(&settings));
+        folders.extend(visited_wanted(&settings));
+        for folder in &folders {
             if let Ok(info) = fs::folder_root(folder) {
-                found.push((info, true));
+                // The two entries may differ in upper and lower case.
+                if !found.iter().any(|(v, _)| v.key == info.key) {
+                    found.push((info, true));
+                }
             }
         }
         let mut mounted = self.mounted.lock();
@@ -503,10 +681,9 @@ impl Core {
         // Gone drives stay, so that their last known content can still be found. Removed folders go.
         mounted.retain(|m| {
             // A listed folder that can not be opened now is offline, for example a network share.
-            let listed = |f: &String| f.trim_end_matches('\\').eq_ignore_ascii_case(&m.info.root);
             let known = !m.extra
                 || found.iter().any(|(v, _)| v.key == m.info.key)
-                || settings.index.extra_folders.iter().any(listed);
+                || folders.iter().any(|f| same_folder(f, &m.info.root));
             if !known {
                 if let Some(slot) = m.slot {
                     self.engine.remove_volume(slot, true);
@@ -517,7 +694,7 @@ impl Core {
         for (info, extra) in found {
             match mounted.iter_mut().find(|m| m.info.key == info.key) {
                 // The same volume under another letter: paths changed, so it is mounted again.
-                Some(m) if m.info.root != info.root => {
+                Some(m) if !same_folder(&m.info.root, &info.root) => {
                     if let Some(slot) = m.slot.take() {
                         self.engine.remove_volume(slot, false);
                     }
@@ -532,13 +709,25 @@ impl Core {
             .filter(|m| !m.extra && Core::wants(&settings, &m.info, false))
             .map(|m| m.info.root.to_lowercase())
             .collect();
+        let in_drive =
+            |m: &Mounted| drives.iter().any(|d| m.info.root.to_lowercase().starts_with(&format!("{d}\\")));
+        // Folders that will be indexed. A folder inside one of them is found through it, so that
+        // nothing is found twice; the folders are nested only through this list.
+        let active: Vec<String> = mounted
+            .iter()
+            .filter(|m| m.extra && !in_drive(m) && Core::wants(&settings, &m.info, true))
+            .map(|m| m.info.root.clone())
+            .collect();
         for m in mounted.iter_mut() {
-            let covered =
-                m.extra && drives.iter().any(|d| m.info.root.to_lowercase().starts_with(&format!("{d}\\")));
+            let covered = m.extra && (in_drive(m) || inside_other(&m.info.root, &active));
             let wanted = !covered && Core::wants(&settings, &m.info, m.extra);
             match (wanted, m.slot) {
                 (true, None) => {
-                    let provider = volumes::provider(m.info.clone(), engine_exclusions(&settings));
+                    let mut provider = volumes::provider(m.info.clone(), engine_exclusions(&settings));
+                    // A folder the user stayed in is indexed in the background, like a check.
+                    if settings.index.visited.iter().any(|v| same_folder(&v.path, &m.info.root)) {
+                        provider = volumes::background(provider);
+                    }
                     match self.engine.add_volume(provider) {
                         Ok(slot) => {
                             m.slot = Some(slot);
@@ -555,6 +744,9 @@ impl Core {
                     self.engine.remove_volume(slot, true);
                     m.slot = None;
                 }
+                // From an earlier start with other settings, or an earlier version that indexed C:. If the
+                // settings were damaged, "not wanted" is only a guess.
+                (false, None) if self.start_problem.is_none() => self.engine.forget(m.info.key),
                 _ => {}
             }
         }
@@ -820,7 +1012,7 @@ impl Core {
     }
 
     /// Whether the history is gone from the disk too.
-    pub fn clear_history(&self) -> bool {
+    pub fn clear_history(self: &Arc<Self>) -> bool {
         if !self.may_save || self.history.lock().unread {
             self.tell(
                 "The history was not cleared",
@@ -828,6 +1020,8 @@ impl Core {
             );
             return false;
         }
+        // The visited folders are history too; their index goes with them.
+        self.change_settings(|s| s.index.visited.clear());
         {
             let mut h = self.history.lock();
             history::clear_history(&mut h);
@@ -882,6 +1076,19 @@ impl Core {
     }
 }
 
+impl Core {
+    /// `chorme` is one letter off Chrome.
+    pub fn is_similar_app(app: &App, needles: &[Needle]) -> bool {
+        let (folded, orig) = (&app.folded[..], app.entry.name.as_bytes());
+        let mask = matcher::char_mask(folded);
+        let fits = |n: &Needle| {
+            memchr::memmem::find(folded, &n.text).is_some()
+                || matcher::score_typo(folded, orig, mask, n).is_some()
+        };
+        !needles.is_empty() && needles.iter().all(fits)
+    }
+}
+
 /// Like `score_terms`, but an abbreviation has to begin where a word begins: `chrm` is Chrome, while
 /// `report` is not b(r)av(e) (port)able.
 fn score_name(folded: &[u8], original: &[u8], needles: &[Needle]) -> Option<i32> {
@@ -913,9 +1120,28 @@ fn current(e: &UsageEntry, at_path: Option<Hit>, by_id: impl FnOnce() -> Option<
     same.or_else(|| by_id().filter(kept))
 }
 
+/// Attributes of a folder that is never indexed as a visited folder.
+const ATTR_HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
+
+/// The drive of Windows. C: is only the answer when Windows does not give one.
+fn system_drive() -> String {
+    sys::system_drive().unwrap_or_else(|| "C:".into())
+}
+
+/// `wants` with the Windows drive given, so that tests do not depend on the machine.
+fn wants_on(settings: &Settings, info: &VolumeInfo, extra: bool, system: &str) -> bool {
+    match settings.index.volumes.iter().find(|v| v.key == info.key) {
+        Some(v) => v.enabled,
+        None if extra => true,
+        None if info.is_drive() && info.root.eq_ignore_ascii_case(system) => settings.index.system_drive,
+        None => !info.network && (!info.removable || settings.index.removable_allowed),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use launcher_core::settings::VisitedFolder;
     use search_core::{flags, RecordRef};
 
     fn found(path: &str, volume: u64, file: u64, flags: u8) -> Hit {
@@ -1095,5 +1321,149 @@ mod tests {
         core.apply_in_order(|_| assert!(core.apply_lock.try_lock().is_none(), "one at a time"));
         core.shutdown();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn drive(root: &str, key: u64) -> VolumeInfo {
+        VolumeInfo {
+            key,
+            root: root.into(),
+            root_id: 0,
+            label: String::new(),
+            file_system: "NTFS".into(),
+            removable: false,
+            network: false,
+        }
+    }
+
+    #[test]
+    fn the_system_drive_is_not_indexed_by_default_and_other_fixed_drives_are() {
+        let s = Settings::default();
+        assert!(!wants_on(&s, &drive("C:", 1), false, "C:"), "system drive off");
+        assert!(wants_on(&s, &drive("D:", 2), false, "C:"), "other fixed drive on");
+        assert!(wants_on(&s, &drive("E:", 3), false, "C:"));
+        // The drive of Windows is found by its letter, whatever the letter is.
+        assert!(!wants_on(&s, &drive("D:", 2), false, "D:"));
+        assert!(wants_on(&s, &drive("C:", 1), false, "D:"));
+    }
+
+    #[test]
+    fn switching_the_system_drive_on_is_one_setting() {
+        let mut s = Settings::default();
+        s.index.system_drive = true;
+        assert!(wants_on(&s, &drive("C:", 1), false, "C:"));
+        assert!(wants_on(&s, &drive("D:", 2), false, "C:"));
+    }
+
+    #[test]
+    fn an_explicit_entry_wins_over_the_default_of_the_system_drive() {
+        let mut s = Settings::default();
+        s.index.volumes = vec![VolumeSetting { key: 1, enabled: true, paused: false }];
+        assert!(wants_on(&s, &drive("C:", 1), false, "C:"), "a switch the user turned on is kept");
+        s.index.system_drive = true;
+        s.index.volumes = vec![VolumeSetting { key: 1, enabled: false, paused: false }];
+        assert!(!wants_on(&s, &drive("C:", 1), false, "C:"), "switched off stays off");
+        s.index.volumes = vec![VolumeSetting { key: 2, enabled: false, paused: false }];
+        assert!(!wants_on(&s, &drive("D:", 2), false, "C:"));
+    }
+
+    #[test]
+    fn removable_and_network_drives_keep_their_own_rules() {
+        let mut s = Settings::default();
+        let mut usb = drive("F:", 4);
+        usb.removable = true;
+        assert!(!wants_on(&s, &usb, false, "C:"));
+        s.index.removable_allowed = true;
+        assert!(wants_on(&s, &usb, false, "C:"));
+        let mut share = drive(r"\\nas\media", 5);
+        share.network = true;
+        assert!(!wants_on(&Settings::default(), &share, false, "C:"));
+    }
+
+    #[test]
+    fn a_folder_on_the_system_drive_is_still_an_extra_folder() {
+        let s = Settings::default();
+        assert!(wants_on(&s, &drive(r"C:\Projects", 6), true, "C:"));
+        assert!(!wants_on(&s, &drive("C:", 1), false, "C:"));
+    }
+
+    #[test]
+    fn personal_folders_are_all_on_by_default_and_each_can_be_unticked() {
+        let mut p = PersonalFolders::default();
+        assert_eq!(personal_kinds(&p).len(), 6);
+        assert!(personal_kinds(&p).contains(&KnownFolder::Downloads));
+        p.desktop = false;
+        p.videos = false;
+        assert_eq!(
+            personal_kinds(&p),
+            [KnownFolder::Downloads, KnownFolder::Documents, KnownFolder::Pictures, KnownFolder::Music]
+        );
+        let none = PersonalFolders {
+            downloads: false,
+            desktop: false,
+            documents: false,
+            pictures: false,
+            music: false,
+            videos: false,
+        };
+        assert!(personal_kinds(&none).is_empty());
+    }
+
+    #[test]
+    fn a_folder_inside_another_indexed_folder_is_not_indexed_twice() {
+        let roots = vec![r"D:\Work".to_string(), r"E:\Other".to_string()];
+        assert!(inside_other(r"d:\work\Docs", &roots));
+        assert!(!inside_other(r"D:\Work", &roots), "a folder is not inside itself");
+        assert!(!inside_other(r"D:\Workshop", &roots), "a longer name is a sibling");
+        assert!(!inside_other(r"C:\Users\me\Documents", &roots));
+    }
+
+    #[test]
+    fn personal_and_visited_folders_have_no_row_of_their_own_unless_listed() {
+        let mut s = Settings::default();
+        let personal = vec![r"C:\Users\me\Documents".to_string()];
+        assert!(hidden_row_in(&s, r"c:\users\me\documents\", &personal));
+        assert!(!hidden_row_in(&s, r"C:\Users\me\Music", &personal));
+        s.index.visited = vec![VisitedFolder { path: r"D:\Work".into(), last_visit: 1 }];
+        assert!(hidden_row_in(&s, r"D:\Work", &personal));
+        s.index.extra_folders = vec![r"C:\Users\me\Documents".into()];
+        assert!(!hidden_row_in(&s, r"C:\Users\me\Documents", &personal), "listed by the user keeps its row");
+    }
+
+    #[test]
+    fn a_folder_inside_a_hidden_one_counts_as_hidden() {
+        let dir = std::env::temp_dir().join(format!("fynder-hidden-{}", std::process::id()));
+        let inner = dir.join("secret").join("inner");
+        std::fs::create_dir_all(&inner).unwrap();
+        let above = in_hidden(dir.to_str().unwrap());
+        std::process::Command::new("attrib").arg("+h").arg(dir.join("secret")).status().unwrap();
+        let inside = in_hidden(inner.to_str().unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(inside);
+        // The folder for temporary files lies in AppData, which is hidden for most users.
+        assert_eq!(above, in_hidden(std::env::temp_dir().to_str().unwrap()));
+        assert!(!in_hidden(&format!("{}\\", system_drive())), "a drive");
+    }
+
+    #[test]
+    fn only_folders_that_nothing_wants_lose_their_index() {
+        let mut s = Settings::default();
+        s.index.visited = vec![VisitedFolder { path: r"D:\Work".into(), last_visit: 1 }];
+        s.index.extra_folders = vec![r"D:\Extra".into()];
+        assert_eq!(dropped(r"d:\work\", &s), None);
+        assert_eq!(dropped(r"D:\extra", &s), None);
+        assert!(dropped(r"D:\Gone", &s).is_some());
+        assert_eq!(dropped(r"D:\Gone", &s), dropped(r"d:\gone", &s), "the case does not matter");
+    }
+
+    #[test]
+    fn visited_folders_are_off_while_history_is_off() {
+        let mut s = Settings::default();
+        assert!(s.index.visited_folders);
+        s.index.visited = vec![VisitedFolder { path: r"D:\Work".into(), last_visit: 1 }];
+        assert!(!visited_wanted(&s).is_empty() || places().is_none(), "on with history");
+        s.privacy.history_enabled = false;
+        s.validate();
+        assert!(s.index.visited.is_empty(), "no visited folders while history is off");
+        assert!(visited_wanted(&s).is_empty());
     }
 }

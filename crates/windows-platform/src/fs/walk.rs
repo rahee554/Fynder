@@ -11,21 +11,25 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, RecvTimeoutError, Sender};
 use index_engine::provider::{EntrySink, Exclusions, FileId, RawEntry, ScanOutcome, VolumeInfo};
+use index_engine::smart;
 use parking_lot::{Condvar, Mutex};
+use search_core::text::wide_to_wtf8;
 use search_core::{flags, CancelToken};
 use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN, THREAD_MODE_BACKGROUND_END,
 };
 
-use super::filter::{extend_hash, folded, synthetic_id, Filter, Trail, FNV_SEED};
+use super::filter::{extend_hash, folded, synthetic_id, Closed, Filter, Trail, FNV_SEED};
 use super::nt::{self, Class};
 
 /// `(folder name, depth of its parent; the root is 0)` → leave the folder's contents unread.
 pub type Skip<'a> = &'a (dyn Fn(&[u16], usize) -> bool + Sync);
 
-static NO_EXCLUSIONS: Exclusions = Exclusions { paths: Vec::new(), names: Vec::new() };
+static NO_EXCLUSIONS: Exclusions = Exclusions { paths: Vec::new(), names: Vec::new(), smart: true };
 
-/// An excluded or skipped folder is still reported itself; only its contents are not read.
+/// An excluded, skipped or closed folder is still reported itself; only its contents are not read.
+/// Of a folder that its own files show to be closed (`pyvenv.cfg`), those files are still reported
+/// and its sub folders are not read.
 #[derive(Clone, Copy)]
 pub struct WalkOptions<'a> {
     /// 0 picks by CPU count and drive type.
@@ -70,6 +74,8 @@ struct Job {
     id: FileId,
     hash: u64,
     trail: Trail,
+    /// Place among the paths that are never closed.
+    kept: Trail,
     depth: u32,
     cloud: bool,
     #[cfg(test)]
@@ -146,6 +152,7 @@ struct Shared<'a> {
     /// The volume itself errored somewhere.
     failed: AtomicBool,
     filter: Filter,
+    closed: Closed,
     skip: Option<Skip<'a>>,
     cancel: &'a CancelToken,
     method: Method,
@@ -236,6 +243,11 @@ impl Shared<'_> {
         out: &Sender<Batch>,
         children: &mut Vec<Job>,
     ) {
+        // What the files of this folder say about it and its sub folders.
+        let mut markers = 0;
+        let mut name_of_file = Vec::new();
+        // Sub folders that are closed if a file beside them says so, with what it has to say.
+        let mut doubtful: Vec<(usize, u16)> = Vec::new();
         let result = nt::list(
             &dir,
             class,
@@ -262,6 +274,11 @@ impl Shared<'_> {
                 if batch.entries.len() >= BATCH {
                     self.send(batch, out);
                 }
+                if !is_dir && self.closed.on {
+                    name_of_file.clear();
+                    wide_to_wtf8(e.name, &mut name_of_file);
+                    markers |= smart::marker(&name_of_file);
+                }
                 if !descend {
                     return;
                 }
@@ -269,12 +286,24 @@ impl Shared<'_> {
                 if excluded || self.skip.is_some_and(|skip| skip(e.name, job.depth as usize)) {
                     return;
                 }
+                let name = name.as_deref().unwrap_or_default();
+                let kept = self.closed.enter(job.kept, name);
+                if self.closed.on && kept.is_none() {
+                    if smart::closed_by_name(name) {
+                        return;
+                    }
+                    let evidence = smart::sibling_evidence(name);
+                    if evidence != 0 {
+                        doubtful.push((children.len(), evidence));
+                    }
+                }
                 children.push(Job {
                     parent: Some(dir.clone()),
                     name: e.name.into(),
                     id,
                     hash,
                     trail,
+                    kept,
                     depth: job.depth + 1,
                     cloud: e.attributes & nt::ATTR_REPARSE != 0,
                     #[cfg(test)]
@@ -282,6 +311,15 @@ impl Shared<'_> {
                 });
             },
         );
+        // Only now are all files of the folder seen. The root is never closed.
+        if markers & smart::OWN != 0 && job.depth > 0 && job.kept.is_none() {
+            children.clear();
+        }
+        for &(at, evidence) in doubtful.iter().rev() {
+            if markers & evidence != 0 && at < children.len() {
+                children.remove(at);
+            }
+        }
         if let Err(status) = result {
             self.fail(status);
         }
@@ -458,7 +496,9 @@ fn run_from(
         nt::open_path(&top_path, nt::LIST_DIRECTORY, flags)
     };
     let filter = Filter::new(opts.exclusions, &info.root);
+    let closed = Closed::new(opts.exclusions, &info.root);
     let (mut hash, mut trail, mut depth) = (FNV_SEED, filter.root(), 0);
+    let mut kept = closed.root();
     for part in relative.split(|&c| c == u16::from(b'\\')) {
         if part.is_empty() {
             continue;
@@ -466,6 +506,10 @@ fn run_from(
         let name = folded(part);
         let (excluded, next) = filter.enter(trail, &name);
         if excluded {
+            return Ok(ScanOutcome { cursor: None, complete: true, skipped: 0 });
+        }
+        kept = closed.enter(kept, &name);
+        if closed.on && kept.is_none() && smart::closed_by_name(&name) {
             return Ok(ScanOutcome { cursor: None, complete: true, skipped: 0 });
         }
         (hash, trail, depth) = (extend_hash(hash, &name), next, depth + 1);
@@ -481,6 +525,7 @@ fn run_from(
         id: start.map_or(info.root_id, |(_, id)| id),
         hash,
         trail,
+        kept,
         depth,
         cloud: false,
         #[cfg(test)]
@@ -496,6 +541,7 @@ fn run_from(
         skipped: AtomicU64::new(0),
         failed: AtomicBool::new(false),
         filter,
+        closed,
         skip: opts.skip,
         cancel,
         method,

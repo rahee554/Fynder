@@ -204,12 +204,21 @@ pub fn on_interrupt(hook: impl Fn() + Send + 'static) -> HookGuard {
 }
 
 /// Which folders are left out of an index. Applied by the engine's builder and to live changes.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Exclusions {
     /// Absolute folder paths, case-insensitive.
     pub paths: Vec<String>,
     /// Folder names anywhere, case-insensitive (`node_modules`).
     pub names: Vec<String>,
+    /// Leave out the content of dependency, build and version control folders and the run-time files
+    /// of program packages (see [`crate::smart`]). On by default.
+    pub smart: bool,
+}
+
+impl Default for Exclusions {
+    fn default() -> Self {
+        Exclusions { paths: Vec::new(), names: Vec::new(), smart: true }
+    }
 }
 
 #[derive(Clone, Debug)]

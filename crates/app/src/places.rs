@@ -49,7 +49,11 @@ const PATIENCE: Duration = Duration::from_millis(100);
 
 /// Asks all drives for their free space. The list that is on screen follows when one answers late.
 pub fn measure(core: &Core) {
-    for drive in drives(core) {
+    measure_these(core, drives(core));
+}
+
+fn measure_these(core: &Core, drives: Vec<Mounted>) {
+    for drive in drives {
         let root = drive.info.root;
         {
             let mut m = METER.lock();
@@ -154,6 +158,31 @@ fn drive_item(drive: &Mounted, space: Option<Space>) -> Item {
     };
     let path = PathBuf::from(format!("{}\\", info.root));
     Item::new(Kind::Path { path, id: None, is_dir: true }, format!("{label} ({})", info.root), detail)
+}
+
+/// The drive with this letter as a result: its name and how much is free.
+pub fn drive_row(core: &Core, letter: char) -> Option<Item> {
+    let root = format!("{letter}:");
+    let drive = drives(core).into_iter().find(|d| d.info.root.eq_ignore_ascii_case(&root))?;
+    measure_these(core, vec![drive.clone()]);
+    let space = known_space().into_iter().find(|(r, _)| *r == drive.info.root).map(|(_, s)| s);
+    let mut item = drive_item(&drive, space);
+    if drive.slot.is_some_and(|slot| core.offline_slots().contains(&slot)) {
+        item.badge = "Offline";
+    }
+    Some(item)
+}
+
+/// What to call the place that is searched: `Data (E:)` or the name of the folder.
+pub fn title_of(core: &Core, path: &str) -> String {
+    let root = path.trim_end_matches('\\');
+    let drive =
+        core.volumes().into_iter().find(|m| m.info.is_drive() && m.info.root.eq_ignore_ascii_case(root));
+    drive.map_or_else(|| format::folder_name(path).to_string(), |d| drive_item(&d, None).name)
+}
+
+pub fn is_drive_path(path: &str) -> bool {
+    matches!(path.trim_end_matches('\\').as_bytes(), [l, b':'] if l.is_ascii_alphabetic())
 }
 
 // ---- the list ---------------------------------------------------------------------------------

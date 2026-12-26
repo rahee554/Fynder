@@ -5,8 +5,10 @@
 //! internals below the user's own files without looking at a path while searching.
 use crate::base::checksum;
 use crate::provider::Exclusions;
+use crate::smart::{self, Policy};
 use search_core::{flags, text};
 use std::collections::HashSet;
+use std::sync::Arc;
 
 pub const BIAS_SCALE: i32 = 16;
 const FLOOR: i32 = -120;
@@ -16,6 +18,10 @@ pub struct Rules {
     names: HashSet<Vec<u8>>,
     /// Folded path components below the root -> what to do there.
     paths: Vec<(Vec<Vec<u8>>, PathRule)>,
+    /// Closed folders: whether there are any, and where there must be none.
+    pub policy: Arc<Policy>,
+    /// `policy.keep` below the root, folded.
+    keep: Vec<Vec<Vec<u8>>>,
     pub hash: u64,
 }
 
@@ -41,10 +47,37 @@ impl Rules {
                 r.paths.push((c, rule));
             }
         }
+        r.keep = high.iter().filter_map(|p| components_below(root, p)).collect();
+        r.policy = Arc::new(Policy { on: ex.smart, keep: high.to_vec() });
         let mut names: Vec<_> = r.names.iter().collect();
         names.sort();
-        r.hash = checksum(2, format!("{names:?}{:?}", r.paths).as_bytes());
+        r.hash = checksum(2, format!("{names:?}{:?}{}", r.paths, ex.smart).as_bytes());
         r
+    }
+
+    /// Closed folders and program packages are wanted.
+    pub fn smart(&self) -> bool {
+        self.policy.on
+    }
+
+    /// The folder with these folded components below the root is never closed and no package: it is
+    /// one the user cares about, or on the way to one.
+    pub fn keeps(&self, comps: &[Vec<u8>]) -> bool {
+        self.keep.iter().any(|k| k.starts_with(comps))
+    }
+
+    /// Whether [`Rules::keeps`] can ever say yes.
+    pub fn has_kept(&self) -> bool {
+        !self.keep.is_empty()
+    }
+
+    /// Whether a folder is closed: `beside` are the markers of the files next to it, `inside` those
+    /// of the files in it. The caller asks [`Rules::keeps`] as well.
+    pub fn closes(&self, name: &[u8], beside: u16, inside: u16) -> bool {
+        self.smart()
+            && (smart::closed_by_name(name)
+                || smart::sibling_evidence(name) & beside != 0
+                || inside & smart::OWN != 0)
     }
 
     pub fn excludes_name(&self, folded: &[u8]) -> bool {

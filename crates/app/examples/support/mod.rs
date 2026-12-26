@@ -505,6 +505,14 @@ pub fn fill_settings(w: &SettingsWindow) {
         text_size: 1,
         remember_history: true,
         update_automatically: true,
+        index_personal_downloads: true,
+        index_personal_desktop: true,
+        index_personal_documents: true,
+        index_personal_pictures: true,
+        index_personal_music: true,
+        index_personal_videos: true,
+        index_visited: true,
+        index_smart: true,
         ..Default::default()
     });
     let v = |name: &str, detail: &str, state, progress| VolumeRow {
@@ -514,12 +522,13 @@ pub fn fill_settings(w: &SettingsWindow) {
         progress,
     };
     w.set_volumes(model(vec![
-        v("Windows (C:)", "NTFS, 871,430 items, up to date", VolumeState::Ready, -1.0),
+        v("Windows (C:)", "Only personal folders", VolumeState::Off, -1.0),
         v("Work (D:)", "NTFS, scanning, 412,880 items so far", VolumeState::Scanning, 0.42),
         v("Media (E:)", "NTFS, 96,204 items, paused", VolumeState::Paused, -1.0),
         v(r"\\nas\shared", "Offline, showing 40,118 known items", VolumeState::Offline, -1.0),
         v("USB (F:)", "exFAT, not indexed", VolumeState::Off, -1.0),
     ]));
+    w.set_visited_folders(model(vec![r"C:\Tools\firmware".into()]));
     w.set_extra_folders(model(vec![r"\\nas\shared\Clients".into()]));
     w.set_exclusions(model(vec!["node_modules".into(), "$RECYCLE.BIN".into(), r"C:\Windows\WinSxS".into()]));
     w.set_excluded_programs(model(vec!["totalcmd64.exe".into()]));

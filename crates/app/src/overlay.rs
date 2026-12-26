@@ -365,9 +365,15 @@ impl App {
 
     pub fn answered<W: Panel>(&self, o: &Overlay<W>, reply: Reply) {
         let (waiting, select) = {
+            let selection = o.window.selection();
             let mut s = o.state.borrow_mut();
             if reply.seq != s.asked || !matches!(s.mode, Mode::Search) {
                 return;
+            }
+            // More rows for the text that is already answered: what the user chose stays chosen.
+            if s.shown == reply.seq && s.select.is_none() {
+                let row = s.items.get(selection).map(|i| (i.key(), selection));
+                s.select = row.filter(|_| s.moved);
             }
             s.shown = reply.seq;
             s.other_list = false;
@@ -427,6 +433,9 @@ impl App {
         }
         if let Some((title, label)) = exec::needs_confirmation(&item) {
             return self.confirm(o, title, label, IconName::Warning, item, "open");
+        }
+        if mods.shift && !mods.ctrl && item.is_dir() {
+            return self.run_action(o, item, "new-window", false);
         }
         let how = match (mods.ctrl, mods.shift) {
             // Has no folder to be shown in.
@@ -503,6 +512,15 @@ impl App {
         o.window.offer("", choices);
     }
 
+    /// A key that stands beside an entry of the action panel, pressed without opening it.
+    pub fn shortcut<W: Panel>(&self, o: &Overlay<W>, index: usize, id: &str) {
+        let Some(item) = self.settled(o, index) else { return };
+        if exec::choices(&self.core, &item, &o.context()).iter().any(|c| c.id == id) {
+            o.state.borrow_mut().subject = Some(item);
+            self.choose(o, index, id);
+        }
+    }
+
     /// An entry of the action panel.
     pub fn choose<W: Panel>(&self, o: &Overlay<W>, index: usize, id: &str) {
         let (confirmed, subject) = {
@@ -568,15 +586,23 @@ impl App {
             });
         }
         let (Some(action), Some(target)) = (exec::shell_action(id), item.target()) else { return };
+        let query = o.context().query;
         // The list stays open for the next step only where the item itself changed.
         let stay = action == Action::Recycle;
         if !stay {
-            self.dismiss(o, !matches!(action, Action::OpenWith | Action::Properties | Action::OpenTerminal));
+            use Action::*;
+            let takes_over =
+                matches!(action, OpenWith | Properties | OpenTerminal | OpenNewWindow | OpenIn { .. });
+            self.dismiss(o, !takes_over);
         }
+        let opens = matches!(action, Action::OpenTerminal | Action::OpenNewWindow | Action::OpenIn { .. });
         let core = self.core.clone();
         self.core.run_user_job("action", move || {
-            if let Err(e) = execute(&action, &[target], 0) {
-                core.tell(&format!("“{}”: that did not work", item.name), &e.to_string());
+            match execute(&action, &[target], 0) {
+                // Working in a folder counts like opening it.
+                Ok(_) if opens => core.record_open(&item, &query),
+                Ok(_) => {}
+                Err(e) => core.tell(&format!("“{}”: that did not work", item.name), &e.to_string()),
             }
             if stay {
                 // The journal reports the change within a fraction of a second.
@@ -766,6 +792,14 @@ impl App {
 
     /// Tab: goes into a folder, or completes the text.
     pub fn complete<W: Panel>(&self, o: &Overlay<W>, index: usize) {
+        // `E:` and Tab at once: the rows may still be those of `E`.
+        let text = o.window.text();
+        if index == 0 && o.state.borrow().places.is_none() && places::is_drive_path(text.trim()) {
+            let letter = text.trim().chars().next().unwrap_or_default();
+            if let Some(drive) = places::drive_row(&self.core, letter) {
+                return self.enter_folder(o, &drive);
+            }
+        }
         let Some(item) = o.item(index) else { return };
         if item.is_dir() {
             return self.enter_folder(o, &item);
@@ -791,6 +825,16 @@ impl App {
         o.state.borrow_mut().places = None;
         self.set_scope(o, Some(path.to_string()));
         o.window.set_text("", false);
+        self.ask(o);
+    }
+
+    /// Esc or Backspace in an empty field: back to searching everywhere.
+    pub fn leave_scope<W: Panel>(&self, o: &Overlay<W>) {
+        if o.state.borrow().places.is_some() {
+            return self.toggle_places(o);
+        }
+        o.state.borrow_mut().go_there = false;
+        self.set_scope(o, None);
         self.ask(o);
     }
 

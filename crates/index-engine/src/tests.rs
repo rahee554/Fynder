@@ -6,7 +6,7 @@ use crate::persist::Store;
 use crate::provider::*;
 use crate::rescan::{Compare, Scanned};
 use crate::rules::Rules;
-use crate::search::{run, SearchOptions, SortKey, Target};
+use crate::search::{run, Hidden, SearchOptions, SortKey, Target};
 use crate::state::State;
 use parking_lot::RwLock;
 use search_core::parser::{parse, ParseContext};
@@ -112,7 +112,8 @@ fn paths(st: &State, found: &[crate::search::Ranked]) -> Vec<String> {
 }
 
 fn find(st: &State, text: &str, dirs: Vec<u32>, opts: &SearchOptions) -> (Vec<String>, usize) {
-    let found = run(&[Target { slot: 0, state: st, dirs }], &query(text), opts, &CancelToken::never());
+    let found =
+        run(&[Target { slot: 0, state: st, dirs, near: None }], &query(text), opts, &CancelToken::never());
     (paths(st, &found.hits), found.total)
 }
 
@@ -333,7 +334,11 @@ fn random_changes_match_the_reference_model() {
 #[test]
 fn orphans_cycles_and_exclusions_are_left_out() {
     let dir = TempDir::new();
-    let ex = Exclusions { paths: vec![r"E:\Keep\Secret".into()], names: vec!["Node_Modules".into()] };
+    let ex = Exclusions {
+        paths: vec![r"E:\Keep\Secret".into()],
+        names: vec!["Node_Modules".into()],
+        ..Default::default()
+    };
     let rules = Rules::new("E:", &ex, &[r"E:\keep\docs".into()], &[]);
     let st = build(
         &dir,
@@ -488,7 +493,7 @@ fn damaged_snapshots_are_refused_or_harmless() {
         }
         for q in ["report", "a", "ext:rs", "src\\report", "report main"] {
             let found = run(
-                &[Target { slot: 0, state: &st, dirs: vec![0] }],
+                &[Target { slot: 0, state: &st, dirs: vec![0], near: None }],
                 &query(q),
                 &all(),
                 &CancelToken::never(),
@@ -945,6 +950,46 @@ fn resume_and_unchanged_rules_leave_a_scan_running() {
     assert_eq!(scans(&s), 2);
 }
 
+/// An update that changes the rules must not leave the user without results for the hours of a scan.
+#[test]
+fn an_index_with_other_rules_serves_until_the_scan_is_done() {
+    for format in [None, Some(3u64)] {
+        let dir = TempDir::new();
+        let s = script([entry(10, ROOT, "docs", true), entry(11, 10, "alpha.txt", false)]);
+        let e = engine(&dir);
+        let slot = add(&e, "E:", 1, &s, true);
+        wait("first scan", || ready(&e, slot));
+        e.shutdown();
+        drop(e);
+        if let Some(format) = format {
+            let file = std::fs::read_dir(&dir.0).unwrap().next().unwrap().unwrap().path();
+            let mut bytes = std::fs::read(&file).unwrap();
+            bytes[8..16].copy_from_slice(&format.to_le_bytes());
+            base::sign_header(&mut bytes);
+            std::fs::write(&file, bytes).unwrap();
+        }
+        s.lock().hold = true;
+        s.lock().entries.push(entry(12, 10, "beta.txt", false));
+        let e = engine(&dir);
+        e.configure(|c| c.exclusions.names.push("other".into()));
+        let slot = add(&e, "E:", 1, &s, true);
+        wait("scanning", || scans(&s) == 2);
+        assert_eq!(hits(&e, "alpha"), [r"E:\docs\alpha.txt"], "the old index answers");
+        s.lock().hold = false;
+        wait("the new index", || ready(&e, slot) && hits(&e, "beta").len() == 1);
+        assert_eq!(scans(&s), 2);
+        assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1, "one snapshot is left");
+        e.shutdown();
+        drop(e);
+        let e = engine(&dir);
+        e.configure(|c| c.exclusions.names.push("other".into()));
+        add(&e, "E:", 1, &s, true);
+        wait("restart", || hits(&e, "beta").len() == 1);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(scans(&s), 2, "only one scan for a change of the rules");
+    }
+}
+
 #[test]
 fn an_interrupted_rescan_runs_after_resume() {
     let dir = TempDir::new();
@@ -1165,7 +1210,7 @@ fn rescan(dir: &TempDir, st: State, entries: &[OwnedEntry], bound: usize) -> (St
     };
     match scanned {
         Scanned::Diff(diff) => {
-            let changed = diff.apply(&shared);
+            let changed = diff.apply(&shared, &mut Vec::new());
             let st = shared.into_inner().unwrap();
             (Arc::into_inner(st).unwrap(), changed)
         }
@@ -1358,7 +1403,11 @@ fn assert_same(got: &State, want: &State, what: &str) {
 #[test]
 fn comparing_scans_match_a_full_build() {
     let dir = TempDir::new();
-    let exclusions = Exclusions { paths: vec![r"E:\keep\secret".into()], names: vec!["node_modules".into()] };
+    let exclusions = Exclusions {
+        paths: vec![r"E:\keep\secret".into()],
+        names: vec!["node_modules".into()],
+        ..Default::default()
+    };
     let ruled = Rules::new("E:", &exclusions, &[r"E:\docs".into()], &[r"E:\keep".into()]);
     for seed in 1..=150u64 {
         let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
@@ -1791,7 +1840,7 @@ fn bench_latin_names() {
         let mut total = 0;
         for _ in 0..31 {
             let start = Instant::now();
-            let target = [Target { slot: 0, state: &st, dirs: vec![0] }];
+            let target = [Target { slot: 0, state: &st, dirs: vec![0], near: None }];
             total = run(&target, &q, &SearchOptions::default(), &CancelToken::never()).total;
             times.push(start.elapsed());
         }
@@ -1875,4 +1924,729 @@ fn searches_that_meet_at_a_new_snapshot_do_not_hang() {
         let _ = done.send(());
     });
     finished.recv_timeout(Duration::from_secs(120)).expect("the searches wait for each other");
+}
+
+/// The names in the order of a search below the root.
+fn ranked(
+    entries: &[(u64, u64, &str, bool)],
+    text: &str,
+    near: Option<u32>,
+    opts: &SearchOptions,
+) -> (Vec<String>, bool) {
+    let dir = TempDir::new();
+    let rules = Rules::new("E:", &Exclusions::default(), &[], &[]);
+    let st = build(&dir, 1, collect(entries.iter().map(|&(i, p, n, d)| entry(i, p, n, d))), &rules);
+    let targets = [Target { slot: 0, state: &st, dirs: vec![0], near }];
+    let found = run(&targets, &query(text), opts, &CancelToken::never());
+    let names = paths(&st, &found.hits).iter().map(|p| p.trim_start_matches('\\').to_string()).collect();
+    (names, found.loose)
+}
+
+const RUST: [(u64, u64, &str, bool); 8] = [
+    (10, ROOT, "Rust Projects", true),
+    (11, 10, "Fynder", true),
+    (12, ROOT, "Apps Projects", true),
+    (13, 12, "rust", true),
+    (14, 13, "rust.py", false),
+    (15, ROOT, "old-rust_projects.txt", false),
+    (16, ROOT, "projects of rust", true),
+    (17, 11, "Chrome settings.json", false),
+];
+
+#[test]
+fn all_words_in_the_name_beat_a_word_in_a_folder_above() {
+    let (names, loose) = ranked(&RUST, "rust projects", None, &all());
+    assert_eq!(names[0], "Rust Projects");
+    for both in ["old-rust_projects.txt", "projects of rust"] {
+        assert!(names[1..3].contains(&both.to_string()), "{both} in {names:?}");
+    }
+    assert!(names[3..].contains(&r"Apps Projects\rust".to_string()), "{names:?}");
+    assert!(!loose);
+    let (names, _) = ranked(&RUST, "projects rust", None, &all());
+    assert!(names[..3].contains(&"Rust Projects".to_string()), "in any order: {names:?}");
+}
+
+#[test]
+fn what_is_in_the_open_folder_comes_first() {
+    assert_eq!(ranked(&RUST, "rust", None, &all()).0[0], r"Apps Projects\rust", "the exact name");
+    let (names, _) = ranked(&RUST, "rust", Some(0), &all());
+    let own = names.iter().take_while(|n| !n.contains('\\')).count();
+    assert_eq!((own, names[0].as_str()), (3, "Rust Projects"), "{names:?}");
+}
+
+#[test]
+fn similar_names_only_when_nothing_matches() {
+    let opts = SearchOptions { loose: true, ..Default::default() };
+    let first = |text: &str| {
+        let (names, loose) = ranked(&RUST, text, None, &opts);
+        (names.first().cloned().unwrap_or_default(), loose)
+    };
+    assert_eq!(first("rust projects"), ("Rust Projects".into(), false));
+    for typo in ["rsut projects", "rust porjects", "rust prjoects", "ruust projects", "rust projekts"] {
+        assert_eq!(first(typo), ("Rust Projects".into(), true), "{typo}");
+    }
+    assert_eq!(first("chorme settings").0, r"Rust Projects\Fynder\Chrome settings.json");
+    // Names that can be read as an abbreviation of the words do not hide the typing error.
+    let mut more = RUST.to_vec();
+    more.push((18, ROOT, "Run Setup Utility for projects", true));
+    let (names, similar) = ranked(&more, "rsut projects", None, &opts);
+    assert_eq!((names[0].as_str(), similar), ("Rust Projects", true), "{names:?}");
+    assert!(names.contains(&"Run Setup Utility for projects".to_string()), "{names:?}");
+    let (names, similar) = ranked(&more, "rsut", None, &opts);
+    assert_eq!((names[0].as_str(), similar), ("Run Setup Utility for projects", false), "{names:?}");
+    assert!(names.contains(&"Rust Projects".to_string()), "{names:?}");
+    // Nor does a word in the middle of another one, with the rest in a folder above.
+    let mut more = RUST.to_vec();
+    more.push((19, 12, "usersUtils.js", false));
+    let (names, similar) = ranked(&more, "rsut projects", None, &opts);
+    assert_eq!((names[0].as_str(), similar), ("Rust Projects", true), "{names:?}");
+    // A real match stays one, however weak it is.
+    let mut more = RUST.to_vec();
+    more.extend([(20, ROOT, "2024", true), (21, 20, "annualreport.pdf", false)]);
+    let (names, similar) = ranked(&more, "report 2024", None, &opts);
+    assert_eq!((names, similar), (vec![r"2024\annualreport.pdf".to_string()], false));
+    // A word that is nowhere does not hide what the others find.
+    assert_eq!(first("fynder qqqqq"), (r"Rust Projects\Fynder".into(), true));
+    assert_eq!(first("qqqqq wwwww"), (String::new(), false));
+    assert_eq!(first("\"rsut projects\""), (String::new(), false), "a phrase is literal");
+    let strict = ranked(&RUST, "rsut projects", None, &SearchOptions { fuzzy: false, ..Default::default() });
+    assert!(strict.0.is_empty());
+}
+
+#[test]
+fn hidden_folders_are_listed_but_not_what_is_inside() {
+    const HIDE: u8 = search_core::flags::HIDDEN;
+    let entries = [
+        (10, ROOT, "secret stuff", true, HIDE),
+        (11, 10, "inner", true, 0),
+        (12, 11, "secret plan.txt", false, 0),
+        (13, ROOT, "secret note.txt", false, HIDE),
+        (14, ROOT, "open", true, 0),
+        (15, 14, "plan b.txt", false, 0),
+    ]
+    .map(|(i, p, n, d, f)| {
+        let e = entry(i, p, n, d);
+        OwnedEntry { flags: e.flags | f, ..e }
+    });
+    let dir = TempDir::new();
+    let st = build(&dir, 1, collect(entries), &Rules::new("E:", &Exclusions::default(), &[], &[]));
+    let search = |text: &str, dirs: Vec<u32>, hidden: Hidden, last: bool| {
+        let opts = SearchOptions { hidden, hidden_last: last, loose: last, ..Default::default() };
+        let targets = [Target { slot: 0, state: &st, dirs, near: None }];
+        let found = run(&targets, &query(text), &opts, &CancelToken::never());
+        let mut names = paths(&st, &found.hits);
+        names.sort();
+        (names, found.hidden, found.loose)
+    };
+    let all = || vec![0];
+    let (folder, inside, note) =
+        (r"\secret stuff", r"\secret stuff\inner\secret plan.txt", r"\secret note.txt");
+    let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(search("secret", all(), Hidden::Folders, true), (v(&[folder]), false, false));
+    assert_eq!(search("plan", all(), Hidden::Folders, true).0, v(&[r"\open\plan b.txt"]));
+    // Nothing else matches: the hidden ones, and before similar names.
+    assert_eq!(search("secret plan", all(), Hidden::Folders, true), (v(&[inside]), true, false));
+    assert_eq!(search("secret plan", all(), Hidden::Folders, false), (v(&[]), false, false));
+    assert_eq!(search("secret", all(), Hidden::All, false).0.len(), 3);
+    assert_eq!(search("hidden: secret", all(), Hidden::Folders, true).0, v(&[note, folder, inside]));
+    assert_eq!(search("hidden: open", all(), Hidden::Folders, false).0, v(&[]));
+    // Inside the folder it is an ordinary search.
+    let below = st.lookup(&st.base.view(), &[b"secret stuff".to_vec()]).unwrap();
+    assert_eq!(search("plan", vec![below], Hidden::Folders, false).0, v(&[inside]));
+}
+
+#[test]
+fn an_abbreviation_does_not_keep_a_hidden_file_from_being_found() {
+    const HIDE: u8 = search_core::flags::HIDDEN;
+    let entries = [
+        (10, ROOT, "vault", true, HIDE),
+        (11, 10, "zebra.txt", false, 0),
+        (12, ROOT, "zoo entry before the rain again.txt", false, 0),
+    ]
+    .map(|(i, p, n, d, f)| {
+        let e = entry(i, p, n, d);
+        OwnedEntry { flags: e.flags | f, ..e }
+    });
+    let dir = TempDir::new();
+    let st = build(&dir, 1, collect(entries), &Rules::new("E:", &Exclusions::default(), &[], &[]));
+    let search = |last: bool| {
+        let opts = SearchOptions { hidden: Hidden::Folders, hidden_last: last, ..Default::default() };
+        let targets = [Target { slot: 0, state: &st, dirs: vec![0], near: None }];
+        let found = run(&targets, &query("zebra"), &opts, &CancelToken::never());
+        (paths(&st, &found.hits), paths(&st, &found.aside), found.hidden)
+    };
+    let short = vec![r"\zoo entry before the rain again.txt".to_string()];
+    assert_eq!(search(true), (short.clone(), vec![r"\vault\zebra.txt".to_string()], false));
+    assert_eq!(search(false), (short, vec![], false));
+}
+
+#[test]
+fn filters_alone_list_the_newest_first() {
+    let files = [(10, ROOT, "a.mp4", false), (30, ROOT, "b.mkv", false), (20, ROOT, "c.mp4", false)];
+    // One day apart.
+    let entries =
+        files.map(|(i, p, n, d)| OwnedEntry { modified: Some(i as i64 * 86_400), ..entry(i, p, n, d) });
+    let dir = TempDir::new();
+    let st = build(&dir, 1, collect(entries), &Rules::new("E:", &Exclusions::default(), &[], &[]));
+    let opts = SearchOptions { newest: true, ..Default::default() };
+    assert_eq!(find(&st, "video:", vec![0], &opts).0, [r"\b.mkv", r"\c.mp4", r"\a.mp4"]);
+}
+
+#[test]
+fn the_name_map_leaves_out_blocks_but_no_results() {
+    // Every block of records has names of its own, and a few words are in many of them.
+    let word = |i: u64| ["alpha", "bravo", "charlie", "delta"][(i / 3_000 % 4) as usize];
+    let entries = (10..20_000).map(|i| entry(i, ROOT, &format!("{} {i:05} report.txt", word(i)), false));
+    let dir = TempDir::new();
+    let rules = Rules::new("E:", &Exclusions::default(), &[], &[]);
+    let st = build(&dir, 1, collect(entries), &rules);
+    let texts = ["charlie", "bravo 041", "12345", "report", "ta 1", "zz", "x", "nothing here"];
+    let plain = texts.map(|t| find(&st, t, vec![0], &all()));
+    assert!(st.base.name_map().is_none());
+    st.base.map_names();
+    let map = st.base.name_map().expect("made");
+    for (text, plain) in texts.iter().zip(plain) {
+        assert_eq!(find(&st, text, vec![0], &all()), plain, "{text}");
+    }
+    let count = |text: &[u8]| {
+        let mut n = 0;
+        map.parts(5..st.n(), text, |r| n += r.end - r.start);
+        n
+    };
+    assert_eq!((count(b"re"), count(b"report")), (st.n() - 5, st.n() - 5));
+    assert!(count(b"charlie") < st.n() / 2 && count(b"qzxv") == 0);
+}
+
+// ---- closed folders and program packages ---------------------------------------------------------
+
+use crate::smart::{self, PACKAGE_MIN_RUNTIME};
+
+fn smart_rules(keep: &[&str]) -> Rules {
+    let keep: Vec<String> = keep.iter().map(|k| k.to_string()).collect();
+    Rules::new("E:", &Exclusions::default(), &keep, &[])
+}
+
+/// Entries from paths below the root; a path that ends in `\` is a folder, and folders that a path
+/// goes through are made.
+fn tree(paths: &[String]) -> Vec<OwnedEntry> {
+    let mut ids: BTreeMap<String, u64> = BTreeMap::new();
+    let mut out = Vec::new();
+    for path in paths {
+        let parts: Vec<&str> = path.trim_end_matches('\\').split('\\').collect();
+        for n in 1..=parts.len() {
+            let full = parts[..n].join("\\");
+            if ids.contains_key(&full) {
+                continue;
+            }
+            let dir = n < parts.len() || path.ends_with('\\');
+            let id = 100 + ids.len() as u64;
+            let parent = if n == 1 { ROOT } else { ids[&parts[..n - 1].join("\\")] };
+            out.push(entry(id, parent, parts[n - 1], dir));
+            ids.insert(full, id);
+        }
+    }
+    out
+}
+
+fn texts(paths: &[&str]) -> Vec<String> {
+    paths.iter().map(|p| p.to_string()).collect()
+}
+
+/// What a full build of `paths` holds.
+fn kept_of(paths: &[String], rules: &Rules) -> BTreeSet<String> {
+    let dir = TempDir::new();
+    state_paths(&build(&dir, fresh_seq(), collect(tree(paths)), rules))
+}
+
+fn has(set: &BTreeSet<String>, path: &str) -> bool {
+    set.contains(&format!("\\{path}"))
+}
+
+/// A folder `at` with a program and `libraries` run-time files.
+fn program(at: &str, libraries: u32) -> Vec<String> {
+    let mut list = vec![format!("{at}\\app.exe")];
+    list.extend((0..libraries).map(|i| format!("{at}\\lib{i}.dll")));
+    list
+}
+
+#[test]
+fn folders_are_closed_by_name_and_by_evidence() {
+    let paths = texts(&[
+        r"web\node_modules\left-pad\index.js",
+        r"web\NODE_MODULES.bak\kept.js",
+        r"web\.git\objects\ab",
+        r"py\__pycache__\m.pyc",
+        r"rust\Cargo.toml",
+        r"rust\target\debug\x.exe",
+        r"rust\src\main.rs",
+        r"java\pom.xml",
+        r"java\target\x.jar",
+        r"php\composer.json",
+        r"php\vendor\lib.php",
+        r"go\go.mod",
+        r"go\vendor\lib.go",
+        r"net\App.csproj",
+        r"net\bin\App.dll",
+        r"net\obj\a.cache",
+        r"fs\App.fsproj",
+        r"fs\bin\x",
+        r"droid\build.gradle.kts",
+        r"droid\build\x",
+        r"c\CMakeLists.txt",
+        r"c\build\x.o",
+        r"dart\pubspec.yaml",
+        r"dart\build\x",
+        r"env\pyvenv.cfg",
+        r"env\Lib\m.py",
+        r"cache\CACHEDIR.TAG",
+        r"cache\blob",
+        // The same names without their evidence, or with evidence that is a folder.
+        r"plain\target\notes.txt",
+        r"plain\vendor\notes.txt",
+        r"plain\bin\notes.txt",
+        r"plain\obj\notes.txt",
+        r"plain\build\notes.txt",
+        r"odd\Cargo.toml\",
+        r"odd\target\notes.txt",
+        r"other\composer.json",
+        r"other\build\notes.txt",
+        r"Documents\Projects\report.docx",
+    ]);
+    let got = kept_of(&paths, &smart_rules(&[]));
+    for folder in [r"web\node_modules", r"web\.git", r"py\__pycache__", r"rust\target", r"java\target"] {
+        assert!(has(&got, folder), "{folder} is found");
+    }
+    let closed = [
+        r"web\node_modules\",
+        r"web\.git\",
+        r"py\__pycache__\",
+        r"rust\target\",
+        r"java\target\",
+        r"php\vendor\",
+        r"go\vendor\",
+        r"net\bin\",
+        r"net\obj\",
+        r"fs\bin\",
+        r"droid\build\",
+        r"c\build\",
+        r"dart\build\",
+        r"env\",
+        r"cache\",
+    ];
+    for folder in closed {
+        let inside = got.iter().find(|p| p[1..].starts_with(folder));
+        assert_eq!(inside, None, "{folder} is closed");
+    }
+    for path in [
+        r"web\NODE_MODULES.bak\kept.js",
+        r"rust\src\main.rs",
+        r"plain\target\notes.txt",
+        r"plain\vendor\notes.txt",
+        r"plain\bin\notes.txt",
+        r"plain\obj\notes.txt",
+        r"plain\build\notes.txt",
+        r"odd\target\notes.txt",
+        r"other\build\notes.txt",
+        r"Documents\Projects\report.docx",
+        r"env",
+        r"cache",
+    ] {
+        assert!(has(&got, path), "{path}: {got:?}");
+    }
+    // Switched off, everything is there.
+    let off = Exclusions { smart: false, ..Default::default() };
+    let off = Rules::new("E:", &off, &[], &[]);
+    assert_eq!(kept_of(&paths, &off).len(), tree(&paths).len());
+    assert_ne!(off.hash, smart_rules(&[]).hash, "toggling rebuilds");
+}
+
+#[test]
+fn program_packages_lose_their_run_time_files_and_nothing_else() {
+    let mut paths = program("tool", PACKAGE_MIN_RUNTIME);
+    paths.extend(texts(&[
+        r"tool\uninstall.msi",
+        r"tool\run.bat",
+        r"tool\manual.pdf",
+        r"tool\photo.jpg",
+        r"tool\data.bin",
+        r"tool\save.dat",
+        r"tool\resources\app.pak",
+        r"tool\resources\icon.png",
+        r"tool\resources\clip.mp4",
+        r"tool\resources\backup.zip",
+        r"tool\resources\main.rs",
+        r"tool\resources\deeper\x.pyd",
+        r"tool\resources\deeper\notes.txt",
+    ]));
+    paths.extend(program("few", PACKAGE_MIN_RUNTIME - 1));
+    paths.extend((0..40).map(|i| format!("libraries\\l{i}.dll")));
+    paths.extend((0..40).map(|i| format!("Photos\\{i}.jpg")));
+    paths.push(r"Photos\viewer.exe".into());
+    // The program is one folder further down: what is above it is no package.
+    paths.push(r"above\x.dll".into());
+    paths.extend(program(r"above\app", PACKAGE_MIN_RUNTIME));
+    let got = kept_of(&paths, &smart_rules(&[]));
+    let lost: Vec<String> =
+        tree(&paths).len().checked_sub(got.len()).map(|_| paths.clone()).unwrap_or_default();
+    for path in &lost {
+        let package = path.starts_with(r"tool\") || path.starts_with(r"above\app\");
+        let runtime = smart::is_runtime_file(path.as_bytes());
+        assert_eq!(has(&got, path), !(package && runtime), "{path}");
+    }
+    assert!(has(&got, r"tool\resources\deeper"), "sub folders stay");
+    assert!(!has(&got, r"tool\resources\deeper\x.pyd"));
+}
+
+#[test]
+fn roots_and_folders_of_the_user_are_never_closed() {
+    let mut paths = program("Users\\me\\Downloads", 30);
+    paths.extend(texts(&[
+        r"Cargo.toml",
+        r"pyvenv.cfg",
+        r"Users\me\Downloads\sub\x.dll",
+        r"work\node_modules\mine\a.js",
+        r"work\node_modules\mine\node_modules\b.js",
+        r"Users\me\Downloads\web\node_modules\c.js",
+    ]));
+    paths.extend(program("Root", 30));
+    let keep = [r"E:\Users\me\Downloads", r"E:\work\node_modules\mine"];
+    let got = kept_of(&paths, &smart_rules(&keep));
+    for path in [
+        r"pyvenv.cfg",
+        r"Users\me\Downloads\lib0.dll",
+        r"Users\me\Downloads\sub\x.dll",
+        r"work\node_modules\mine\a.js",
+    ] {
+        assert!(has(&got, path), "{path}");
+    }
+    assert!(!has(&got, r"work\node_modules\mine\node_modules\b.js"), "below a kept folder rules hold");
+    assert!(!has(&got, r"Users\me\Downloads\web\node_modules\c.js"));
+    assert!(!has(&got, r"Root\lib0.dll"));
+}
+
+#[test]
+fn closed_folders_follow_live_changes() {
+    let dir = TempDir::new();
+    let rules = smart_rules(&[]);
+    let list = [
+        entry(10, ROOT, "p", true),
+        entry(11, 10, "target", true),
+        entry(12, 11, "x.o", false),
+        entry(13, 10, "data", true),
+        entry(14, 13, "a.txt", false),
+        entry(15, 10, "src", true),
+    ];
+    let mut st = build(&dir, 1, collect(list), &rules);
+    let set = |list: &[&str]| -> BTreeSet<String> { list.iter().map(|s| s.to_string()).collect() };
+    let apply = |st: &mut State, e: OwnedEntry| {
+        let mut new = Vec::new();
+        st.apply(Change::Upsert(e), &mut new);
+        new.len()
+    };
+    let open = set(&[r"\p", r"\p\data", r"\p\data\a.txt", r"\p\src", r"\p\target", r"\p\target\x.o"]);
+    assert_eq!(state_paths(&st), open, "no evidence yet");
+
+    // The evidence appears.
+    apply(&mut st, entry(20, 10, "Cargo.toml", false));
+    let closed = set(&[r"\p", r"\p\Cargo.toml", r"\p\data", r"\p\data\a.txt", r"\p\src", r"\p\target"]);
+    assert_eq!(state_paths(&st), closed);
+    // A build writes into it: nothing changes, and nothing is to be listed.
+    let size = st.delta_size();
+    assert_eq!(apply(&mut st, entry(30, 11, "debug", true)), 0);
+    apply(&mut st, entry(31, 30, "x.exe", false));
+    apply(&mut st, entry(32, 11, ".lock", false));
+    st.apply(Change::Listing { id: 11, listable: true }, &mut Vec::new());
+    st.apply(Change::Delete(32), &mut Vec::new());
+    assert_eq!((state_paths(&st), st.delta_size()), (closed.clone(), size));
+    // An open folder that gets a closed name loses its content, and what moves in is not taken.
+    apply(&mut st, entry(13, 10, "node_modules", true));
+    apply(&mut st, entry(14, 13, "a.txt", false));
+    assert!(!state_paths(&st).contains(r"\p\node_modules\a.txt"));
+    // Into a closed folder a file disappears from the index.
+    apply(&mut st, entry(20, 11, "Cargo.toml", false));
+    assert!(!state_paths(&st).iter().any(|p| p.ends_with("Cargo.toml")));
+    // Renamed back to an ordinary name it is to be listed again.
+    assert_eq!(apply(&mut st, entry(13, 10, "data", true)), 1);
+    apply(&mut st, entry(14, 13, "a.txt", false));
+    assert!(state_paths(&st).contains(r"\p\data\a.txt"));
+    let again = reloaded(&dir, &st);
+    assert_eq!(records(&again), records(&st));
+    // A compaction keeps closed what it can not prove any more.
+    let mut c = Collector::default();
+    st.export(&mut c);
+    let compacted = build(&dir, 2, c, &rules);
+    assert_eq!(records(&compacted), records(&st));
+
+    // An environment: its own file closes it, and it stays closed wherever it goes.
+    apply(&mut st, entry(40, 10, "env", true));
+    apply(&mut st, entry(41, 40, "lib.py", false));
+    apply(&mut st, entry(42, 40, "pyvenv.cfg", false));
+    apply(&mut st, entry(43, 40, "more.py", false));
+    assert!(!state_paths(&st).iter().any(|p| p.starts_with(r"\p\env\")));
+    assert_eq!(apply(&mut st, entry(40, 15, "venv2", true)), 0);
+    apply(&mut st, entry(41, 40, "lib.py", false));
+    assert!(!state_paths(&st).iter().any(|p| p.starts_with(r"\p\src\venv2\")));
+}
+
+#[test]
+fn a_package_stays_one_through_changes_and_compaction() {
+    let dir = TempDir::new();
+    let rules = smart_rules(&[]);
+    let mut paths = program("tool", PACKAGE_MIN_RUNTIME);
+    paths.extend(texts(&[r"tool\sub\a.txt", r"other\b.dll"]));
+    let list = tree(&paths);
+    let id = |name: &str| list.iter().find(|e| e.name == name.encode_utf16().collect::<Vec<_>>()).unwrap().id;
+    let (tool, sub, other) = (id("tool"), id("sub"), id("other"));
+    let mut st = build(&dir, 1, collect(list.clone()), &rules);
+    st.apply(Change::Upsert(entry(900, tool, "new.dll", false)), &mut Vec::new());
+    st.apply(Change::Upsert(entry(901, sub, "new.pyd", false)), &mut Vec::new());
+    st.apply(Change::Upsert(entry(902, tool, "new.pdf", false)), &mut Vec::new());
+    // A folder that moves in loses its libraries.
+    st.apply(Change::Upsert(entry(other, sub, "other", true)), &mut Vec::new());
+    let got = state_paths(&st);
+    assert!(!got.iter().any(|p| p.ends_with(".dll") || p.ends_with(".pyd")), "{got:?}");
+    assert!(has(&got, r"tool\new.pdf") && has(&got, r"tool\sub\other"));
+    let mut c = Collector::default();
+    st.export(&mut c);
+    let mut compacted = build(&dir, 2, c, &rules);
+    assert_eq!(records(&compacted), records(&st));
+    compacted.apply(Change::Upsert(entry(903, sub, "late.dll", false)), &mut Vec::new());
+    assert!(!state_paths(&compacted).iter().any(|p| p.ends_with(".dll")));
+}
+
+/// Random drives with the names that the rules care about.
+const SMART_DIRS: [&str; 9] = ["a", "b", "target", "bin", "build", "node_modules", "vendor", "kept", "env"];
+const SMART_FILES: [&str; 9] = [
+    "report.txt",
+    "Cargo.toml",
+    "App.csproj",
+    "CMakeLists.txt",
+    "composer.json",
+    "pyvenv.cfg",
+    "CACHEDIR.TAG",
+    "app.exe",
+    "lib.dll",
+];
+
+fn smart_mutate(drive: &mut Drive, r: &mut Rng) {
+    let dirs = drive.dirs();
+    let into = dirs[r.below(dirs.len())];
+    let add = |drive: &mut Drive, parent: u64, name: String, dir: bool| {
+        let name: Vec<u16> = name.encode_utf16().collect();
+        if !drive.taken(parent, &name) {
+            let mut e = entry(drive.next_id, parent, "x", dir);
+            e.name = name;
+            drive.entries.push(e);
+            drive.next_id += 1;
+        }
+    };
+    let choice = r.below(100);
+    if drive.entries.is_empty() || choice < 25 {
+        let name = SMART_DIRS[r.below(SMART_DIRS.len())].to_string();
+        return add(drive, into, name, true);
+    }
+    if choice < 50 {
+        let name = SMART_FILES[r.below(SMART_FILES.len())];
+        // Mostly ordinary files, so that not everything is closed.
+        let name = if r.chance(60) { format!("{}-{name}", r.below(9)) } else { name.to_string() };
+        return add(drive, into, name, false);
+    }
+    if choice < 56 {
+        // A program arrives with its libraries.
+        add(drive, into, "setup.exe".into(), false);
+        for i in 0..PACKAGE_MIN_RUNTIME {
+            add(drive, into, format!("p{i}.dll"), false);
+        }
+        return;
+    }
+    let at = r.below(drive.entries.len());
+    let old = drive.entries[at].clone();
+    let is_dir = old.flags & flags::DIR != 0;
+    match r.below(5) {
+        0 => {
+            let mut gone = vec![old.id];
+            while let Some(id) = gone.pop() {
+                gone.extend(drive.entries.iter().filter(|e| e.parent == id).map(|e| e.id));
+                drive.entries.retain(|e| e.id != id);
+            }
+        }
+        1 | 2 if !drive.inside(into, old.id) => {
+            let names: &[&str] = if is_dir { &SMART_DIRS } else { &SMART_FILES };
+            let name: Vec<u16> = names[r.below(names.len())].encode_utf16().collect();
+            let name = if r.chance(50) { old.name.clone() } else { name };
+            if !drive.taken(into, &name) {
+                (drive.entries[at].parent, drive.entries[at].name) = (into, name);
+            }
+        }
+        3 if is_dir => drive.entries[at].flags ^= flags::UNLISTED,
+        _ => drive.entries[at].modified = Some(2_000_000 + r.below(100) as i64),
+    }
+}
+
+#[test]
+fn a_check_fills_a_folder_that_is_closed_no_more() {
+    let dir = TempDir::new();
+    let s = script([
+        entry(10, ROOT, "reopened", true),
+        entry(11, 10, "pyvenv.cfg", false),
+        entry(12, ROOT, "plain.txt", false),
+    ]);
+    let e = engine(&dir);
+    let slot = add(&e, "E:", 1, &s, false);
+    wait("first scan", || ready(&e, slot));
+    assert_ne!(e.lookup(r"E:\reopened").unwrap().flags & flags::CLOSED, 0);
+    e.shutdown();
+    drop(e);
+    s.lock().entries.retain(|e| e.id != 11);
+    let e = engine(&dir);
+    add(&e, "E:", 1, &s, false);
+    wait("its content", || hits(&e, "came-along") == [r"E:\reopened\came-along.txt"]);
+    assert_eq!(scans(&s), 2);
+}
+
+#[test]
+fn files_of_a_volume_that_is_not_used_can_be_deleted() {
+    let dir = TempDir::new();
+    let (e, _, _) = one_volume(&dir, true);
+    e.forget(1);
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1, "in use");
+    e.shutdown();
+    drop(e);
+    let e = engine(&dir);
+    e.forget(2);
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1, "another volume");
+    e.forget(1);
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+/// What a source that reads no closed folder delivers: the walk. `inside` tells which.
+fn walked(entries: &[OwnedEntry], rules: &Rules) -> Vec<OwnedEntry> {
+    let mut by_parent: BTreeMap<u64, Vec<&OwnedEntry>> = BTreeMap::new();
+    entries.iter().for_each(|e| by_parent.entry(e.parent).or_default().push(e));
+    let name = |e: &OwnedEntry| String::from_utf16_lossy(&e.name);
+    let markers = |dir: u64| {
+        let files = by_parent.get(&dir).into_iter().flatten().filter(|e| e.flags & flags::DIR == 0);
+        files.fold(0, |m, e| m | smart::marker(name(e).as_bytes()))
+    };
+    let kept = |e: &OwnedEntry| e.parent == ROOT && rules.keeps(&[name(e).to_lowercase().into_bytes()]);
+    let open: BTreeSet<u64> = entries.iter().filter(|e| kept(e)).map(|e| e.id).chain([ROOT]).collect();
+    let mut out = Vec::new();
+    let mut stack = vec![ROOT];
+    while let Some(dir) = stack.pop() {
+        let beside = markers(dir);
+        for &e in by_parent.get(&dir).into_iter().flatten() {
+            out.push(e.clone());
+            let own_closed = !open.contains(&dir) && beside & smart::OWN != 0;
+            let closed = !kept(e) && rules.closes(name(e).as_bytes(), beside, 0);
+            if e.flags & flags::DIR != 0 && !own_closed && !closed {
+                stack.push(e.id);
+            }
+        }
+    }
+    out
+}
+
+/// The rules written down a second time, over the drive itself.
+fn expected(entries: &[OwnedEntry], keep: &[Vec<u8>]) -> BTreeSet<String> {
+    let name = |e: &OwnedEntry| String::from_utf16_lossy(&e.name);
+    let census = |dir: u64| {
+        let mut census = smart::Census::default();
+        let files = entries.iter().filter(|e| e.parent == dir && e.flags & flags::DIR == 0);
+        files.for_each(|e| census.add(name(e).as_bytes()));
+        census
+    };
+    let mut out = BTreeSet::new();
+    let mut stack = vec![(ROOT, String::new(), false)];
+    while let Some((dir, path, package)) = stack.pop() {
+        let beside = census(dir).markers;
+        for e in entries.iter().filter(|e| e.parent == dir) {
+            let n = name(e);
+            let full = format!("{path}\\{n}");
+            if e.flags & flags::DIR == 0 {
+                if !(package && smart::is_runtime_file(n.as_bytes())) {
+                    out.insert(full);
+                }
+                continue;
+            }
+            out.insert(full.clone());
+            if e.flags & flags::UNLISTED != 0 {
+                continue;
+            }
+            let own = census(e.id);
+            let kept = dir == ROOT && keep.iter().any(|k| *k == n.to_lowercase().into_bytes());
+            let closed = !kept
+                && (smart::closed_by_name(n.as_bytes())
+                    || smart::sibling_evidence(n.as_bytes()) & beside != 0
+                    || own.markers & smart::OWN != 0);
+            if !closed {
+                stack.push((e.id, full, !kept && (package || own.is_package())));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn comparing_scans_with_closed_folders_match_a_full_build() {
+    let dir = TempDir::new();
+    let rules = smart_rules(&[r"E:\kept"]);
+    let keep = vec![b"kept".to_vec()];
+    for seed in 1..=150u64 {
+        let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut drive = Drive { entries: Vec::new(), next_id: 100 };
+        for _ in 0..r.below(120) {
+            smart_mutate(&mut drive, &mut r);
+        }
+        let mut st = build(&dir, fresh_seq(), collect(drive.scanned(&mut r)), &rules);
+        assert_eq!(state_paths(&st), expected(&drive.entries, &keep), "seed {seed} first build");
+        for round in 0..5 {
+            for _ in 0..r.below(if round % 2 == 0 { 6 } else { 40 }) {
+                smart_mutate(&mut drive, &mut r);
+            }
+            // Live changes, some of which the drive does not bear out.
+            if r.chance(50) {
+                let mut other = drive.clone();
+                for _ in 0..r.below(20) {
+                    smart_mutate(&mut other, &mut r);
+                }
+                for e in other.entries.iter().filter(|e| !drive.entries.contains(e)) {
+                    st.apply(Change::Upsert(e.clone()), &mut Vec::new());
+                }
+                for e in drive.entries.iter().filter(|e| !other.entries.iter().any(|o| o.id == e.id)) {
+                    st.apply(Change::Delete(e.id), &mut Vec::new());
+                }
+                state_paths(&st); // no orphans
+            }
+            let bound = if r.chance(10) { r.below(10) } else { usize::MAX };
+            // A walk leaves closed folders unread; another source may deliver everything.
+            let all_of_it = r.chance(30);
+            let list = |r: &mut Rng| {
+                let mut list = drive.scanned(r);
+                if !all_of_it {
+                    let read: BTreeSet<u64> = walked(&list, &rules).iter().map(|e| e.id).collect();
+                    list.retain(|e| read.contains(&e.id));
+                }
+                list
+            };
+            let what = format!("seed {seed} round {round} bound {bound} all {all_of_it}");
+            let want = build(&dir, fresh_seq(), collect(list(&mut r)), &rules);
+            assert_eq!(state_paths(&want), expected(&drive.entries, &keep), "{what}: full build");
+            // A folder that opens again, or a package that is none any more, takes a second check.
+            for check in 0..2 {
+                st = rescan(&dir, st, &list(&mut r), if check == 0 { bound } else { usize::MAX }).0;
+                state_paths(&st);
+            }
+            assert_same(&st, &want, &what);
+            let (same, changed) = rescan(&dir, reloaded(&dir, &st), &list(&mut r), usize::MAX);
+            assert!(!changed, "{what}: changed by the same entries");
+            assert_same(&same, &want, &format!("{what} again"));
+            drop(want);
+            if r.chance(15) {
+                let mut c = Collector::default();
+                st.export(&mut c);
+                st = build(&dir, fresh_seq(), c, &rules);
+                assert_eq!(state_paths(&st), expected(&drive.entries, &keep), "{what}: compacted");
+            }
+        }
+    }
 }

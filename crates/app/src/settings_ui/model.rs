@@ -55,6 +55,14 @@ pub fn to_ui(s: &Settings) -> SettingsData {
         enter_selects: s.explorer.enter_on_file == EnterOnFile::Select,
         bar_rows: nearest_rows(BAR_ROWS, s.explorer.max_rows),
         index_removable: s.index.removable_allowed,
+        index_personal_downloads: s.index.personal_folders.downloads,
+        index_personal_desktop: s.index.personal_folders.desktop,
+        index_personal_documents: s.index.personal_folders.documents,
+        index_personal_pictures: s.index.personal_folders.pictures,
+        index_personal_music: s.index.personal_folders.music,
+        index_personal_videos: s.index.personal_folders.videos,
+        index_visited: s.index.visited_folders,
+        index_smart: s.index.smart_folders,
         theme: match s.appearance.theme {
             Theme::System => 0,
             Theme::Light => 1,
@@ -87,6 +95,13 @@ pub fn from_ui(d: &SettingsData, s: &mut Settings) {
     s.explorer.auto_quick_switch = d.auto_quick_switch;
     s.explorer.enter_on_file = if d.enter_selects { EnterOnFile::Select } else { EnterOnFile::Open };
     s.index.removable_allowed = d.index_removable;
+    let p = &mut s.index.personal_folders;
+    (p.downloads, p.desktop, p.documents) =
+        (d.index_personal_downloads, d.index_personal_desktop, d.index_personal_documents);
+    (p.pictures, p.music, p.videos) =
+        (d.index_personal_pictures, d.index_personal_music, d.index_personal_videos);
+    s.index.visited_folders = d.index_visited;
+    s.index.smart_folders = d.index_smart;
     s.privacy.history_enabled = d.remember_history;
     s.updates.automatic = d.update_automatically;
     s.appearance.theme = match d.theme {
@@ -223,6 +238,17 @@ pub fn adopt(current: &Settings, mut new: Settings) -> (Settings, String) {
     let mut notes = vec!["Settings imported.".to_string()];
     // Drive switches are keyed to this PC.
     new.index.volumes = current.index.volumes.clone();
+    // Indexing the drive of Windows is a choice of this PC: an import never adds it.
+    if new.index.system_drive != current.index.system_drive {
+        new.index.system_drive = current.index.system_drive;
+        notes.push("The system drive setting was not changed.".to_string());
+    }
+    // Folders the user stayed in are this PC's history, and indexing them is a choice of this PC.
+    new.index.visited = current.index.visited.clone();
+    if new.index.visited_folders != current.index.visited_folders {
+        new.index.visited_folders = current.index.visited_folders;
+        notes.push("Index folders I open was not changed.".to_string());
+    }
 
     let count = new.index.extra_folders.len();
     let known = &current.index.extra_folders;
@@ -626,6 +652,28 @@ mod tests {
     }
 
     #[test]
+    fn an_import_does_not_switch_the_system_drive_on_or_off() {
+        let current = Settings::default();
+        let mut file = Settings::default();
+        file.index.system_drive = true;
+        file.index.personal_folders.music = false;
+        file.index.visited_folders = false;
+        let (new, notes) = adopt(&current, file);
+        assert!(!new.index.system_drive, "{notes}");
+        assert!(notes.contains("system drive setting was not changed"), "{notes}");
+        assert!(!new.index.personal_folders.music, "the personal folders come with the file");
+        assert!(
+            new.index.visited_folders,
+            "indexing folders I open is not switched off by a file either: {notes}"
+        );
+
+        let mut on = Settings::default();
+        on.index.system_drive = true;
+        let (new, notes) = adopt(&on, Settings::default());
+        assert!(new.index.system_drive, "a switch that is on here stays on: {notes}");
+    }
+
+    #[test]
     fn every_field_maps() {
         let d = to_ui(&Settings::default());
         let changed = SettingsData {
@@ -648,6 +696,14 @@ mod tests {
             enter_selects: !d.enter_selects,
             bar_rows: 0,
             index_removable: !d.index_removable,
+            index_personal_downloads: !d.index_personal_downloads,
+            index_personal_desktop: !d.index_personal_desktop,
+            index_personal_documents: !d.index_personal_documents,
+            index_personal_pictures: !d.index_personal_pictures,
+            index_personal_music: !d.index_personal_music,
+            index_personal_videos: !d.index_personal_videos,
+            index_visited: !d.index_visited,
+            index_smart: !d.index_smart,
             theme: 2,
             accent: 3,
             text_size: 3,

@@ -29,6 +29,19 @@ Describes the tree at 96756b7. Decisions are in docs/DECISIONS.md; where this pa
 - The decision was taken without a recorded benchmark against SQLite or redb. Fynder itself is measured at 100 thousand, 1 million and 5 million items (docs/STATUS.md).
 - Stable volume and file identity: file reference plus sequence, as the design says. Path reconstruction, hard links and parent renames are handled in the engine; the open cases are in docs/reviews (SF-19 M and low items).
 
+## Closed folders
+A developer's drive is mostly dependencies, build output and version control data. A closed folder is found, and what is in it is not indexed. `index-engine/src/smart.rs` holds the rules; the builder, the comparing scan, live changes, the walk and the watcher all ask it. The switch is `Exclusions::smart` (on by default); changing it rebuilds.
+
+- **By name:** `node_modules`, `bower_components`, `.git`, `.svn`, `.hg`, `__pycache__`, `site-packages`, `.gradle`, `.dart_tool`, `.next`, `.nuxt`, `.tox`, `.nox`, `.mypy_cache`, `.pytest_cache`, `.ruff_cache`, `.pnpm-store`, `.parcel-cache`, `.terraform`, `.vs`. Only names that a user does not give to a folder of their own.
+- **By a file beside it:** `target` (`Cargo.toml`, `pom.xml`), `vendor` (`composer.json`, `go.mod`), `bin` and `obj` (`*.csproj`, `*.fsproj`, `*.vbproj`), `build` (`build.gradle`, `build.gradle.kts`, `CMakeLists.txt`, `pubspec.yaml`).
+- **By a file in it:** `pyvenv.cfg`, `CACHEDIR.TAG`.
+- **Program packages:** a folder with an `.exe` and at least 20 run-time files directly in it. In it and below it, run-time files (`dll pyd so dylib mui pak ocx drv cpl sys nls winmd pri cat manifest node`) are left out. Every folder and every other file stays. A sub folder is not closed, so that a document, picture or source file in it can not disappear.
+- **Never:** a drive root, the root of an added folder, the folders in `high_priority` (priority folders, Desktop, Documents, Downloads) and the folders on the way to them. Rules apply again below them.
+
+The index stores two record flags, `CLOSED` and `PACKAGE`, so that a change inside is refused by a look at its folder. The walk does not read a folder closed by name or by a file beside it. A folder closed by a file in it is listed once and its sub folders are not read.
+
+Evidence that appears as a live change (a new `Cargo.toml` or `pyvenv.cfg`) closes at once. Evidence that goes, and a folder that becomes a package, are noticed by the next full check; opening a folder again or ending a package can take two checks. A drive with a change journal is checked only when the journal loses changes, or at a rebuild. A compaction keeps the flags.
+
 ## Access model
 - A normal scan and the first index run with the user's own rights.
 - The turbo helper reads everything on the volume. Its stream passes through this process, so the access gate (`ntfs/gate.rs`) marks every folder this user cannot list (`flags::UNLISTED`). The builder then drops everything below such a folder (`index-engine/src/builder.rs`). Names the user may not list never reach the index.

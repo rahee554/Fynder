@@ -149,6 +149,83 @@ pub fn score_substring(folded: &[u8], orig: &[u8], pos: usize, needle: &Needle) 
     tier + short
 }
 
+/// Score of the needles as neighbours in their order, with nothing but separators between them: `rust
+/// projects` is the whole name `Rust-Projects` and the start of `Rust Projects 2026`.
+pub fn score_run<'n>(
+    folded: &[u8],
+    orig: &[u8],
+    mut needles: impl Iterator<Item = &'n Needle> + Clone,
+) -> Option<i32> {
+    let first = needles.next()?;
+    let mut best: Option<i32> = None;
+    for pos in memchr::memmem::find_iter(folded, &first.text) {
+        let mut end = pos + first.text.len();
+        let joined = needles.clone().all(|n| {
+            // A needle may start with a separator itself: `.pdf`.
+            while !folded[end..].starts_with(&n.text) {
+                match folded.get(end) {
+                    Some(&b) if is_separator(b) => end += 1,
+                    _ => return false,
+                }
+            }
+            end += n.text.len();
+            true
+        });
+        if !joined {
+            continue;
+        }
+        let short = len_bonus(folded.len());
+        let stem = folded.get(end) == Some(&b'.') && memchr::memchr(b'.', &folded[end + 1..]).is_none();
+        let score = match pos {
+            0 if end == folded.len() => TIER_EXACT + LEN_SPAN + 1,
+            0 if stem => TIER_EXACT + short,
+            0 => TIER_PREFIX + short,
+            _ if is_boundary(folded, orig, pos) => TIER_WORD + short,
+            _ => TIER_SUBSTR + short,
+        };
+        best = best.max(Some(score));
+    }
+    best
+}
+
+/// Shorter needles are too close to too many words.
+const MIN_TYPO: usize = 4;
+
+/// Is `word` the start of `text` but for one wrong, missing, extra or swapped letter?
+fn one_off(text: &[u8], word: &[u8]) -> bool {
+    let same = text.iter().zip(word).take_while(|(a, b)| a == b).count();
+    let (text, word) = (&text[same..], &word[same..]);
+    let ends = |rest: &[u8]| rest.first().is_none_or(|&b| is_separator(b));
+    let after = |rest: Option<&[u8]>, wanted: &[u8]| rest.is_some_and(|r| r.starts_with(wanted));
+    match word {
+        [] => true,
+        // With the last letter wrong or too many, the word has to end there too.
+        [_] => ends(text) || text.get(1..).is_some_and(ends) || after(text.get(1..), word),
+        [a, b, rest @ ..] => {
+            after(text.get(1..), &word[1..])
+                || after(text.get(1..), word)
+                || text.starts_with(&word[1..])
+                || (text.starts_with(&[*b, *a]) && after(text.get(2..), rest))
+        }
+    }
+}
+
+/// A word of the name that the needle misses by one letter (`rsut`, `rusf`, `rst` + `t`). `mask`:
+/// [`char_mask`] of the name. Where the word starts, and a score below every real match.
+pub fn score_typo(folded: &[u8], orig: &[u8], mask: u32, needle: &Needle) -> Option<(usize, i32)> {
+    let n = needle.text.len();
+    if n < MIN_TYPO || (needle.mask & !mask).count_ones() > 1 {
+        return None;
+    }
+    // One letter may be missing in the name.
+    let last = (folded.len() + 1).checked_sub(n)?;
+    let p = (0..=last.min(folded.len().saturating_sub(1)))
+        .find(|&p| is_boundary(folded, orig, p) && one_off(&folded[p..], &needle.text))?;
+    // Most people get the first letter right.
+    let first = if folded.get(p) == needle.text.first() { 400 } else { 0 };
+    Some((p, TIER_FUZZY + first + if p == 0 { 200 } else { 0 } + len_bonus(folded.len())))
+}
+
 /// First occurrence of the character `c` starting in `from..=last`.
 #[inline]
 fn find_char(folded: &[u8], c: &[u8], from: usize, last: usize) -> Option<usize> {

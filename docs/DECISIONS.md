@@ -54,6 +54,12 @@
 - **0.1.0 is a full release, not a pre-release:** the owner wants the download to show on the repository page, and links to the latest release skip pre-releases. Tags with a suffix, such as `-rc1`, stay pre-releases.
 - **Closed windows:** 60 seconds after closing, deep search and settings are removed from memory. Deep search keeps its size, columns and preview; settings opens in the middle of the monitor with the pointer.
 
+## 2026-12-26: closed folders (SF-35)
+- **Found, not indexed (owner).** Dependency, build and version control folders and the run-time files of program packages are left out, on by default, with one switch. Rules and lists are in docs/ARCHITECTURE.md, "Closed folders".
+- **Evidence over names.** `target`, `build`, `bin`, `obj` and `vendor` close only beside the project file that makes them.
+- **A package loses file types, not folders.** Closing sub folders that hold mostly run-time files would need a look at whole subtrees and could hide a user's file. Leaving out the run-time files alone saves nearly as many records.
+- **Index format 4.** Older indexes are built again once.
+
 ## 2026-12-25: places (SF-25)
 - **One list for favorites, drives and recent folders**, on Ctrl+B in the launcher and the Explorer bar, instead of a menu, a window or a sidebar. It reuses the scope chip, the sections and the rows, and keeps nothing in memory while hidden except the free space of each drive.
 - **One word:** a folder bookmark is a favorite. There is one store (the usage history file), one star and one key, Ctrl+D, as in browsers. Ctrl+B is their key for bookmarks too.
@@ -73,3 +79,26 @@
 - **A separate, short-lived process** does the looking and downloading. The one in the tray never loads the network code, so its memory does not grow, and a fault in that code does not take it down.
 - **For all users a click:** Windows asks for permission, and a question that appears by itself would be refused or, worse, accepted by habit. So Fynder downloads, checks and offers "Update now".
 
+## 2026-12-26: finding what is on screen, drives, folder actions (SF-31)
+- **The name beats the path.** `Rust Projects` lost to files named `rust…` in a folder `…projects`. All words in the name now always go before words found in a parent folder.
+- **The open folder first.** Items directly in it get a bonus larger than any match tier; the owner's complaint was a folder visible in Explorer and missing in the bar.
+- **A drive is a result.** `E:` shows the drive; only Tab makes it the scope. Esc leaves the scope before it closes the window, one step at a time.
+- **Similar names only when there is nothing else.** Always allowing typing errors would put noise under every good result and cost a second scan per key.
+- **A map of names in memory instead of a graph or split files.** The data folder of the owner's PC showed a 213 MB file written once and a 5.8 MB change file: the size does not cause repeated writing. Reading was the cost, and a map that says which blocks can be skipped (1 byte per item) lowers it without a new file format.
+- **VS Code only from its known install places**, never from PATH or the current folder, so a planted `code.cmd` is not started.
+- **The changelog is also a web page** (`site/changelog.html`); CLAUDE.md makes both part of every visible change.
+
+## 2026-12-26: system drive off by default; personal and visited folders (SF-32)
+- **Decision (owner):** the drive that holds Windows (normally C:) is not indexed by default. From it only the personal folders are indexed: Downloads, Desktop, Documents, Pictures, Music and Videos, each known to Windows by its id, so a moved or redirected folder is found where it is. All six are ticked by default and each can be unticked. The rest of the system drive stays off. Other fixed drives stay on by default. The user can switch C: on in Settings, Indexing; an explicit switch in the drive list always wins over the default.
+- **Folders the user stays in (owner):** a folder that the user stays in, in Explorer, and that the index does not know is indexed in the background from then on ("Index folders I open", on by default). Only fixed local folders with history on. Never a drive root, the profile folder itself, the Users folder, the Windows folder, Program Files, ProgramData, AppData, the Recycle Bin, System Volume Information, a hidden or system folder, or what the exclusions leave out. At most 16 folders; the one with the oldest visit goes first. A folder inside a known one adds nothing, and a parent replaces the children it holds. A deleted folder leaves the list. The list is history: it is cleared with the history, turned off with history, and never exported.
+- **Reason:** a lighter and faster first index. Most of the system drive is Windows and programs, which nobody searches for by name, and it is usually the largest drive. The folders where people keep their files are still found, and a folder the user works in becomes searchable without a manual setting.
+- **Price:** files on C: outside the personal folders are not found until C: is switched on, or until the user stays in their folder once. Desktop and Documents on C: are found, but a PC with only C: finds only its personal folders. An existing user who never set C: explicitly sees C: switched off after the update, and its index is removed as for any drive switched off; the switch brings it back. An import never switches the system drive or the visited-folder switch on or off, and never adds visited folders: those choices stay with this PC.
+- **How it is kept:** `index.system_drive` (default false), `index.personal_folders` (six flags, default true), `index.visited_folders` (default true) and `index.visited` (newest first, at most 16) in the settings. A settings file without them gets these defaults. A personal folder or a visited folder is mounted like an extra folder. A folder inside another indexed folder, or inside an indexed drive, is not mounted separately, so nothing is found twice.
+- **Background scan:** a visited folder's first scan runs as a check does (low I/O and CPU priority, one per physical disk). A folder root has no NTFS journal in the code (`volumes::provider` uses the journal for drive roots only), so it follows changes with a directory watcher. The engine compares that folder with its index at each start (a background walk that keeps only the differences); it does not rebuild the index. Journal-based following of folders is not done yet.
+
+## 2026-12-26: hidden folders, typing errors, updates of the index (SF-36, SF-37)
+- **Hidden folders (owner):** listed by name; what is in them only with `hidden:`, or under "Found in hidden folders" when no other name has the words; abbreviations do not count, because in a large index one nearly always fits. Nothing is left out of the index for being hidden, so no new scan is needed and the switch acts at once.
+- **Hidden folders become ordinary once the user is in them**, in Explorer or with Tab.
+- **Weak matches do not stop the search for typing errors.** On a real index `rsut projects` matched nine names such as `usersUtils` below a folder "... Projects". Such hits, and abbreviations alone, now let the second pass run.
+- **An index built with other rules, or in format 3, stays in use until the new scan is done.** A full scan can take more than an hour on a hard disk. The price: what was excluded while Fynder did not run stays findable until then.
+- **Index files of a drive that is off are deleted**, also when they come from an earlier version, but never when the settings file was damaged.

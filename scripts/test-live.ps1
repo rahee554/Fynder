@@ -463,7 +463,9 @@ $data = Join-Path $env:TEMP "fynder-live-$Scenario"
 if (Test-Path $data) { Remove-Item $data -Recurse -Force }
 New-Item -ItemType Directory $data | Out-Null
 $env:FYNDER_DATA = $data
-# Only the test folder: a first index of the whole runner takes too long.
+# Only the test folder: a first index of the whole runner takes too long. The folder is on the system
+# drive, which is not indexed by default, so that drive is switched on here, and the personal folders and
+# the folders the user stays in are left out.
 $others = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady } | ForEach-Object {
         Get-ChildItem $_.RootDirectory.FullName -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object FullName
     } | Where-Object { $_ -ne $tree })
@@ -471,7 +473,7 @@ $filters = @(
     @{ keyword = 'livelog'; exts = @('lvl'); dirs = $null; folders = @() }
     @{ keyword = 'applelog'; exts = @('lvl'); dirs = $null; folders = @($apples) }
 )
-@{ version = 1; index = @{ exclusions = @{ paths = $others; names = @() } }; search = @{ custom_filters = $filters } } | ConvertTo-Json -Depth 5 |
+@{ version = 1; index = @{ system_drive = $true; personal_folders = @{ downloads = $false; desktop = $false; documents = $false; pictures = $false; music = $false; videos = $false }; visited_folders = $false; exclusions = @{ paths = $others; names = @() } }; search = @{ custom_filters = $filters } } | ConvertTo-Json -Depth 5 |
     ForEach-Object { [IO.File]::WriteAllText("$data\settings.json", $_) }
 
 Get-Process fynder, ServerManager, notepad -ErrorAction SilentlyContinue | Stop-Process -Force

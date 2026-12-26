@@ -71,3 +71,14 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 
 ## Known gaps
 1. The live test runs on Windows Server 2025. Explorer tabs of Windows 11 need a person at the keyboard.
+
+## Ideas from the Listary 7 beta changelog
+Read on 2026-12-26 (docs/REFERENCES.md has the Listary pages). Not built, in the order of their use:
+- Tell why a file is not found: its drive is off, the folder is left out, closed or hidden.
+- F5 in deep search reads the shown folder again.
+- Deep search opens where it was closed, with its size and columns.
+- Number of results per kind on the filter buttons.
+- A notice when another program holds the hotkey.
+- An Arm64 build.
+
+Taken over in the unreleased version: actions with visible shortcuts, "Open in VS Code", a date filter in deep search.

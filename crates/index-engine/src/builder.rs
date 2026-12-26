@@ -6,6 +6,7 @@
 use crate::base::{pack_size, pack_time, Base, Meta, Sect, Writer, NONE};
 use crate::provider::{EntrySink, RawEntry};
 use crate::rules::{self, PathRule, Rules};
+use crate::smart::{self, Census};
 use rayon::prelude::*;
 use search_core::{flags, matcher, text};
 use std::collections::HashMap;
@@ -21,6 +22,16 @@ const MAX_EXT_LEN: usize = 16;
 const CHUNK_BYTES: usize = 1 << 20;
 /// Records that are gathered, converted and written together.
 const PIECE: usize = 64 * 1024;
+
+/// A folder that the pre-order walk is in.
+struct Open {
+    record: u32,
+    next: u32,
+    end: u32,
+    /// Markers of the files directly in it.
+    markers: u16,
+    package: bool,
+}
 
 /// Folded names, NUL separated, and the length and character mask of each.
 type Folded = (Vec<u8>, Vec<(u32, u32)>);
@@ -57,6 +68,10 @@ impl<T: Copy> Chunks<T> {
     }
     fn len(&self) -> usize {
         self.full.last().map_or(0, |c| (self.full.len() - 1) * Self::PER + c.len())
+    }
+    #[inline]
+    fn set(&mut self, i: usize, value: T) {
+        self.full[i / Self::PER][i % Self::PER] = value;
     }
 }
 
@@ -117,7 +132,7 @@ impl EntrySink for Collector {
         text::wide_to_wtf8(e.name, names);
         // NUL separates names in the snapshot.
         names[start..].iter_mut().filter(|b| **b == 0).for_each(|b| *b = b'?');
-        self.add(e.id, e.parent, pack_size(e.size), pack_time(e.modified), e.flags);
+        self.add(e.id, e.parent, pack_size(e.size), pack_time(e.modified), e.flags & !flags::ENGINE);
     }
 }
 
@@ -126,7 +141,8 @@ impl Collector {
         self.id.len()
     }
 
-    /// Takes an entry that is in the form of the index already.
+    /// Takes an entry that is in the form of the index already. Its `CLOSED` and `PACKAGE` bits are
+    /// kept: what proved them may not be among the entries any more.
     pub fn push_packed(&mut self, id: u64, parent: u64, name: &[u8], size: u32, modified: u32, flags: u8) {
         if name.is_empty() || !self.fits() {
             return;
@@ -207,6 +223,33 @@ impl Collector {
         out
     }
 
+    /// What the files directly in a folder say about it.
+    fn census<'a>(&self, node: u32, kids: &impl Fn(u32) -> &'a [u32]) -> Census {
+        let mut census = Census::default();
+        for &k in kids(node) {
+            let i = k as usize - 1;
+            if self.flags.get(i) & flags::DIR == 0 {
+                census.add(self.name(i));
+            }
+        }
+        census
+    }
+
+    /// Is the folder `fold`, in the last folder of `stack`, one to leave as it is?
+    fn kept(&self, rules: &Rules, stack: &[Open], order: &[u32], fold: &[u8]) -> bool {
+        if !rules.has_kept() {
+            return false;
+        }
+        let folded = |open: &Open| {
+            let mut out = Vec::new();
+            text::fold_wtf8(self.name(order[open.record as usize] as usize - 1), &mut out);
+            out
+        };
+        let mut comps: Vec<Vec<u8>> = stack.iter().skip(1).map(folded).collect();
+        comps.push(fold.to_vec());
+        rules.keeps(&comps)
+    }
+
     /// Writes the snapshot and maps it. `at_drive_root` says whether the root is a whole volume, which makes the
     /// built-in rules for `Windows` and the like apply.
     pub fn write(mut self, path: &Path, meta: &Meta, rules: &Rules, at_drive_root: bool) -> io::Result<Base> {
@@ -238,7 +281,8 @@ impl Collector {
         let special = self.special_nodes(rules, &kids);
 
         // Pre-order walk. Entries that can not be reached from the root (orphans, cycles), excluded
-        // subtrees and the content of folders that the user can not list are left out.
+        // subtrees, the content of closed folders and of folders that the user can not list, and the
+        // run-time files of program packages are left out.
         let mut order: Vec<u32> = Vec::with_capacity(n + 1);
         let mut parents: Vec<u32> = Vec::with_capacity(n + 1);
         let mut bias: Vec<i8> = Vec::with_capacity(n + 1);
@@ -249,18 +293,20 @@ impl Collector {
             Some(PathRule::Bias(b)) => *b,
             _ => 0,
         });
-        // (record, next child, end of children)
-        let mut stack: Vec<(u32, u32, u32)> = vec![(0, first[0], first[1])];
+        let markers = if rules.smart() { self.census(0, &kids).markers } else { 0 };
+        let root = Open { record: 0, next: first[0], end: first[1], markers, package: false };
+        let mut stack = vec![root];
         let mut fold = Vec::new();
         while let Some(top) = stack.last_mut() {
-            if top.1 == top.2 {
-                ends[top.0 as usize] = order.len() as u32;
+            if top.next == top.end {
+                ends[top.record as usize] = order.len() as u32;
                 stack.pop();
                 continue;
             }
-            let node = children[top.1 as usize];
-            top.1 += 1;
-            let (parent, i) = (top.0, node as usize - 1);
+            let node = children[top.next as usize];
+            top.next += 1;
+            let (parent, i) = (top.record, node as usize - 1);
+            let (beside, packaged) = (top.markers, top.package);
             let parent_bias = bias[parent as usize];
             fold.clear();
             text::fold_wtf8(self.name(i), &mut fold);
@@ -276,14 +322,35 @@ impl Collector {
                     _ => rules::dir_bias(parent_bias, &fold, parent == 0 && at_drive_root),
                 }
             } else {
+                if packaged && smart::is_runtime_file(&fold) {
+                    continue;
+                }
                 rules::file_bias(parent_bias, rules::ext_of(&fold))
             };
+            // Whether the folder is closed or part of a package.
+            let (mut markers, mut mark) = (0, 0u8);
+            if is_dir && rules.smart() {
+                let census = match entry_flags & flags::UNLISTED {
+                    0 => self.census(node, &kids),
+                    _ => Census::default(),
+                };
+                markers = census.markers;
+                let closed = entry_flags & flags::CLOSED != 0 || rules.closes(&fold, beside, markers);
+                let package = entry_flags & flags::PACKAGE != 0 || packaged || census.is_package();
+                if (closed || package) && !self.kept(rules, &stack, &order, &fold) {
+                    mark = if closed { flags::CLOSED } else { flags::PACKAGE };
+                }
+            }
+            if entry_flags & flags::ENGINE != mark {
+                self.flags.set(i, entry_flags & !flags::ENGINE | mark);
+            }
             let record = order.len() as u32;
             order.push(node);
             parents.push(parent);
             bias.push(own);
-            if is_dir && entry_flags & flags::UNLISTED == 0 {
-                stack.push((record, first[node as usize], first[node as usize + 1]));
+            if is_dir && entry_flags & flags::UNLISTED == 0 && mark != flags::CLOSED {
+                let (next, end) = (first[node as usize], first[node as usize + 1]);
+                stack.push(Open { record, next, end, markers, package: mark == flags::PACKAGE });
             } else {
                 ends[record as usize] = record + 1;
             }

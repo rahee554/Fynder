@@ -12,6 +12,6 @@ pub mod watch;
 mod tests;
 
 pub use provider::{ChangeStream, Composite, WalkProvider};
-pub use volumes::{folder_root, list_volumes};
+pub use volumes::{folder_key, folder_root, list_volumes};
 pub use walk::{walk, walk_folder, WalkOptions};
 pub use watch::Watcher;

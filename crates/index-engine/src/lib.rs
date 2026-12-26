@@ -8,6 +8,7 @@ pub mod provider;
 mod rescan;
 mod rules;
 mod search;
+pub mod smart;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -19,4 +20,4 @@ pub use provider::{
     Change, EngineConfig, EntrySink, Exclusions, Interrupter, OwnedEntry, PollOutcome, Provider, RawEntry,
     ScanOutcome, VolumeInfo,
 };
-pub use search::{Ranked, SearchOptions, SortKey};
+pub use search::{Hidden, Ranked, SearchOptions, SortKey, NEAR_BONUS};

@@ -12,11 +12,16 @@ use std::time::{Duration, Instant};
 
 use super::selection::{locate, Mark};
 use crate::core::Core;
+use crate::format;
 use crate::search::{apply_scope, nothing, options, parse_context, sentence, Message};
 
 /// Rows that are searched by id for a remembered row whose record changed.
 const LOOK_DEEP: usize = 50_000;
 const MAX_SAVED: usize = 50;
+/// How far back the choices of "Modified" reach, in the order of `deep-search.slint`; the first one is
+/// "Any time".
+const AGES: [Option<i64>; 5] = [None, Some(DAY), Some(7 * DAY), Some(30 * DAY), Some(365 * DAY)];
+const DAY: i64 = 86_400;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Chip {
@@ -83,6 +88,23 @@ pub fn combine(query: &mut Query, chip: Query) -> bool {
     }
     query.within.extend(chip.within);
     true
+}
+
+/// Narrows by the choice of "Modified". A date the user typed wins. False: no date was chosen.
+pub fn limit_age(query: &mut Query, choice: usize, now: i64) -> bool {
+    let Some(age) = AGES.get(choice).copied().flatten() else { return false };
+    query.filters.modified.get_or_insert((now - age, i64::MAX));
+    true
+}
+
+/// The order of the list: with a chosen date and no text there is no best match, so the newest come
+/// first until a column is picked.
+pub fn order(sort: SortKey, descending: bool, query: &Query, dated: bool) -> (SortKey, bool) {
+    if dated && sort == SortKey::Relevance && query.terms.is_empty() {
+        (SortKey::Modified, true)
+    } else {
+        (sort, descending)
+    }
 }
 
 fn one_line(text: &str) -> String {
@@ -153,6 +175,8 @@ pub struct Request {
     pub scope: Option<String>,
     /// Filter keyword of the active chip.
     pub chip: Option<String>,
+    /// The choice of "Modified", 0 for any time.
+    pub age: usize,
     pub sort: SortKey,
     pub descending: bool,
     pub keep: Option<Keep>,
@@ -163,6 +187,8 @@ pub struct Answer {
     pub hits: Arc<Vec<Ranked>>,
     pub terms: Vec<Term>,
     pub message: Message,
+    /// The order the hits are in.
+    pub order: (SortKey, bool),
     /// False: there was nothing to search for.
     pub asked: bool,
     pub elapsed: Duration,
@@ -236,6 +262,7 @@ fn run(core: &Core, request: Request, cancel: &CancelToken) -> Answer {
         hits: Arc::default(),
         terms: Vec::new(),
         message: Message::default(),
+        order: (request.sort, request.descending),
         asked: false,
         elapsed: Duration::ZERO,
         kept: None,
@@ -263,6 +290,8 @@ fn run(core: &Core, request: Request, cancel: &CancelToken) -> Answer {
             }
         }
     }
+    let dated = limit_age(&mut query, request.age, format::now());
+    answer.order = order(request.sort, request.descending, &query, dated);
     if query.is_blank() {
         answer.message = Message {
             title: "Search files and folders".into(),
@@ -274,16 +303,22 @@ fn run(core: &Core, request: Request, cancel: &CancelToken) -> Answer {
     answer.asked = true;
     let mut hits = Vec::new();
     let mut status = Default::default();
+    let mut hidden = false;
     if possible {
         let mut opts = options(core, &settings, &query, typed, usize::MAX);
-        (opts.sort, opts.descending) = (request.sort, request.descending);
+        (opts.sort, opts.descending) = answer.order;
         let found = core.engine.search(&query, &opts, cancel);
-        (hits, status) = (found.hits, found.scope);
+        (hits, status, hidden) = (found.hits, found.scope, found.hidden);
     }
     if let Some(w) = query.warnings.first() {
         answer.message = warning(sentence(w));
     } else if hits.is_empty() {
-        answer.message = nothing(&query, status, core.summary().busy);
+        answer.message = nothing(core, &query, status);
+        if dated && answer.message.title == "No matches" {
+            answer.message.detail = "Try another time under Modified, or fewer letters.".into();
+        }
+    } else if hidden {
+        answer.message = warning("Only found in hidden folders".into());
     }
     answer.kept = request.keep.map(|keep| {
         let id_of = |r| core.engine.resolve(r).map(|h| h.id);
@@ -352,6 +387,36 @@ mod tests {
         let programs = joined("*.exe", "app:").expect("possible");
         assert_eq!((programs.filters.exts, programs.filters.app), (vec!["exe".to_string()], false));
         assert!(joined("setup", "app:").expect("possible").filters.app);
+    }
+
+    #[test]
+    fn a_chosen_date_narrows_unless_one_is_typed() {
+        let now = 1_800_000_000;
+        let mut query = q("report");
+        assert!(!limit_age(&mut query, 0, now) && !limit_age(&mut query, AGES.len(), now));
+        assert_eq!(query, q("report"));
+        for (choice, days) in [(1, 1), (2, 7), (3, 30), (4, 365)] {
+            let mut query = joined("report", "doc:").expect("possible");
+            assert!(limit_age(&mut query, choice, now));
+            assert_eq!(query.filters.modified, Some((now - days * DAY, i64::MAX)));
+            assert_eq!(query.filters.exts, q("doc:").filters.exts);
+        }
+        let mut typed = q("report modified:2020");
+        assert!(limit_age(&mut typed, 1, now));
+        assert_eq!(typed.filters.modified, q("modified:2020").filters.modified);
+        let mut alone = q("");
+        assert!(limit_age(&mut alone, 2, now) && !alone.is_blank());
+    }
+
+    #[test]
+    fn a_date_without_text_lists_the_newest_first() {
+        let newest = (SortKey::Modified, true);
+        assert_eq!(order(SortKey::Relevance, false, &q(""), true), newest);
+        assert_eq!(order(SortKey::Relevance, false, &q("folder:"), true), newest);
+        for (query, dated) in [("report", true), ("", false)] {
+            assert_eq!(order(SortKey::Relevance, false, &q(query), dated), (SortKey::Relevance, false));
+        }
+        assert_eq!(order(SortKey::Name, false, &q(""), true), (SortKey::Name, false));
     }
 
     #[test]

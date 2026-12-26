@@ -153,11 +153,23 @@ pub struct Explorer {
     pub excluded_apps: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Index {
     pub volumes: Vec<VolumeSetting>,
     pub extra_folders: Vec<String>,
+    /// The drive that holds Windows, used when `volumes` has no entry for it. Off by default
+    /// (docs/DECISIONS.md, 2026-12-26): its files are found only through the Downloads folder.
+    pub system_drive: bool,
+    /// Personal folders (Downloads, Desktop, ...) are indexed on their own, also when their drive is not.
+    pub personal_folders: PersonalFolders,
+    /// Folders the user stays in and that are not indexed yet are indexed in the background.
+    pub visited_folders: bool,
+    /// Folders full of generated or run-time files are found by their name only, see
+    /// `index_engine::smart`.
+    pub smart_folders: bool,
+    /// The folders from `visited_folders`, newest visit first. This is history: never exported.
+    pub visited: Vec<VisitedFolder>,
     pub network_allowed: bool,
     pub removable_allowed: bool,
     pub exclusions: Exclusions,
@@ -326,6 +338,67 @@ impl Default for VolumeSetting {
     }
 }
 
+/// The personal folders of the user, each known to Windows by its id (so that a moved folder is
+/// found where it is). All on by default; the rest of the system drive stays off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PersonalFolders {
+    pub downloads: bool,
+    pub desktop: bool,
+    pub documents: bool,
+    pub pictures: bool,
+    pub music: bool,
+    pub videos: bool,
+}
+
+impl Default for PersonalFolders {
+    fn default() -> Self {
+        PersonalFolders {
+            downloads: true,
+            desktop: true,
+            documents: true,
+            pictures: true,
+            music: true,
+            videos: true,
+        }
+    }
+}
+
+impl PersonalFolders {
+    /// At least one personal folder is ticked.
+    pub fn any(&self) -> bool {
+        self.downloads || self.desktop || self.documents || self.pictures || self.music || self.videos
+    }
+}
+
+/// A folder the user stayed in, and when that was last.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VisitedFolder {
+    pub path: String,
+    /// Unix seconds.
+    pub last_visit: i64,
+}
+
+impl Default for Index {
+    /// Also what an old file without these fields gets (`serde(default)` uses this impl).
+    fn default() -> Self {
+        Index {
+            volumes: Vec::new(),
+            extra_folders: Vec::new(),
+            system_drive: false,
+            personal_folders: PersonalFolders::default(),
+            visited_folders: true,
+            smart_folders: true,
+            visited: Vec::new(),
+            network_allowed: false,
+            removable_allowed: false,
+            exclusions: Exclusions::default(),
+            priority_folders: Vec::new(),
+        }
+    }
+}
+
 impl Default for Exclusions {
     fn default() -> Self {
         Exclusions {
@@ -423,6 +496,8 @@ impl Settings {
     pub fn export_bytes(&self) -> io::Result<Vec<u8>> {
         let mut copy = self.clone();
         copy.validate();
+        // Folders the user visited are history, like the history file: they stay on this PC.
+        copy.index.visited.clear();
         serde_json::to_vec_pretty(&copy).map_err(io::Error::other)
     }
 
@@ -494,6 +569,12 @@ impl Settings {
         sanitize_paths(&mut index.priority_folders);
         dedupe_by(&mut index.volumes, |v| v.key.to_string());
         index.volumes.truncate(MAX_ITEMS);
+
+        if self.privacy.history_enabled {
+            crate::visited::sanitize(&mut self.index.visited);
+        } else {
+            self.index.visited.clear();
+        }
 
         sanitize_filters(&mut self.search.custom_filters);
 
@@ -740,6 +821,8 @@ mod tests {
         assert_eq!(s.explorer.enter_on_file, EnterOnFile::Open);
         assert!(s.explorer.type_to_search && s.explorer.desktop && s.explorer.dialogs);
         assert!(!s.explorer.auto_quick_switch);
+        assert!(!s.index.system_drive && s.index.visited_folders && s.index.visited.is_empty());
+        assert!(s.index.personal_folders.downloads && s.index.personal_folders.videos);
         assert!(!s.index.network_allowed && !s.index.removable_allowed);
         assert_eq!(s.index.exclusions.names, vec!["$Recycle.Bin", "System Volume Information"]);
         assert!(s.search.fuzzy && !s.search.show_hidden);
@@ -750,6 +833,42 @@ mod tests {
         assert!(!s.widget.enabled);
         assert!(s.updates.automatic);
         assert!(s.actions.is_empty());
+    }
+
+    #[test]
+    fn an_old_file_without_the_drive_switches_gets_the_new_defaults() {
+        // Written by 0.2.0: the index section has no `system_drive`, `personal_folders` or visited fields.
+        let dir = TempDir::new("settings-index-old");
+        let path = dir.file("settings.json");
+        fs::write(
+            &path,
+            br#"{"version":1,"index":{"extra_folders":["\\\\nas\\media"],"removable_allowed":true}}"#,
+        )
+        .unwrap();
+        let (loaded, note) = Settings::load(&path);
+        assert_eq!(note, LoadNote::Loaded { from_version: 1, migrated: false });
+        assert!(!loaded.index.system_drive, "the system drive is off unless the user chose it");
+        assert_eq!(loaded.index.personal_folders, PersonalFolders::default(), "personal folders are on");
+        assert!(loaded.index.visited_folders);
+        assert!(loaded.index.removable_allowed && loaded.index.volumes.is_empty());
+        assert_eq!(loaded.index.extra_folders, [r"\\nas\media"]);
+    }
+
+    #[test]
+    fn the_drive_switches_round_trip_and_keep_an_explicit_choice() {
+        let mut s = Settings::default();
+        s.index.system_drive = true;
+        s.index.personal_folders.desktop = false;
+        s.index.visited = vec![VisitedFolder { path: r"D:\Work".into(), last_visit: 5 }];
+        s.index.volumes = vec![VolumeSetting { key: 9, enabled: true, paused: false }];
+        let back = Settings::import_bytes(&s.export_bytes().unwrap()).unwrap();
+        assert!(back.index.system_drive && !back.index.personal_folders.desktop);
+        assert!(back.index.visited.is_empty(), "visited folders are history and never exported");
+        assert_eq!(s.index.visited.len(), 1, "the export does not change this PC's list");
+        assert_eq!(back.index.volumes, s.index.volumes);
+        let text = String::from_utf8(s.export_bytes().unwrap()).unwrap();
+        assert!(text.contains("\"system_drive\": true") && text.contains("\"desktop\": false"), "{text}");
+        assert!(text.contains("\"visited\": []"), "the export has no visited folders: {text}");
     }
 
     #[test]

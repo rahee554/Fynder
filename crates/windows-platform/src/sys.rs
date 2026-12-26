@@ -9,9 +9,18 @@ use windows::Win32::Graphics::Gdi::{
     SYS_COLOR_INDEX,
 };
 use windows::Win32::Storage::FileSystem::GetLogicalDrives;
+use windows::Win32::System::ProcessStatus::{
+    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+};
+use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
+use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
-use windows::Win32::UI::Shell::{FOLDERID_Desktop, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+use windows::Win32::UI::Shell::{
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
+    FOLDERID_Profile, FOLDERID_ProgramData, FOLDERID_ProgramFiles, FOLDERID_ProgramFilesX86, FOLDERID_Videos,
+    SHGetKnownFolderPath, KF_FLAG_DEFAULT,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     IsWindow, SetWindowPos, SystemParametersInfoW, HWND_TOPMOST, SPI_GETHIGHCONTRAST, SWP_NOACTIVATE,
     SWP_NOOWNERZORDER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
@@ -29,6 +38,23 @@ pub struct LocalTime {
     pub hour: u16,
     pub minute: u16,
     pub second: u16,
+}
+
+/// Memory of this process that no other process shares and that is in RAM now, the number Task Manager
+/// shows. `None` before Windows 10 22H2, which does not report it.
+pub fn private_working_set() -> Option<u64> {
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX2::default();
+    let size = std::mem::size_of_val(&counters) as u32;
+    // SAFETY: the pointer is to a local whose size is passed; the pseudo handle needs no closing.
+    let ok = unsafe {
+        K32GetProcessMemoryInfo(
+            GetCurrentProcess(),
+            std::ptr::from_mut(&mut counters).cast::<PROCESS_MEMORY_COUNTERS>(),
+            size,
+        )
+    };
+    // An older Windows fills the shorter structure and leaves the rest zero.
+    Some(counters.PrivateWorkingSetSize as u64).filter(|&bytes| ok.as_bool() && bytes > 0)
 }
 
 /// Wall clock time of a Unix timestamp, with the daylight saving rules of that date.
@@ -81,11 +107,66 @@ pub fn short_date(t: LocalTime) -> String {
     String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
 }
 
+/// Folders that Windows knows by id. Each one may have been moved or redirected (OneDrive, a share).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KnownFolder {
+    Desktop,
+    Documents,
+    Downloads,
+    Pictures,
+    Music,
+    Videos,
+    Profile,
+    ProgramFiles,
+    ProgramFilesX86,
+    ProgramData,
+}
+
+/// The folder as Windows gives it now, or `None` when the API fails or the folder is empty.
+pub fn known_folder(kind: KnownFolder) -> Option<String> {
+    let id = match kind {
+        KnownFolder::Desktop => &FOLDERID_Desktop,
+        KnownFolder::Documents => &FOLDERID_Documents,
+        KnownFolder::Downloads => &FOLDERID_Downloads,
+        KnownFolder::Pictures => &FOLDERID_Pictures,
+        KnownFolder::Music => &FOLDERID_Music,
+        KnownFolder::Videos => &FOLDERID_Videos,
+        KnownFolder::Profile => &FOLDERID_Profile,
+        KnownFolder::ProgramFiles => &FOLDERID_ProgramFiles,
+        KnownFolder::ProgramFilesX86 => &FOLDERID_ProgramFilesX86,
+        KnownFolder::ProgramData => &FOLDERID_ProgramData,
+    };
+    // SAFETY: the returned string is owned by us and freed by `take_pwstr`.
+    let path = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
+    Some(crate::shell::take_pwstr(path)).filter(|p| !p.is_empty())
+}
+
 /// The folder behind the desktop, also when it was moved (OneDrive).
 pub fn desktop_folder() -> Option<String> {
-    // SAFETY: the returned string is owned by us and freed by `take_pwstr`.
-    let path = unsafe { SHGetKnownFolderPath(&FOLDERID_Desktop, KF_FLAG_DEFAULT, None) }.ok()?;
-    Some(crate::shell::take_pwstr(path)).filter(|p| !p.is_empty())
+    known_folder(KnownFolder::Desktop)
+}
+
+/// The Windows folder, such as `C:\Windows`, from the Windows API and not from the environment.
+pub fn windows_folder() -> Option<String> {
+    let mut buf = [0u16; 260];
+    // SAFETY: the buffer and its length are passed; the call writes at most the length given.
+    let len = unsafe { GetWindowsDirectoryW(Some(&mut buf)) } as usize;
+    if len == 0 || len >= buf.len() {
+        return None;
+    }
+    Some(String::from_utf16_lossy(&buf[..len]))
+}
+
+/// The drive that holds Windows, as a root such as `C:`. `None` when the API fails or the folder is
+/// not on a drive letter.
+pub fn system_drive() -> Option<String> {
+    let path = windows_folder()?;
+    match path.as_bytes() {
+        [letter, b':', ..] if letter.is_ascii_alphabetic() => {
+            Some(format!("{}:", char::from(*letter).to_ascii_uppercase()))
+        }
+        _ => None,
+    }
 }
 
 /// Bit 0 is A:, bit 1 is B: and so on.
@@ -172,5 +253,23 @@ mod tests {
     #[test]
     fn folder_access() {
         assert_ne!(drive_mask(), 0);
+    }
+
+    #[test]
+    fn system_drive_is_a_drive_that_exists() {
+        let drive = system_drive().expect("the Windows folder is on a drive letter");
+        assert!(matches!(drive.as_bytes(), [l, b':'] if l.is_ascii_uppercase()), "{drive}");
+        assert_ne!(drive_mask() & (1 << (drive.as_bytes()[0] - b'A')), 0, "{drive} is a drive");
+        if let Ok(env) = std::env::var("SystemDrive") {
+            assert!(env.eq_ignore_ascii_case(&drive), "{env} and {drive}");
+        }
+    }
+
+    #[test]
+    fn known_folders_are_absolute_paths() {
+        for kind in [KnownFolder::Downloads, KnownFolder::Documents, KnownFolder::Profile] {
+            let path = known_folder(kind).unwrap_or_else(|| panic!("{kind:?} is known"));
+            assert!(std::path::Path::new(&path).is_absolute(), "{kind:?}: {path}");
+        }
     }
 }

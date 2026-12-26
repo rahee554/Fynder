@@ -11,6 +11,7 @@
 use crate::base::{pack_size, pack_time, View, NONE};
 use crate::builder::Collector;
 use crate::provider::{EntrySink, RawEntry};
+use crate::smart::{self, Census};
 use crate::state::{Slot, State};
 use parking_lot::RwLock;
 use search_core::{flags, text};
@@ -30,6 +31,8 @@ struct Run {
     /// The base record that the next entry is expected to be, and the end of the folder.
     next: u32,
     end: u32,
+    /// `CLOSED` and `PACKAGE` of the folder, as the index has it.
+    bits: u8,
 }
 
 /// An entry that the index does not have as it is.
@@ -113,6 +116,10 @@ pub(crate) struct Compare<'a> {
     /// Differences above which the comparison is given up.
     bound: usize,
     full: Option<Collector>,
+    /// Folders below closed ones: what is in them is left out as well.
+    inside: HashSet<u64>,
+    /// Markers that were left out, for a full build.
+    markers: Vec<(u64, u64, Vec<u16>)>,
 }
 
 /// Which records were seen as they are, and the entries that are different.
@@ -125,6 +132,8 @@ pub(crate) struct Diff {
     names: Vec<u8>,
     /// Folders that the user can not list: nothing below them stays.
     unlisted: HashSet<u64>,
+    /// What the files of each folder say, by folder id; only folders where they say something.
+    census: HashMap<u64, Census>,
 }
 
 impl<'a> Compare<'a> {
@@ -132,10 +141,19 @@ impl<'a> Compare<'a> {
         let v = st.base.view();
         let root = st.info.root_id;
         // Each slot starts as the root's: only the slot of the root's own id is ever asked for it.
-        let run = Run { parent: root, node: 0, next: 1, end: v.subtree(0).end as u32 };
+        let run = Run { parent: root, node: 0, next: 1, end: v.subtree(0).end as u32, bits: 0 };
         let mut diff = Diff::default();
         diff.marked.0 = vec![0; (st.n() as usize + st.slots.len()).div_ceil(64)];
-        Compare { st, v, runs: Box::new([run; RUNS]), diff, bound, full: None }
+        Compare {
+            st,
+            v,
+            runs: Box::new([run; RUNS]),
+            diff,
+            bound,
+            full: None,
+            inside: HashSet::new(),
+            markers: Vec::new(),
+        }
     }
 
     pub fn finish(self) -> Scanned {
@@ -159,13 +177,27 @@ impl<'a> Compare<'a> {
                 _ => None,
             }
         };
+        let bits = node.and_then(|n| self.st.current(n));
+        let bits = bits.map_or(0, |n| self.st.meta(&self.v, n).flags & flags::ENGINE);
         match node {
             Some(node) if node < self.st.n() => {
                 let end = self.v.subtree(node as usize).end as u32;
-                Run { parent, node, next: node + 1, end }
+                Run { parent, node, next: node + 1, end, bits }
             }
-            node => Run { parent, node: node.unwrap_or(NONE), next: 0, end: 0 },
+            node => Run { parent, node: node.unwrap_or(NONE), next: 0, end: 0, bits },
         }
+    }
+
+    /// Takes note of what a file says about its folder. Returns its name for the index.
+    fn note(&mut self, e: &RawEntry<'_>) -> Vec<u8> {
+        let mut name = Vec::with_capacity(e.name.len());
+        text::wide_to_wtf8(e.name, &mut name);
+        let mut census = Census::default();
+        census.add(&name);
+        if !census.is_empty() {
+            self.diff.census.entry(e.parent).or_default().add(&name);
+        }
+        name
     }
 
     #[inline]
@@ -175,10 +207,10 @@ impl<'a> Compare<'a> {
             let v = &self.v;
             return v.size.get(i) == Some(&size)
                 && v.modified.get(i) == Some(&modified)
-                && v.flags.get(i) == Some(&flags);
+                && v.flags.get(i).is_some_and(|f| f & !flags::ENGINE == flags);
         }
         let m = self.st.meta(&self.v, node);
-        (m.size, m.modified, m.flags) == (size, modified, flags)
+        (m.size, m.modified, m.flags & !flags::ENGINE) == (size, modified, flags)
     }
 
     /// Too much differs: collect everything after all. What was seen as it is comes from the index,
@@ -191,13 +223,18 @@ impl<'a> Compare<'a> {
             let (id, m) = (st.id(&v, node), st.meta(&v, node));
             let closed = m.flags & flags::DIR != 0 && diff.unlisted.contains(&id);
             let mark = if closed { flags::UNLISTED } else { 0 };
-            all.push_packed(id, st.id(&v, parent), st.name(&v, node), m.size, m.modified, m.flags | mark);
+            // Whether it is closed or a package is for the build to say.
+            let kind = m.flags & !flags::ENGINE | mark;
+            all.push_packed(id, st.id(&v, parent), st.name(&v, node), m.size, m.modified, kind);
         }
         let mut from = 0;
         for p in &diff.pending {
             let name = &diff.names[from..p.name_end as usize];
             from = p.name_end as usize;
             all.push_packed(p.id, p.parent, name, p.size, p.modified, p.flags);
+        }
+        for (id, parent, name) in std::mem::take(&mut self.markers) {
+            all.push(RawEntry { id, parent, name: &name, size: None, modified: None, flags: 0 });
         }
         self.full = Some(all);
     }
@@ -214,13 +251,29 @@ impl EntrySink for Compare<'_> {
         if e.flags & flags::UNLISTED != 0 {
             self.diff.unlisted.insert(e.id);
         }
-        let stored = e.flags & !flags::UNLISTED;
+        let stored = e.flags & !(flags::UNLISTED | flags::ENGINE);
+        let file = stored & flags::DIR == 0;
+        let name = (self.st.rules.smart() && file).then(|| self.note(&e));
         let (size, modified) = (pack_size(e.size), pack_time(e.modified));
         let at = (e.parent.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as usize % RUNS;
         if self.runs[at].parent != e.parent {
             self.runs[at] = self.open(e.parent);
         }
-        let Run { node: dir, mut next, end, .. } = self.runs[at];
+        let Run { node: dir, mut next, end, bits, .. } = self.runs[at];
+        // What a closed folder or a package does not take is not kept either, or every check of a
+        // drive would find the same differences again.
+        let closed = bits & flags::CLOSED != 0 || self.inside.contains(&e.parent);
+        if closed {
+            if !file {
+                self.inside.insert(e.id);
+            } else if name.as_deref().is_some_and(|n| smart::marker(n) != 0) {
+                self.markers.push((e.id, e.parent, e.name.to_vec()));
+            }
+            return;
+        }
+        if bits & flags::PACKAGE != 0 && name.as_deref().is_some_and(smart::is_runtime_file) {
+            return;
+        }
         if dir != NONE {
             let (st, v) = (self.st, self.v);
             let after = |i: u32| v.subtree(i as usize).end as u32;
@@ -294,8 +347,9 @@ impl Diff {
     }
 
     /// Makes the state what a full build of the scanned entries would be. The caller is the only
-    /// writer. True when anything changed.
-    pub fn apply(mut self, state: &Shared) -> bool {
+    /// writer. True when anything changed. `reopened`: folders that are closed no more; the scan may
+    /// have left out what is in them, so the caller lists them.
+    pub fn apply(mut self, state: &Shared, reopened: &mut Vec<u32>) -> bool {
         let Some((live, order)) = state.read().as_ref().map(|st| (st.live(), self.order(st))) else {
             return false;
         };
@@ -305,6 +359,7 @@ impl Diff {
             in_batches(state, &order, |st, v, &i| changed |= self.place(st, &v, i as usize));
             changed |= self.sweep(state);
         }
+        changed |= self.settle(state, reopened);
         // Folders that were renamed or moved, now or earlier, may rank what is in them differently,
         // or put it under an excluded path.
         let fixes = state.read().as_ref().map_or_else(Vec::new, |st| rebias(st));
@@ -318,6 +373,89 @@ impl Diff {
             self.sweep(state);
         }
         changed
+    }
+
+    /// Closes folders and marks packages as a full build of the scanned entries would.
+    fn settle(&self, state: &Shared, reopened: &mut Vec<u32>) -> bool {
+        let (marks, gone) = state.read().as_ref().map_or_else(Default::default, |st| self.unsettled(st));
+        in_batches(state, &marks, |st, v, &(node, bits)| {
+            if st.meta(&v, node).flags & flags::CLOSED != 0 && bits & flags::CLOSED == 0 {
+                reopened.push(st.original(node));
+            }
+            st.set_bits(&v, node, bits);
+        });
+        in_batches(state, &gone, |st, _, &node| st.remove(node));
+        !marks.is_empty() || !gone.is_empty()
+    }
+
+    /// The folders whose bits are wrong, with the right ones, and the records that are in a closed
+    /// folder or are run-time files of a package.
+    fn unsettled(&self, st: &State) -> (Vec<(u32, u8)>, Vec<u32>) {
+        const KNOWN: u8 = 1;
+        /// Below a closed folder.
+        const HIDDEN: u8 = 2;
+        let (mut marks, mut gone) = (Vec::new(), Vec::new());
+        if !st.rules.smart() {
+            return (marks, gone);
+        }
+        let v = st.base.view();
+        let n = st.n();
+        // Per folder: what it should have, with `KNOWN`.
+        let mut known = vec![0u8; n as usize + st.slots.len()];
+        let none = Census::default();
+        let census = |node: u32| self.census.get(&st.id(&v, node)).unwrap_or(&none);
+        let mut path = Vec::new();
+        for node in st.live_nodes() {
+            // Up to a folder that is known, then down again.
+            let mut at = if st.is_dir(&v, node) { Some(node) } else { st.current(st.parent(&v, node)) };
+            while let Some(folder) = at.filter(|&f| f != 0 && known[f as usize] == 0) {
+                if path.len() > 512 {
+                    break;
+                }
+                path.push(folder);
+                at = st.current(st.parent(&v, folder));
+            }
+            while let Some(folder) = path.pop() {
+                let up = st.current(st.parent(&v, folder)).unwrap_or(0);
+                let above = if up == 0 { 0 } else { known[up as usize] };
+                if above & (HIDDEN | flags::CLOSED) != 0 {
+                    known[folder as usize] = KNOWN | HIDDEN;
+                    continue;
+                }
+                let own = census(folder);
+                let id = st.id(&v, folder);
+                let own = if self.unlisted.contains(&id) { &none } else { own };
+                let name = st.folded(&v, folder);
+                let beside = if smart::sibling_evidence(name) == 0 { 0 } else { census(up).markers };
+                let closed = st.rules.closes(name, beside, own.markers);
+                let package = above & flags::PACKAGE != 0 || own.is_package();
+                let mut bits = match (closed, package) {
+                    (true, _) => flags::CLOSED,
+                    (false, true) => flags::PACKAGE,
+                    _ => 0,
+                };
+                if bits != 0 && st.rules.has_kept() {
+                    let chain = st.chain(&v, folder).unwrap_or_default();
+                    let comps: Vec<_> = chain.iter().rev().map(|&c| st.folded(&v, c).to_vec()).collect();
+                    if st.rules.keeps(&comps) {
+                        bits = 0;
+                    }
+                }
+                known[folder as usize] = KNOWN | bits;
+                if st.meta(&v, folder).flags & flags::ENGINE != bits {
+                    marks.push((folder, bits));
+                }
+            }
+            let Some(up) = st.current(st.parent(&v, node)).filter(|&up| up != 0) else { continue };
+            let above = known[up as usize];
+            let runtime = above & flags::PACKAGE != 0
+                && !st.is_dir(&v, node)
+                && smart::is_runtime_file(st.folded(&v, node));
+            if above & (HIDDEN | flags::CLOSED) != 0 || runtime {
+                gone.push(node);
+            }
+        }
+        (marks, gone)
     }
 
     /// The pending entries in the order to apply them: folders first, each after all folders above
@@ -384,11 +522,11 @@ impl Diff {
             .nodes_with(v, id)
             .filter(|&n| n != 0 && !self.marked.get(n) && st.is_dir(v, n) == is_dir)
             .max_by_key(|&n| fit(n));
-        let meta = (size, modified, raw & !flags::UNLISTED);
+        let meta = (size, modified, raw & !(flags::UNLISTED | flags::ENGINE));
         // Entries of a folder that the index has twice come here although nothing differs.
         if let Some(node) = old.filter(|&n| st.parent(v, n) == parent && st.name(v, n) == name) {
             let m = st.meta(v, node);
-            if (m.size, m.modified, m.flags) == meta {
+            if (m.size, m.modified, m.flags & !flags::ENGINE) == meta {
                 self.marked.set(node);
                 return false;
             }

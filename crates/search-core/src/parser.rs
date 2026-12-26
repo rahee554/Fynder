@@ -219,7 +219,7 @@ fn word<'a>(
     ctx: &ParseContext,
 ) -> Result<bool, ParseError> {
     while let Some((i, colon)) = text.char_indices().find(|&(_, c)| c == ':' || c == '：') {
-        let key = fold(&text[..i]);
+        let mut key = fold(&text[..i]);
         let mut value = &text[i + colon.len_utf8()..];
         match key.as_str() {
             "ext" | "size" | "modified" | "date" | "dm" => {
@@ -237,10 +237,16 @@ fn word<'a>(
             _ => {}
         }
         let custom = ctx.custom_filters.iter().find(|f| !key.is_empty() && fold(&f.keyword) == key);
-        let builtin = matches!(
-            key.as_str(),
-            "folder" | "dir" | "file" | "doc" | "pic" | "video" | "audio" | "app" | "recent" | "fav"
-        );
+        if let Some(name) = kinds::alias(&key).filter(|_| custom.is_none()) {
+            key = name.into();
+        }
+        // Newer than custom filters: one with that name goes first, as for the aliases.
+        let hidden = key == "hidden" && custom.is_none();
+        let builtin = hidden
+            || matches!(
+                key.as_str(),
+                "folder" | "dir" | "file" | "doc" | "pic" | "video" | "audio" | "app" | "recent" | "fav"
+            );
         if !builtin && custom.is_none() {
             if i == 1 && is_drive(text) {
                 q.warnings.push(format!("a drive or path scope must be the first word: {text}"));
@@ -257,6 +263,7 @@ fn word<'a>(
             "file" => q.filters.dirs = Some(false),
             "app" => q.filters.app = true,
             "recent" => q.filters.recent = true,
+            "hidden" if hidden => q.filters.hidden = true,
             "fav" => q.filters.favorite = true,
             name => match (kinds::builtin(name), custom) {
                 (Some(exts), _) => add_exts(&mut q.filters.exts, exts.iter().copied()),
@@ -738,6 +745,7 @@ mod tests {
             ("folder：", Filters { dirs: Some(true), ..d() }),
             ("app:", Filters { app: true, ..d() }),
             ("recent:", Filters { recent: true, ..d() }),
+            ("hidden:", Filters { hidden: true, ..d() }),
             ("fav:", Filters { favorite: true, ..d() }),
             ("doc:", Filters { exts: exts(kinds::DOC), ..d() }),
             ("pic:", Filters { exts: exts(kinds::PIC), ..d() }),
@@ -1014,5 +1022,34 @@ mod tests {
             assert!(exts.into_iter().all(|e| !e.is_empty() && !e.starts_with('.')), "{input:?}");
         }
         assert!(ok > 100_000 && err > 0, "{ok} ok, {err} errors");
+    }
+
+    #[test]
+    fn other_words_for_the_kinds() {
+        let exts = |text: &str, ctx: &ParseContext| parse(text, ctx).unwrap().filters.exts;
+        let plain = ParseContext::default();
+        for (word, kind) in
+            [("image", "pic"), ("Images", "pic"), ("img", "pic"), ("videos", "video"), ("music", "audio")]
+        {
+            assert_eq!(exts(&format!("{word}:"), &plain), exts(&format!("{kind}:"), &plain), "{word}");
+        }
+        assert!(!exts("video:", &plain).contains(&"ts".to_string()), "TypeScript");
+        // A filter of the user with that name goes first.
+        let custom_filters = vec![CustomFilter {
+            keyword: "image".into(),
+            exts: vec!["iso".into()],
+            dirs: None,
+            folders: vec![],
+        }];
+        assert_eq!(exts("image: disk", &ParseContext { custom_filters, ..Default::default() }), ["iso"]);
+        assert_eq!(parse("image", &plain).unwrap().terms.len(), 1, "without the colon it is a word");
+        let custom_filters = vec![CustomFilter {
+            keyword: "hidden".into(),
+            exts: vec!["x".into()],
+            dirs: None,
+            folders: vec![],
+        }];
+        let own = parse("hidden: a", &ParseContext { custom_filters, ..Default::default() }).unwrap();
+        assert!(!own.filters.hidden && own.filters.exts == ["x"]);
     }
 }

@@ -137,6 +137,17 @@ export struct SettingsData {
     bar-rows: int,
     // Indexing
     index-removable: bool,
+    /// Personal folders, indexed even when their drive is not.
+    index-personal-downloads: bool,
+    index-personal-desktop: bool,
+    index-personal-documents: bool,
+    index-personal-pictures: bool,
+    index-personal-music: bool,
+    index-personal-videos: bool,
+    /// Folders the user stays in are indexed in the background.
+    index-visited: bool,
+    /// Folders such as node_modules by name only.
+    index-smart: bool,
     // Appearance
     /// 0: follow Windows, 1: light, 2: dark
     theme: int,

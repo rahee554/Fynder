@@ -8,6 +8,7 @@ use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use std::time::{Duration, Instant};
 
 use index_engine::provider::{Change, Cursor, Exclusions, FileId, OwnedEntry, PollOutcome, VolumeInfo};
+use index_engine::smart;
 use search_core::{flags, CancelToken};
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
@@ -19,7 +20,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
-use super::filter::{extend_hash, folded, synthetic_id, Filter, FNV_SEED};
+use super::filter::{extend_hash, folded, synthetic_id, Closed, Filter, FNV_SEED};
 use super::nt::{self, Class};
 use super::provider::ChangeStream;
 use super::wake::Wake;
@@ -240,6 +241,7 @@ fn entry(path: &[u16], meta: &Meta) -> OwnedEntry {
 pub struct Watcher {
     info: VolumeInfo,
     filter: Filter,
+    exclusions: Exclusions,
     state: State,
     pub(super) extended: bool,
     backlog: VecDeque<Vec<u64>>,
@@ -257,6 +259,8 @@ impl Watcher {
     pub fn new(info: VolumeInfo, exclusions: &Exclusions) -> Self {
         Watcher {
             filter: Filter::new(exclusions, &info.root),
+            // Only the switch is needed from these, for a thread without the engine's policy.
+            exclusions: Exclusions { smart: exclusions.smart, ..Default::default() },
             info,
             state: State::Idle,
             extended: true,
@@ -357,12 +361,13 @@ impl Watcher {
         }
         let mut buf = vec![0u64; BUFFER / 8];
         let mut class = Class::IdFull;
+        let closed = Closed::new(&self.exclusions, &self.info.root);
         while out.len() < until && !cancel.is_cancelled() {
             let Some(folder) = self.trees.pop_front() else {
                 self.trees = VecDeque::new();
                 return;
             };
-            if self.filter.excludes(components(&folder)) {
+            if self.filter.excludes(components(&folder)) || closed.by_name(components(&folder)) {
                 continue;
             }
             let Ok(dir) = nt::open_path(
@@ -429,10 +434,12 @@ impl Watcher {
     }
 
     fn translate(&mut self, mut events: Vec<Event>, out: &mut Vec<Change>) {
-        // What happens below an excluded folder is not indexed, so it did not happen.
+        // What happens below an excluded or closed folder is not indexed, so it did not happen.
+        let closed = Closed::new(&self.exclusions, &self.info.root);
         events.retain(|e| {
-            let parts = components(&e.path).count();
-            !self.filter.excludes(components(&e.path).take(parts - 1))
+            let above = components(&e.path).count() - 1;
+            !self.filter.excludes(components(&e.path).take(above))
+                && !closed.by_name(components(&e.path).take(above))
         });
         // A move is a removal and an addition of the same file id (a rename, likewise).
         let mut removals: HashMap<FileId, usize> = HashMap::new();
@@ -448,8 +455,15 @@ impl Watcher {
                 }
                 ADDED | RENAMED_NEW => {
                     if let Some(old) = removals.remove(&id) {
-                        // A formerly excluded folder has no indexed children to keep.
-                        if !self.filter.excludes(components(&events[old].path)) {
+                        // A formerly excluded or closed folder has no indexed children to keep, so
+                        // it is listed again. One that may have been closed by what was beside it
+                        // counts as such: only the engine knows.
+                        let was = &events[old].path;
+                        let beside = |name| closed.on && smart::sibling_evidence(&folded(name)) != 0;
+                        if !self.filter.excludes(components(was))
+                            && !closed.by_name(components(was))
+                            && !components(was).last().is_some_and(beside)
+                        {
                             moved_from.insert(old);
                             moves.insert(i, old);
                         }

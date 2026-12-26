@@ -8,6 +8,7 @@ use crate::base::{pack_size, pack_time, Base, View, NONE};
 use crate::builder::Collector;
 use crate::provider::{Change, OwnedEntry, VolumeInfo};
 use crate::rules::{self, PathRule, Rules};
+use crate::smart;
 use search_core::{flags, matcher, text};
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
@@ -452,7 +453,8 @@ impl State {
             }
             Change::Listing { id, listable } => {
                 for node in self.nodes_of(&v, id) {
-                    let folder = self.meta(&v, node).flags & (flags::DIR | flags::REPARSE) == flags::DIR;
+                    let kind = flags::DIR | flags::REPARSE | flags::CLOSED;
+                    let folder = self.meta(&v, node).flags & kind == flags::DIR;
                     if node == 0 || !folder || self.current(node) != Some(node) {
                         continue;
                     }
@@ -504,7 +506,11 @@ impl State {
             let inherited = self.bias(v, self.current(p)?);
             Some((p, self.place_bias(v, p, inherited, &folded, is_dir)?))
         });
-        let Some((parent, bias)) = place else {
+        // What is in a closed folder, and a run-time file in a package, is not indexed either.
+        let around = place.and_then(|(p, _)| Some(self.meta(v, self.current(p)?).flags)).unwrap_or(0);
+        let left_out = around & flags::CLOSED != 0
+            || !is_dir && around & flags::PACKAGE != 0 && smart::is_runtime_file(&folded);
+        let Some((parent, bias)) = place.filter(|_| !left_out) else {
             // Moved to a place that is not indexed.
             existing.into_iter().for_each(|n| self.kill(n));
             return;
@@ -530,20 +536,173 @@ impl State {
                 let old = self.meta(v, node);
                 let size = if e.size.is_some() { size } else { old.size };
                 let modified = if e.modified.is_some() { modified } else { old.modified };
-                self.set_meta(v, node, (size, modified, e.flags));
+                self.set_meta(v, node, (size, modified, e.flags & !flags::ENGINE));
                 return;
             }
         }
         // A single name (or a pure case change) moves; a further name of a linked file is added.
         let replaces = same_place.or(if existing.len() == 1 { Some(existing[0]) } else { None });
         let old_meta = replaces.map(|n| self.meta(v, n));
+        let old_bits = old_meta.map_or(0, |m| m.flags & flags::ENGINE);
+        let bits = match is_dir && self.rules.smart() {
+            true => self.folder_bits(v, parent, &folded, around, replaces),
+            false => 0,
+        };
         let meta = (
             if e.size.is_none() { old_meta.map_or(NONE, |m| m.size) } else { size },
             if e.modified.is_none() { old_meta.map_or(0, |m| m.modified) } else { modified },
-            e.flags,
+            e.flags & !flags::ENGINE | bits,
         );
         let slot = Slot::new(e.id, parent, &name, &folded, meta, bias);
-        self.insert(replaces, slot, new_dirs);
+        let node = self.insert(replaces, slot, new_dirs);
+        if !is_dir {
+            if self.rules.smart() {
+                self.evidence(v, parent, smart::marker(&folded));
+            }
+        } else if replaces.is_some() {
+            // A folder that was renamed or moved, and what was in it until now.
+            if bits & flags::CLOSED != 0 {
+                self.close(v, node);
+            } else if old_bits & flags::CLOSED != 0 {
+                if e.flags & flags::REPARSE == 0 {
+                    new_dirs.push(node);
+                }
+                if bits & flags::PACKAGE != 0 {
+                    self.set_bits(v, node, flags::PACKAGE);
+                }
+            } else if bits & flags::PACKAGE != 0 && old_bits & flags::PACKAGE == 0 {
+                self.package(v, node);
+            }
+        }
+    }
+
+    // ---- closed folders and program packages --------------------------------------------------
+
+    /// The bits of a folder that appears, or is renamed or moved, to `parent`, whose flags are
+    /// `around`. A new folder has no content yet, so only its name and what is beside it count.
+    fn folder_bits(&self, v: &View, parent: u32, folded: &[u8], around: u8, old: Option<u32>) -> u8 {
+        if self.is_kept(v, parent, folded) {
+            return 0;
+        }
+        let beside = |dir: u32, name: &[u8]| match smart::sibling_evidence(name) {
+            0 => 0,
+            _ => self.markers_in(v, dir),
+        };
+        let (mut closed, mut package) = (false, around & flags::PACKAGE != 0);
+        if let Some(node) = old {
+            let (bits, from) = (self.meta(v, node).flags, self.parent(v, node));
+            // Closed, but not by its name or neighbours: by what is in it, which comes along.
+            let name = self.folded(v, node);
+            closed = bits & flags::CLOSED != 0 && !self.rules.closes(name, beside(from, name), 0);
+            let from_flags = self.current(from).map_or(0, |p| self.meta(v, p).flags);
+            package |= bits & flags::PACKAGE != 0 && from_flags & flags::PACKAGE == 0;
+        }
+        if closed || self.rules.closes(folded, beside(parent, folded), 0) {
+            flags::CLOSED
+        } else if package {
+            flags::PACKAGE
+        } else {
+            0
+        }
+    }
+
+    /// Is the folder `folded` in `dir` one to leave as it is?
+    fn is_kept(&self, v: &View, dir: u32, folded: &[u8]) -> bool {
+        if !self.rules.has_kept() {
+            return false;
+        }
+        let Some(chain) = self.current(dir).and_then(|d| self.chain(v, d)) else { return false };
+        let mut comps: Vec<Vec<u8>> = chain.iter().rev().map(|&c| self.folded(v, c).to_vec()).collect();
+        comps.push(folded.to_vec());
+        self.rules.keeps(&comps)
+    }
+
+    fn markers_in(&self, v: &View, dir: u32) -> u16 {
+        let files = self.children(v, dir).into_iter().filter(|&c| !self.is_dir(v, c));
+        files.fold(0, |m, c| m | smart::marker(self.name(v, c)))
+    }
+
+    /// A file that is evidence appeared in `dir`: close what it proves closed. Evidence that goes is
+    /// only noticed by the next scan.
+    fn evidence(&mut self, v: &View, dir: u32, marker: u16) {
+        if marker == 0 {
+            return;
+        }
+        let Some(node) = self.current(dir) else { return };
+        if marker & smart::OWN != 0 {
+            if dir != 0 && !self.is_kept(v, self.parent(v, node), self.folded(v, node)) {
+                self.close(v, node);
+            }
+            return;
+        }
+        for child in self.children(v, dir) {
+            let name = self.folded(v, child);
+            if self.is_dir(v, child)
+                && smart::sibling_evidence(name) & marker != 0
+                && !self.is_kept(v, dir, name)
+            {
+                self.close(v, child);
+            }
+        }
+    }
+
+    /// Takes what is in a folder out of the index and marks it closed.
+    pub(crate) fn close(&mut self, v: &View, node: u32) {
+        for child in self.children(v, self.original(node)) {
+            self.kill(child);
+        }
+        self.set_bits(v, node, flags::CLOSED);
+    }
+
+    /// Marks a folder and those below it as part of a program package and drops the run-time files.
+    pub(crate) fn package(&mut self, v: &View, node: u32) {
+        let mut folders = vec![node];
+        while let Some(node) = folders.pop() {
+            if self.meta(v, node).flags & flags::CLOSED != 0 {
+                continue;
+            }
+            self.set_bits(v, node, flags::PACKAGE);
+            let dir = self.original(node);
+            for child in self.children(v, dir) {
+                if self.is_dir(v, child) {
+                    if !self.is_kept(v, dir, self.folded(v, child)) {
+                        folders.push(child);
+                    }
+                } else if smart::is_runtime_file(self.folded(v, child)) {
+                    self.kill(child);
+                }
+            }
+        }
+    }
+
+    /// [`State::package`] for the folder with this id, unless it is the root or one to leave alone.
+    pub(crate) fn package_folder(&mut self, id: u64) {
+        let base = self.base.clone();
+        let v = base.view();
+        for node in self.nodes_of(&v, id) {
+            if node != 0
+                && self.current(node) == Some(node)
+                && self.is_dir(&v, node)
+                && !self.is_kept(&v, self.parent(&v, node), self.folded(&v, node))
+            {
+                self.package(&v, node);
+            }
+        }
+    }
+
+    /// Replaces the engine's own flag bits of a record.
+    pub(crate) fn set_bits(&mut self, v: &View, node: u32, bits: u8) {
+        let mut m = self.meta(v, node);
+        if m.flags & flags::ENGINE == bits {
+            return;
+        }
+        m.flags = m.flags & !flags::ENGINE | bits;
+        match self.slot_index(node) {
+            Some(s) => self.slots[s].flags = m.flags,
+            None => {
+                self.patches.insert(node, m);
+            }
+        }
     }
 
     /// Adds a slot, in place of the node `replaces` when there is one. Returns its node number.
@@ -578,7 +737,7 @@ impl State {
             None => {
                 let s = self.slots.len() as u32;
                 slot.next_same_id = self.slot_by_id.insert(id, s).unwrap_or(NONE);
-                let list = is_dir && slot.flags & flags::REPARSE == 0;
+                let list = is_dir && slot.flags & (flags::REPARSE | flags::CLOSED) == 0;
                 self.slots.push(slot);
                 self.live_slots += 1;
                 if list {
@@ -606,7 +765,9 @@ impl State {
         Some(self.insert(old, slot, &mut Vec::new()))
     }
 
+    /// `flags` as a source gives them: the engine's own bits stay as they are.
     fn set_meta(&mut self, v: &View, node: u32, (size, modified, flags): (u32, u32, u8)) {
+        let flags = flags | self.meta(v, node).flags & flags::ENGINE;
         match self.slot_index(node) {
             Some(s) => {
                 let s = &mut self.slots[s];

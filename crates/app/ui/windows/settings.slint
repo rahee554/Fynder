@@ -81,6 +81,34 @@ component StringList inherits VerticalLayout {
     }
 }
 
+/// A switch with its name beside it, for the personal folders.
+component PersonalTick inherits HorizontalLayout {
+    in-out property <bool> on;
+    in property <string> label;
+    callback changed();
+    spacing: 6px;
+    Toggle { label: root.label; checked <=> root.on; toggled => { root.changed(); } }
+    Label { text: root.label; vertical-alignment: center; }
+}
+
+/// Names with a remove button each; nothing is added here.
+component RemoveList inherits VerticalLayout {
+    in property <[string]> items;
+    callback removed(index: int);
+    spacing: 6px;
+    Rectangle {
+        height: items.length * 30px * Theme.font-scale;
+        for s[i] in root.items: Rectangle {
+            x: 0;
+            y: i * 30px * Theme.font-scale;
+            width: parent.width;
+            height: 30px * Theme.font-scale;
+            Label { x: 0; width: parent.width - 38px; text: s; overflow: elide; }
+            IconButton { x: parent.width - 30px; icon: IconName.close; label: "Remove " + s; clicked => { root.removed(i); } }
+        }
+    }
+}
+
 component VolumeView inherits Rectangle {
     in property <VolumeRow> item;
     callback toggle-pause();
@@ -136,6 +164,45 @@ component VolumeView inherits Rectangle {
     }
 }
 
+/// Text that opens a web page: accent ink, underlined, a tab stop.
+component Link inherits Rectangle {
+    in property <string> text;
+    /// For screen readers: the text alone does not say that this leaves the program.
+    in property <string> label;
+    callback clicked();
+    width: words.preferred-width;
+    height: words.preferred-height;
+    horizontal-stretch: 0;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    words := Label { text: root.text; color: Theme.text-accent; accessible-role: none; }
+    Rectangle { x: 0; y: parent.height - 1px; height: ta.has-hover ? 2px : 1px; background: Theme.text-accent; }
+    f := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Space || e.text == Key.Return) { root.clicked(); return accept; }
+            reject
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { f.focus(); root.clicked(); }
+        }
+    }
+    FocusRing { active: f.has-focus; }
+}
+
+/// A name at the left, its value at the right: one line of plain text.
+component Fact inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> value;
+    height: 26px * Theme.font-scale;
+    spacing: 20px;
+    accessible-role: text;
+    accessible-label: root.title + ": " + root.value;
+    Label { text: root.title; horizontal-stretch: 1; overflow: elide; accessible-role: none; }
+    Label { text: root.value; color: Theme.text-dim; accessible-role: none; }
+}
+
 component Swatch inherits Rectangle {
     in property <color> value;
     in property <bool> on;
@@ -168,6 +235,7 @@ export component SettingsWindow inherits Window {
     in-out property <SettingsData> settings;
     in property <[VolumeRow]> volumes;
     in property <[string]> extra-folders;
+    in property <[string]> visited-folders;
     /// Excluded folders (absolute paths) and folder names (`node_modules`).
     in property <[string]> exclusions;
     /// Programs in which type-to-search and Quick Switch stay off, `totalcmd64.exe`.
@@ -186,6 +254,11 @@ export component SettingsWindow inherits Window {
     in property <bool> turbo-available: true;
     in property <string> version;
     in property <string> data-folder;
+    /// About, "On this PC". Set after `about-opened`.
+    in property <string> fact-items: "not measured";
+    in property <string> fact-index: "not measured";
+    in property <string> fact-memory: "not measured";
+    in property <string> fact-search: "not measured";
     /// About updates: what there is, more about it, and the button (`Check now` or `Update now`).
     in property <string> update-status: "Not checked yet";
     in property <string> update-detail;
@@ -210,6 +283,7 @@ export component SettingsWindow inherits Window {
     callback folder-added(path: string);
     callback folder-browse();
     callback folder-removed(index: int);
+    callback visited-removed(path: string);
     callback exclusion-added(text: string);
     callback exclusion-removed(index: int);
     callback program-added(text: string);
@@ -230,6 +304,11 @@ export component SettingsWindow inherits Window {
     callback open-data-folder();
     callback open-licenses();
     callback open-website();
+    /// The changelog, and the page of the studio behind Fynder.
+    callback open-changelog();
+    callback open-studio();
+    /// The About page came into view.
+    callback about-opened();
     /// The button of the line about updates.
     callback update-action();
     callback dismissed();
@@ -246,10 +325,13 @@ export component SettingsWindow inherits Window {
     forward-focus: rail;
 
     // The Slint attribution widget takes its colours from the style's palette.
-    property <bool> dark: Theme.dark;
+    // A contrast theme is as dark as its window colour, whatever `Theme.dark` says.
+    property <bool> dark: Theme.high-contrast
+        ? Theme.contrast.window.red + Theme.contrast.window.green + Theme.contrast.window.blue < 384
+        : Theme.dark;
     changed dark => { root.sync-palette(); }
     init => { root.sync-palette(); }
-    function sync-palette() { Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light; }
+    function sync-palette() { Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light; }
 
     property <[string]> titles: ["General", "Search", "Hotkeys", "Explorer", "Indexing", "Commands & web", "Appearance", "Privacy", "About"];
     // Editor on the Commands & web page. -2: closed, -1: new.
@@ -259,7 +341,12 @@ export component SettingsWindow inherits Window {
     property <int> editing-filter: -2;
     property <string> filter-problem;
 
-    changed page => { flick.content-y = 0px; root.editing = -2; root.editing-filter = -2; }
+    changed page => {
+        flick.content-y = 0px;
+        root.editing = -2;
+        root.editing-filter = -2;
+        if (root.page == 8) { root.about-opened(); }
+    }
 
     FocusScope {
         key-pressed(e) => {
@@ -330,7 +417,7 @@ export component SettingsWindow inherits Window {
                     SwitchRow { title: "Installed apps"; on <=> root.settings.search-apps; changed => { root.changed(); } }
                     SwitchRow { title: "Calculator"; detail: "Type a sum such as 12% * 480 to see the result."; on <=> root.settings.calculator; changed => { root.changed(); } }
                     SwitchRow { title: "Suggestions before typing"; detail: "Favorites, recent files and folders, apps."; on <=> root.settings.show-suggestions; changed => { root.changed(); } }
-                    SwitchRow { title: "Hidden and system files"; on <=> root.settings.show-hidden; changed => { root.changed(); } }
+                    SwitchRow { title: "Always show hidden and system files"; detail: "Off: hidden folders are listed by name. What is in them appears with hidden: or when no other name has your words."; on <=> root.settings.show-hidden; changed => { root.changed(); } }
                     Setting {
                         title: "Rows in the launcher";
                         Segmented { label: "Rows in the launcher"; options: ["8", "10", "12"]; current <=> root.settings.launcher-rows; chosen => { root.changed(); } }
@@ -480,7 +567,44 @@ export component SettingsWindow inherits Window {
                             set-indexed(on) => { root.volume-indexed(i, on); }
                         }
                     }
+                    Section {
+                        title: "Personal folders";
+                        detail: "Searched even when their drive is not, wherever Windows keeps them.";
+                        GridLayout {
+                            spacing: 12px;
+                            Row {
+                                PersonalTick { label: "Downloads"; on <=> root.settings.index-personal-downloads; changed => { root.changed(); } }
+                                PersonalTick { label: "Desktop"; on <=> root.settings.index-personal-desktop; changed => { root.changed(); } }
+                                PersonalTick { label: "Documents"; on <=> root.settings.index-personal-documents; changed => { root.changed(); } }
+                            }
+                            Row {
+                                PersonalTick { label: "Pictures"; on <=> root.settings.index-personal-pictures; changed => { root.changed(); } }
+                                PersonalTick { label: "Music"; on <=> root.settings.index-personal-music; changed => { root.changed(); } }
+                                PersonalTick { label: "Videos"; on <=> root.settings.index-personal-videos; changed => { root.changed(); } }
+                            }
+                        }
+                    }
                     SwitchRow { title: "Index removable drives"; on <=> root.settings.index-removable; changed => { root.changed(); } }
+                    SwitchRow {
+                        title: "Skip clutter";
+                        detail: "Folders like node_modules, .git and build output are found by name, not what is in them. Libraries (DLL) of programs are left out. Changing this reads all drives again.";
+                        on <=> root.settings.index-smart;
+                        changed => { root.changed(); }
+                    }
+                    SwitchRow {
+                        title: "Index folders I open";
+                        detail: "A folder you stay in that is not indexed yet is indexed in the background. Up to 16.";
+                        on <=> root.settings.index-visited;
+                        changed => { root.changed(); }
+                    }
+                    if root.visited-folders.length > 0: Section {
+                        title: "Folders I opened";
+                        detail: "Indexed in the background. One that you remove comes back when you stay in it again.";
+                        RemoveList {
+                            items: root.visited-folders;
+                            removed(i) => { root.visited-removed(root.visited-folders[i]); }
+                        }
+                    }
                     Setting {
                         title: "Turbo scan";
                         detail: root.turbo-available
@@ -659,20 +783,24 @@ export component SettingsWindow inherits Window {
                     spacing: 14px;
                     HorizontalLayout {
                         spacing: 18px;
-                        padding-top: 8px;
-                        Image { width: 64px; height: 64px; source: @image-url("../assets/mark.svg"); accessible-role: none; }
+                        padding-top: 4px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image { width: 64px; height: 64px; source: @image-url("../assets/mark.svg"); accessible-role: none; }
+                        }
                         VerticalLayout {
                             alignment: center;
                             spacing: 2px;
                             Label { text: "Fynder"; font-size: Theme.t-heading; font-weight: 600; }
-                            Label { text: "Version " + root.version; color: Theme.text-dim; }
+                            Label { text: "Version " + root.version; color: Theme.text-dim; font-size: Theme.t-caption; }
+                            Label { text: "Finds files, folders and apps as you type. Free and open source."; wrap: word-wrap; }
                         }
                     }
-                    Label { text: "Finds files, folders and apps as you type. Free and open source."; wrap: word-wrap; }
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: start;
                         Button { text: "Website"; icon: IconName.open; clicked => { root.open-website(); } }
+                        Button { text: "What's new"; clicked => { root.open-changelog(); } }
                         Button { text: "Licenses"; clicked => { root.open-licenses(); } }
                     }
                     Section {
@@ -701,9 +829,51 @@ export component SettingsWindow inherits Window {
                             Button { text: root.update-button; enabled: root.update-enabled; clicked => { root.update-action(); } }
                         }
                     }
-                    HorizontalLayout {
-                        alignment: start;
-                        AboutSlint { width: 136px; height: 110px; }
+                    Section {
+                        title: "On this PC";
+                        spacing: 0px;
+                        Fact { title: "Files and folders you can search"; value: root.fact-items; }
+                        Fact { title: "Index on disk"; value: root.fact-index; }
+                        Fact { title: "Memory in use now"; value: root.fact-memory; }
+                        Fact { title: "Typical search"; value: root.fact-search; }
+                    }
+                    Section {
+                        title: "Credits";
+                        spacing: 0px;
+                        HorizontalLayout {
+                            alignment: start;
+                            padding-top: 9px;
+                            padding-bottom: 9px;
+                            spacing: 4px;
+                            Label { text: "Powered by"; }
+                            VerticalLayout {
+                                alignment: center;
+                                Link {
+                                    text: "Artflow Studio";
+                                    label: "Artflow Studio, opens artflow.pk";
+                                    clicked => { root.open-studio(); }
+                                }
+                            }
+                        }
+                        // The royalty-free licence of Slint asks for this widget as it is. Its own
+                        // padding of 12px is taken back, so that the logo ends where the values do, and
+                        // the words stand beside the middle of the logo.
+                        HorizontalLayout {
+                            padding-right: -12px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: start;
+                                padding-top: 28px;
+                                spacing: 1px;
+                                Label { text: "Made with Slint"; }
+                                Label { text: "The toolkit that draws Fynder's windows."; color: Theme.text-dim; font-size: Theme.t-caption; wrap: word-wrap; }
+                            }
+                            VerticalLayout {
+                                alignment: start;
+                                AboutSlint { width: 164px; }
+                            }
+                        }
                     }
                 }
             }

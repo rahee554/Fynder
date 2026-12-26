@@ -12,6 +12,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Added
+
+- **Drives.** Typing a drive (`E:`) shows the drive itself first, with a drive icon and its free space. Enter opens it. Tab searches inside it: the search field then names the drive ("Data (E:)") with its icon. Results from the other drives follow under "Everywhere else".
+- **Esc steps back.** First it clears the text, then it leaves the drive or folder you search in, and only then it closes the window. In the Explorer bar too, Esc leaves a drive or folder chosen with Tab before it closes the bar.
+- **More filter names.** `image:` finds pictures, as `pic:` does; also `images:`, `img:`, `photo:`, `videos:`, `music:`, `document:`, `documents:` and `docs:`. A filter with nothing behind it, such as `video:`, lists the newest files first.
+- **Actions for folders.** Open in new window (Shift+Enter), Open in VS Code (only if VS Code is installed; for text and code files too), Open terminal here (Ctrl+T), Copy path (Ctrl+Shift+C), Rename (F2). A right click on a result shows them all.
+- **Commands in a folder.** Commands work in the folder you search in: Tab into a folder, type `cmd`, `terminal`, `powershell` or `mkdir name`, press Enter.
+- **Typing errors.** When no name has all your words, Fynder looks for names with one wrong, missing, extra or swapped letter, or with only some of the words. `rsut projects` finds Rust Projects. They are listed under "Similar names", apps too.
+- **Hidden files on request.** `hidden:` searches only hidden files and what is inside hidden folders.
+- **Personal folders.** Downloads, Desktop, Documents, Pictures, Music and Videos are indexed on their own, wherever Windows keeps them, also if their drive is off. Each has a switch in Settings > Indexing.
+- **Folders you open.** Folders you stay in while browsing with Explorer are indexed in the background if they are not in the index yet: up to 16, on built-in drives, never Windows, program or hidden folders. Settings > Indexing lists them and has the switch "Index folders I open". It is off while the history is off.
+- **Folders outside the index.** In a folder on a built-in drive that is not indexed, the Explorer bar still finds the files you see: it reads that one folder directly.
+- **Search by date.** Deep search has a "Modified" filter (Ctrl+M): the last 24 hours, 7 days, 30 days or year.
+- **A fuller About page.** It shows What's new, the size of the index, memory in use, the time of a typical search, and credits.
+- **Changelog online.** This changelog is also a page on the website.
+
+### Changed
+
+- **Drive C: is off.** Drive C: is no longer indexed by default, only the personal folders on it. The first index is faster and smaller. Settings > Indexing turns C: on, and an earlier choice of yours stays. Whoever has not touched the switch for C: gets this with the update, and the old index of C: is deleted. When nothing is found, Fynder says which drive it does not search.
+- **Skip clutter.** Folders full of generated files, such as `node_modules`, `.git`, `__pycache__` or the `target` folder of a Rust project, are found by their name, but what is in them is not indexed. In program folders, libraries such as DLL files are left out. A folder of your own that only happens to be called `target` or `bin` is indexed as before. Settings > Indexing turns this off.
+- **Hidden folders.** They appear by their name, but what is inside them no longer mixes with other results. If no other name has your words, it is shown under "Found in hidden folders". Inside a hidden folder that you opened, search works as anywhere else. Settings > Search > "Always show hidden and system files" lists everything.
+- **Faster while you type.** A small map of the names in memory lets Fynder skip most of the index. The bar shows what is in the open folder first and adds the other places when they are ready.
+- **One new scan.** After this update each drive is read once more in the background, because the index holds less now. Search works with the old index until the new one is ready.
+- **Video and picture types.** `video:` no longer lists `.ts` files, which are mostly TypeScript. `pic:` includes CorelDRAW `.cdr` files.
+
+### Fixed
+
+- **The right folder first.** A folder or file with all the words of the search in its name comes before names that have only one of them and lie in a folder with the other. `Rust Projects` finds the folder Rust Projects first.
+- **The open folder first.** When you type in Explorer, items directly in the open folder come before items deeper down.
+- **About page in dark contrast.** The version under the Slint logo was black on black in a dark contrast theme.
+
 ## [0.2.0] - 2026-12-25
 
 Fynder now updates itself. Whoever has 0.1.0 installs this version by hand once; later versions come by themselves.

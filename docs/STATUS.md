@@ -18,6 +18,24 @@
 - Not run live: Explorer tabs of Windows 11, Quick Switch without Ctrl+G, drag and drop, the widget, the installer on a personal PC.
 - Review status: no critical, high or medium finding is open in the latest round for each review track (docs/reviews). The low findings of the last rounds are fixed too; what is accepted is listed in docs/SECURITY.md.
 
+- Unreleased work (SF-31 to SF-37, 2026-12-26): 492 tests passed, 0 failed, 21 ignored; clippy without warnings; the window pictures with their key checks passed on Windows 11. `scripts/package.ps1` made a test setup (7.91 MB) and zip (7.99 MB); the setup was not run.
+- Live run of that work on a hidden Windows 11 desktop, a release build beside the installed 0.2.0 with a data folder of its own: six real indexes of 0.2.0 (copies) were searchable at once and were replaced one after the other while drives E:, F:, H:, I:, J:, Z: and the personal folders were read. Seen in pictures: the right folder first, a typing error under "Similar names", `E:` with the drive on top, Tab into it with "Everywhere else", Esc step by step, `image:`, `video:`, `hidden:`, "Found in hidden folders", DLL files of a program folder left out, the folder menu with VS Code and terminal, deep search, the pages Indexing, Search and About, a clean quit. With the finished index of 598,234 items: 21 MB of private memory; 0.1 s of processor time in 30 s without use.
+- Not run live in it: opening VS Code, a terminal or a new Explorer window, the Explorer bar, visited folders, C: and G: switched on, the links of the About page, a screen reader.
+
+## Search on a real index (unreleased)
+Engine alone, release build, 4 threads, a copy of a real index in format 3: 2.9 million items on one drive, 2026-12-26. Median of 21, other programs running.
+
+| Search | Time |
+|---|---|
+| Start until the first search is possible | 20 ms |
+| `rust projects` (the folder Rust Projects is first) | 7.7 ms |
+| `G: rust` (the same folder is first) | 4.8 ms |
+| `config`, 19,585 matches | 6.7 ms |
+| `video:` | 5.8 ms |
+| `r`, 1.4 million matches | 57 ms |
+| `rsut projects` (typing error, Rust Projects is first) | 93 ms |
+| `chrome settings`, nothing has both words | 161 ms |
+
 ## Memory and CPU
 Private working set unless noted, release build of 9d12679, Windows 11 build 26300, a busy machine.
 

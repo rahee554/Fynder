@@ -35,6 +35,7 @@
       <a href="privacy.html">Privacy</a>
       <a href="faq.html">FAQ</a>
       <a href="contribute.html">Contribute</a>
+      <a href="changelog.html">Changelog</a>
       <a href="https://github.com/rahee554/Fynder">GitHub</a>
     </nav>
   </header>
@@ -141,7 +142,7 @@
         <ul class="queries">
           <li><button type="button" class="q" data-in="explorer" data-q="E: report">E: report</button><span>Looks on drive E and nowhere else.</span></li>
           <li><button type="button" class="q" data-in="explorer" data-q="ext:pdf invoice">ext:pdf invoice</button><span>One extension, or several: <code>ext:rs;toml</code>.</span></li>
-          <li><button type="button" class="q" data-in="explorer" data-q="doc: contract">doc: contract</button><span>Documents only. Also <code>pic:</code> <code>video:</code> <code>audio:</code>.</span></li>
+          <li><button type="button" class="q" data-in="explorer" data-q="doc: contract">doc: contract</button><span>Documents only. Also <code>pic:</code> <code>image:</code> <code>video:</code> <code>audio:</code>.</span></li>
           <li><button type="button" class="q" data-in="explorer" data-q="size:&gt;100mb">size:&gt;100mb</button><span>Everything larger than 100 MB.</span></li>
           <li><button type="button" class="q" data-in="explorer" data-q="modified:7d">modified:7d</button><span>Changed in the last seven days.</span></li>
         </ul>
@@ -188,7 +189,7 @@
         <div><h3>Ready when Fynder starts</h3><p>The snapshot is mapped into memory, not read in full, so it can be searched right after the start. When Windows needs the memory, it can take back the parts not in use.</p></div>
         <div><h3>Always current</h3><p>Fynder follows the journal that NTFS already keeps, so it does not crawl your drives again. After a restart it picks up where it stopped.</p></div>
         <div><h3>No admin prompt</h3><p>The first scan and the updates work with your own rights. The optional turbo scan reads the NTFS file table instead. It asks Windows for permission once and ends with the scan.</p></div>
-        <div><h3>Drives stay apart</h3><p>Every drive has its own index. <code>E: report</code> reads the one for E and leaves the others alone. Close matches such as abbreviations are tried only when exact text does not fill the list.</p></div>
+        <div><h3>Drives stay apart</h3><p>Every indexed drive has its own index. Drive C: is off by default, and only your personal folders on it are in the index until you switch it on. <code>E: report</code> reads the one for E and leaves the others alone. Close matches such as abbreviations are tried only when exact text does not fill the list.</p></div>
       </div>
     </div>
   </section>
@@ -264,6 +265,7 @@ cargo run --release -p fynder</code></pre>
       <a href="privacy.html">Privacy</a>
       <a href="faq.html">FAQ</a>
       <a href="contribute.html">Contribute</a>
+      <a href="changelog.html">Changelog</a>
         <a href="https://github.com/rahee554/Fynder">GitHub</a>
         <a href="https://github.com/rahee554/Fynder/releases">Releases</a>
         <a href="https://github.com/rahee554/Fynder/issues">Issues</a>
