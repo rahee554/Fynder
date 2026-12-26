@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
 ### Added
 
 - **Drives.** Typing a drive (`E:`) shows the drive itself first, with a drive icon and its free space. Enter opens it. Tab searches inside it: the search field then names the drive ("Data (E:)") with its icon. Results from the other drives follow under "Everywhere else".
@@ -103,6 +105,7 @@ The first public version. It is a preview: the main features work, and reports f
 - The interface is in English only.
 - What is still missing compared with similar programs is listed in [docs/PARITY.md](https://github.com/rahee554/Fynder/blob/main/docs/PARITY.md).
 
-[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/rahee554/Fynder/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rahee554/Fynder/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/rahee554/Fynder/releases/tag/v0.1.0

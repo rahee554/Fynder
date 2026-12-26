@@ -115,7 +115,7 @@ The first dialog of Setup also offers **for all users**, which installs to `C:\P
 Prefer not to install? Unpack [Fynder-Portable.zip](https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Portable.zip) and start `fynder.exe`. All versions are under [Releases](https://github.com/rahee554/Fynder/releases). To remove Fynder: Settings > Apps > Installed apps.
 
 > [!NOTE]
-> Version 0.2 is a public preview. The files are not code signed yet, so Windows SmartScreen may ask before the first start: choose **More info**, then **Run anyway**. `SHA256SUMS.txt` in each release has the checksums.
+> Version 0.3 is a public preview. The files are not code signed yet, so Windows SmartScreen may ask before the first start: choose **More info**, then **Run anyway**. `SHA256SUMS.txt` in each release has the checksums.
 
 ## Shortcuts
 

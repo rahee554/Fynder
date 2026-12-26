@@ -44,20 +44,26 @@
 <main id="main">
 <div class="wrap doc">
 <nav class="toc" aria-labelledby="toc-h"><h2 id="toc-h">On this page</h2><ul>
-<li><a href="#unreleased">Unreleased</a>
-<ul><li><a href="#unreleased-added">Added</a></li><li><a href="#unreleased-changed">Changed</a></li><li><a href="#unreleased-fixed">Fixed</a></li></ul></li>
+<li><a href="#unreleased">Unreleased</a></li>
+<li><a href="#v0.3.0">0.3.0, 2026-12-26</a>
+<ul><li><a href="#v0.3.0-added">Added</a></li><li><a href="#v0.3.0-changed">Changed</a></li><li><a href="#v0.3.0-fixed">Fixed</a></li></ul></li>
 <li><a href="#v0.2.0">0.2.0, 2026-12-25</a></li>
 <li><a href="#v0.1.0">0.1.0, 2026-12-25</a></li>
 </ul></nav>
 <div class="log">
 <section class="release next" id="unreleased" aria-labelledby="unreleased-h">
 <div class="rel"><h2 id="unreleased-h">Unreleased</h2> <span class="tag">Not in a download yet</span></div>
-<p class="sum">These changes are made but not in a release. They come with the next version. <a href="https://github.com/rahee554/Fynder/compare/v0.2.0...HEAD">See them on GitHub</a>.</p>
+<p class="sum">Nothing yet. Changes that are made but not in a release are listed here. <a href="https://github.com/rahee554/Fynder/compare/v0.3.0...HEAD">See the newest work on GitHub</a>.</p>
+</section>
+
+<section class="release" id="v0.3.0" aria-labelledby="v0.3.0-h">
+<div class="rel"><h2 id="v0.3.0-h">0.3.0</h2> <time class="date" datetime="2026-12-26">2026-12-26</time></div>
+<p class="sum">Search one drive, find names in spite of typing errors, and index only what matters. Fynder 0.2.0 finds this version by itself. <a href="https://github.com/rahee554/Fynder/releases/tag/v0.3.0">Release page on GitHub</a></p>
 <div class="new">
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-indexing-dark.png"><img src="img/shots/settings-indexing-light.png" width="820" height="820" alt="The Indexing page: drive C: is off with the note Only personal folders, the other drives are on." loading="lazy" decoding="async"></picture><figcaption>You choose what is indexed.</figcaption></figure>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/deep-search-dates-dark.png"><img src="img/shots/deep-search-dates-light.png" width="960" height="620" alt="The deep search window with the Modified list open: any time, last 24 hours, 7 days, 30 days, last year." loading="lazy" decoding="async"></picture><figcaption>Deep search by date.</figcaption></figure>
 </div>
-<div class="group added" id="unreleased-added">
+<div class="group added" id="v0.3.0-added">
 <h3>Added</h3>
 <ul>
 <li><h4>Drives</h4><p>Typing a drive (<code>E:</code>) shows the drive itself first, with a drive icon and its free space. Enter opens it. Tab searches inside it: the search field then names the drive (“Data (E:)”) with its icon. Results from the other drives follow under “Everywhere else”.</p></li>
@@ -75,7 +81,7 @@
 <li><h4>Changelog online</h4><p>This changelog is also a page on the website.</p></li>
 </ul>
 </div>
-<div class="group changed" id="unreleased-changed">
+<div class="group changed" id="v0.3.0-changed">
 <h3>Changed</h3>
 <ul>
 <li><h4>Drive C: is off</h4><p>Drive C: is no longer indexed by default, only the personal folders on it. The first index is faster and smaller. Settings &gt; Indexing turns C: on, and an earlier choice of yours stays. Whoever has not touched the switch for C: gets this with the update, and the old index of C: is deleted. When nothing is found, Fynder says which drive it does not search.</p></li>
@@ -86,7 +92,7 @@
 <li><h4>Video and picture types</h4><p><code>video:</code> no longer lists <code>.ts</code> files, which are mostly TypeScript. <code>pic:</code> includes CorelDRAW <code>.cdr</code> files.</p></li>
 </ul>
 </div>
-<div class="group fixed" id="unreleased-fixed">
+<div class="group fixed" id="v0.3.0-fixed">
 <h3>Fixed</h3>
 <ul>
 <li><h4>The right folder first</h4><p>A folder or file with all the words of the search in its name comes before names that have only one of them and lie in a folder with the other. <code>Rust Projects</code> finds the folder Rust Projects first.</p></li>

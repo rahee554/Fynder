@@ -81,4 +81,4 @@ Read on 2026-12-26 (docs/REFERENCES.md has the Listary pages). Not built, in the
 - A notice when another program holds the hotkey.
 - An Arm64 build.
 
-Taken over in the unreleased version: actions with visible shortcuts, "Open in VS Code", a date filter in deep search.
+Taken over in 0.3.0: actions with visible shortcuts, "Open in VS Code", a date filter in deep search.
