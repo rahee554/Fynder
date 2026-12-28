@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
 ### Added
 
 - **Bring files to a folder.** A folder's files are scattered over Downloads, the Desktop and other drives? Choose "Bring files here…" in the actions of the folder. Deep search opens with its name and lists what lies elsewhere. Select what belongs there and press Alt+M: after a question it moves to the folder. Hidden files and what is already in the folder are not listed, and Ctrl+Z takes it back.
@@ -150,7 +152,8 @@ The first public version. It is a preview: the main features work, and reports f
 - The interface is in English only.
 - What is still missing compared with similar programs is listed in [docs/PARITY.md](https://github.com/rahee554/Fynder/blob/main/docs/PARITY.md).
 
-[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/rahee554/Fynder/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/rahee554/Fynder/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/rahee554/Fynder/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/rahee554/Fynder/compare/v0.1.0...v0.2.0
