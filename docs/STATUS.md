@@ -6,7 +6,7 @@
 
 # Status
 
-[Release 0.5.0](https://github.com/rahee554/Fynder/releases/tag/v0.5.0), 2026-12-28, after [0.4.0](https://github.com/rahee554/Fynder/releases/tag/v0.4.0), 2026-12-27, [0.3.0](https://github.com/rahee554/Fynder/releases/tag/v0.3.0), 2026-12-26, [0.2.0](https://github.com/rahee554/Fynder/releases/tag/v0.2.0), 2026-12-25, and [0.1.0](https://github.com/rahee554/Fynder/releases/tag/v0.1.0) of the same day. The gates and what was left out are in [TASKS.md](TASKS.md).
+[Release 0.5.1](https://github.com/rahee554/Fynder/releases/tag/v0.5.1), 2026-12-28, after [0.4.0](https://github.com/rahee554/Fynder/releases/tag/v0.4.0), 2026-12-27, [0.3.0](https://github.com/rahee554/Fynder/releases/tag/v0.3.0), 2026-12-26, [0.2.0](https://github.com/rahee554/Fynder/releases/tag/v0.2.0), 2026-12-25, and [0.1.0](https://github.com/rahee554/Fynder/releases/tag/v0.1.0) of the same day. The gates and what was left out are in [TASKS.md](TASKS.md).
 
 ## Where things stand
 - Live run on a hidden Windows 11 desktop (build 26300), release build of 9b8c972, 105-item sample index: launcher typing and arrow keys; Ctrl+, opens settings with all nine pages; closing hides it; tray menu opens and closes with Esc; tray > Settings works; a second start shows the launcher; Alt+F4 hides the launcher and it comes back; Ctrl+F opens deep search and typing gives results.
@@ -26,11 +26,12 @@
 - Live run of it on a hidden Windows 11 desktop, a debug build with a data folder and files of its own: ticking with Shift and Ctrl and the arrow keys, Esc, "Copy to" a folder with its question (the files were there afterwards), tagging two items, `tag:work` and the list of tags, an update from a local server and its message in the bottom right corner. This was before the fixes of the review; after them only the tests and window checks ran.
 - Not run live in it: a drag with a real mouse into another program, "Move to", "Choose a folder", that the message leaves the keyboard alone (a hidden desktop counts as busy, so the wait for full-screen programs was switched off for that run), and `scripts/test-live.ps1` and `scripts/test-update.ps1`, which were adapted.
 
-- New in 0.5.0 (SF-39, 2026-12-27): 517 tests passed, 0 failed, 21 ignored; clippy without warnings; the window pictures with their key checks, among them renaming several, passed on Windows 11.
+- New in 0.5.1 (SF-39, 2026-12-27): 517 tests passed, 0 failed, 21 ignored; clippy without warnings; the window pictures with their key checks, among them renaming several, passed on Windows 11.
 - Live run of it on a hidden Windows 11 desktop, a debug build with a data folder and files of its own: renaming four files in two folders and undoing it, "Move to" with its question and undoing it (the files were where they belong after each step), putting items of two searches in the basket, showing it alone and with a search, the export menu, the file with the window size, a clean quit. The first run crashed at the basket; that was fixed before this one. After it, only the retry of a failed undo of renaming and one message were changed; tests and window checks ran again, the live run did not.
 - Not run live in it: saving or copying an export, undoing a copy, the message about shortcuts that other programs hold, ticks taken along from the launcher, the window position with several monitors.
 
-- New in 0.5.0 (SF-40 to SF-42, 2026-12-27): 529 tests passed, 0 failed, 22 ignored; clippy without warnings; the window pictures with their key checks passed on Windows 11.
+- 0.5.0 was tagged but never published: two tests of copying and moving failed on GitHub, where the folder for temporary files is given with short names (`RUNNER~1`). The files were copied, but Undo was missing. Fixed in 0.5.1 with a test that uses short names; all tests with such a folder on Windows 11 (2026-12-28): 530 passed, 0 failed, 22 ignored; clippy without warnings.
+- New in 0.5.1 (SF-40 to SF-42, 2026-12-27): 529 tests passed, 0 failed, 22 ignored; clippy without warnings; the window pictures with their key checks passed on Windows 11.
 - Live run of the Explorer bar on a hidden Windows 11 desktop, a release build with marks in it to take times, beside copies of real 0.4.0 indexes: the indexes were searchable at once, and seven small ones were built again with the new rules within seconds and noted as checked. A search took 3 to 17 ms from its start until the rows were set. The bar grew and shrank with its results in eight of eight cases, in the dark theme and with Liquid Glass, and opened small with the new text. Pictures of the bar taken every 90 ms showed one picture of the old size after it grows, black where it is new.
 - The empty bar that the owner saw in 0.4.0 could not be made to stay on screen, with the old code either. What was seen and is fixed: when it opened again, its first picture was the tall, emptied one of the last search. If it stays empty with the next version too, the cause is still open.
 - Not run live in it: "Bring files here", the hints while Ctrl is held and Ctrl+C, Ctrl+X, Ctrl+H with real keys (their key checks passed), Liquid Glass over a real desktop, an Explorer that hangs, the check of large drives until its end.
@@ -123,7 +124,6 @@ Idle CPU of the engine: 0 to 0.16 % of one core over 20 s, target 0.5 %. The tim
 - Installer as a standard user with an administrator prompt, and on Windows 10 and 11 (tested on Windows Server as administrator only).
 - Code signing (installer and zip are unsigned; SmartScreen warns).
 - A look by the reviewers at the fixes for the last low findings (SF-16a S1 to S3, SF-16b R2 to R6, SF-19 N1 to N7).
-- Protection of release tags: anyone with push rights can publish a release by pushing a tag (GitHub setting for the owner).
 - Screen reader, IME and touch tests.
 - SF-19 round 3: L3 (two external disks under one letter), L9 ("Safely remove" with open handles) and L10 (one portable folder used by two signed-in users).
 - The time until a window is drawn, and the idle CPU of the whole program over 5 minutes, on a quiet computer.

@@ -7,7 +7,7 @@ use std::time::SystemTime;
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS};
-use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
+use windows::Win32::Storage::FileSystem::{GetLongPathNameW, MoveFileExW, MOVE_FILE_FLAGS};
 use windows::Win32::UI::Shell::FOF_ALLOWUNDO;
 
 use super::actions::{
@@ -15,7 +15,7 @@ use super::actions::{
     Target,
 };
 use super::sink::{recorder, Log};
-use super::{wide, ComGuard};
+use super::{from_wide, wide, ComGuard};
 
 /// An item that has another place or name now, or a copy of `from` at `to`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +92,19 @@ fn fold(path: &Path) -> String {
     path.to_string_lossy().trim_end_matches('\\').to_lowercase()
 }
 
+/// The path with full names, as Windows reports it, where it was given with short ones (`C:\PROGRA~1`).
+fn full_names(path: &Path) -> PathBuf {
+    let given = wide(path);
+    // The longest path Windows takes, so that one call is enough.
+    let mut buffer = vec![0u16; 32768];
+    // SAFETY: a NUL terminated string and a buffer that outlive the call.
+    let len = unsafe { GetLongPathNameW(PCWSTR(given.as_ptr()), Some(&mut buffer)) } as usize;
+    if len == 0 || len >= buffer.len() {
+        return path.into();
+    }
+    from_wide(&buffer).into()
+}
+
 /// Copies or moves to `dir`, as `Action::CopyTo` and `Action::MoveTo` do. Also gives the items that are new
 /// there, even if it was stopped half way. What was merged into a folder or replaced a file is not among them:
 /// taking that back would take away more than was brought.
@@ -104,24 +117,27 @@ pub fn transfer_to(
     let _com = ComGuard::new();
     let log = Log::default();
     let mut before = HashSet::new();
+    let (mut targets, mut dir) = (targets.to_vec(), dir.to_path_buf());
     let result = (|| {
         if targets.is_empty() {
             return Err(ActionError::NoTargets);
         }
-        for t in targets {
+        for t in &mut targets {
             verify(t)?;
+            t.path = full_names(&t.path);
         }
-        if !verify(&Target::from(dir.to_path_buf()))? {
-            return Err(ActionError::NotFound(dir.into()));
+        if !verify(&Target::from(dir.clone()))? {
+            return Err(ActionError::NotFound(dir.clone()));
         }
-        for entry in std::fs::read_dir(dir)? {
+        dir = full_names(&dir);
+        for entry in std::fs::read_dir(&dir)? {
             before.insert(fold(&entry?.path()));
         }
         let paths: Vec<PathBuf> = targets.iter().map(|t| t.path.clone()).collect();
-        transfer(&paths, dir, moving, owner, Some(&recorder(log.clone())))
+        transfer(&paths, &dir, moving, owner, Some(&recorder(log.clone())))
     })();
     let log = std::mem::take(&mut *log.lock().unwrap_or_else(|e| e.into_inner()));
-    let mut changes = really_new(log, targets, &before, dir);
+    let mut changes = really_new(log, &targets, &before, &dir);
     changes.retain(|c| there(&c.to) && !(moving && there(&c.from)));
     if !moving {
         for c in &mut changes {
@@ -355,6 +371,7 @@ pub fn rename_back(changes: &[Change]) -> (Result<(), ActionError>, Vec<Change>,
 mod tests {
     use super::super::testutil::TempDir;
     use super::*;
+    use windows::Win32::Storage::FileSystem::GetShortPathNameW;
 
     /// Files whose content is their first name.
     fn files(dir: &Path, names: &[&str]) {
@@ -511,7 +528,8 @@ mod tests {
     #[test]
     fn a_move_goes_back() {
         let dir = TempDir::new("back");
-        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        let d = full_names(dir.path());
+        let (from, to) = (d.join("from"), d.join("to"));
         std::fs::create_dir_all(from.join("sub")).expect("dirs");
         std::fs::create_dir(&to).expect("dir");
         files(&from, &["a", "b"]);
@@ -530,6 +548,38 @@ mod tests {
         is(content(&from), &[("a", "a"), ("b", "b"), ("sub", "folder")]);
         is(content(&to), &[("b", "moved")]);
         assert!(from.join("sub").join("in").is_file());
+    }
+
+    /// The same path with short names, on drives where Windows makes them.
+    fn short_names(path: &Path) -> PathBuf {
+        let given = wide(path);
+        let mut buffer = vec![0u16; 1024];
+        // SAFETY: a NUL terminated string and a buffer that outlive the call.
+        let len = unsafe { GetShortPathNameW(PCWSTR(given.as_ptr()), Some(&mut buffer)) } as usize;
+        assert!(len > 0 && len < buffer.len());
+        from_wide(&buffer).into()
+    }
+
+    #[test]
+    fn short_names_can_be_taken_back_too() {
+        let dir = TempDir::new("short names");
+        let d = full_names(dir.path());
+        let (from, to) = (d.join("the first folder"), d.join("the second folder"));
+        std::fs::create_dir(&from).expect("dir");
+        std::fs::create_dir(&to).expect("dir");
+        files(&from, &["a long file name.txt"]);
+        let file = from.join("a long file name.txt");
+        let (short, short_to) = (short_names(&file), short_names(&to));
+        eprintln!("{} to {}", short.display(), short_to.display());
+        assert_eq!((full_names(&short), full_names(&short_to)), (file.clone(), to.clone()));
+        assert_eq!(full_names(&d.join("missing")), d.join("missing"));
+        for moving in [false, true] {
+            let (result, changes) = transfer_to(&[Target::from(short.clone())], &short_to, moving, 0);
+            assert_eq!(result.expect("done"), Outcome::Done);
+            let got: Vec<_> = changes.iter().map(|c| (c.from.clone(), c.to.clone())).collect();
+            assert_eq!(got, [(file.clone(), to.join("a long file name.txt"))]);
+            std::fs::remove_file(to.join("a long file name.txt")).expect("removed");
+        }
     }
 
     #[test]

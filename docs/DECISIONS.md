@@ -137,3 +137,7 @@
 - **Build folders with ordinary names are closed only beside a project file,** and `Win32` and `ARM64` not at all: they often hold code written by hand.
 - **A drive that is off or paused gets no visited folders (owner).**
 - **The website is white or dark grey, with blue only for links and the download button.** The docs show every window with a picture; `scripts/screenshots.ps1` draws them all, those for the docs only into `site/img/shots`. Long lists are folded.
+
+## 2026-12-28: 0.5.1 instead of 0.5.0
+- **0.5.0 was never published.** Its tag stands on 7556fcf, whose tests failed on GitHub, so the release workflow published nothing. The rule for `v*` tags forbids moving it, and it was not forced: the fixed state has the next number, and the changelog has one section for both.
+- **Copying and moving work with full names.** A folder given with short names (`C:\Users\RUNNER~1`) is turned into the long ones that Windows reports, or nothing would be recognized as copied and there would be no undo.

@@ -16,7 +16,9 @@
    `https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe` always works.
 3. Push to `main`. When the packaging changed, `.github/workflows/release.yml` builds the files and runs
    `scripts/test-installer.ps1` on a clean Windows: install, start, upgrade, uninstall.
-4. Tag and push the tag: `git tag v<version>` and `git push origin v<version>`. The same workflow runs all
+4. Wait until the CI workflow of that commit is green. A `v*` tag can not be moved or deleted again (GitHub rule
+   "Protect releases"), so a tag on a commit that fails costs its version number, as 0.5.0 did.
+5. Tag and push the tag: `git tag v<version>` and `git push origin v<version>`. The same workflow runs all
    checks and the installer test and, if they pass, publishes the release with the three files. Every installed
    Fynder offers a normal release to itself within a day, so run the Live workflow (group `update`) first. A tag with
    a suffix, such as `v0.2.0-rc1`, becomes a pre-release; every other one becomes the latest release.
