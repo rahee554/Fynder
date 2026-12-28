@@ -13,6 +13,9 @@ export struct ContrastColors {
 export global Theme {
     in property <bool> dark: false;
     in property <bool> high-contrast: false;
+    /// Liquid Glass: regions are tints over one sheet. The small windows lay a blurred picture of what is
+    /// behind them below it, see `GlassSheet`; the others use `backdrop`.
+    in property <bool> glass: false;
     /// Any colour works: text and selection tones keep its hue but use fixed lightness, so the
     /// contrast ratios do not depend on the user's choice.
     in property <color> accent: #3b6ef5;
@@ -31,18 +34,25 @@ export global Theme {
 
     // Surfaces, back to front.
     /// Framed windows, rail, status bar.
-    out property <color> base: high-contrast ? contrast.window : dark ? #14161a : #f1f3f6;
+    out property <color> base: high-contrast ? contrast.window : glass ? (dark ? #0a0d1238 : #ffffff48) : dark ? #14161a : #f1f3f6;
     /// Lists, launcher body.
     out property <color> surface: high-contrast ? contrast.window : dark ? #1b1e23 : #fcfcfd;
     /// Panels and controls lying on `surface`.
     out property <color> raised: high-contrast ? contrast.window : dark ? #25292f : #ffffff;
-    out property <color> hover: high-contrast ? contrast.window : dark ? #262a31 : #eef1f5;
-    out property <color> selection: high-contrast ? contrast.highlight : dark ? tone(0.36, 0.062) : tone(0.93, 0.036);
+    /// Behind the rows of a list.
+    out property <color> sheet: glass && !high-contrast ? transparent : surface;
+    /// The background of a whole window.
+    out property <brush> backdrop: glass && !high-contrast
+        ? (dark ? @linear-gradient(160deg, tone(0.31, 0.055) 0%, #171a20 45%, tone(0.24, 0.04) 100%)
+            : @linear-gradient(160deg, tone(0.93, 0.045) 0%, #f8fafc 45%, tone(0.95, 0.03) 100%))
+        : surface;
+    out property <color> hover: high-contrast ? contrast.window : glass ? (dark ? #ffffff14 : #10182012) : dark ? #262a31 : #eef1f5;
+    out property <color> selection: high-contrast ? contrast.highlight : glass ? (dark ? tone(0.36, 0.075).with-alpha(0.86) : tone(0.90, 0.055).with-alpha(0.86)) : dark ? tone(0.36, 0.062) : tone(0.93, 0.036);
     /// Buttons and segmented controls: a tone instead of an outline.
-    out property <color> control: high-contrast ? contrast.window : dark ? #30363f : #eceff3;
-    out property <color> control-hover: high-contrast ? contrast.window : dark ? #3a414b : #e3e7ec;
+    out property <color> control: high-contrast ? contrast.window : glass ? (dark ? #ffffff16 : #1018200e) : dark ? #30363f : #eceff3;
+    out property <color> control-hover: high-contrast ? contrast.window : glass ? (dark ? #ffffff24 : #1018201c) : dark ? #3a414b : #e3e7ec;
     /// Hairlines between regions: decorative, never the only cue.
-    out property <color> line: high-contrast ? contrast.text : dark ? #2e333b : #e1e5ea;
+    out property <color> line: high-contrast ? contrast.text : glass ? (dark ? #ffffff24 : #ffffffb0) : dark ? #2e333b : #e1e5ea;
     /// Outline of controls: at least 3:1 on every surface.
     out property <color> outline: high-contrast ? contrast.text : dark ? #757f8c : #818a96;
 
@@ -82,6 +92,8 @@ export global Theme {
 
     // Fixed parts, scaled with the type.
     out property <length> row: 44px * font-scale;
+    /// An entry of the action panel.
+    out property <length> row-action: 26px * font-scale;
     out property <length> row-compact: 34px * font-scale;
     out property <length> row-table: 30px * font-scale;
     out property <length> section: 26px * font-scale;

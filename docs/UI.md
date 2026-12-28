@@ -14,7 +14,7 @@ A quiet Windows 11 tool: Segoe UI, cool neutral surfaces. Regions are told apart
 - **The line that works.** The hairline below the query field is also the indexing progress bar. When nothing is being indexed it is only a hairline.
 - **Accent as ink.** The accent marks matched characters, the caret bar and the primary button. It is never a surface. Only one caret bar is visible at a time: it moves from the list to the action panel.
 
-Nothing speaks up without a reason: hints for Ctrl keys, in the rows and in the footer, appear only while Ctrl is held (250 ms, so chords and the double tap show nothing), the footer otherwise has two hints, the status dot appears only for work in progress and problems, and the Explorer bar has a status strip only when there is something to say.
+Nothing speaks up without a reason: hints for Ctrl keys, in the rows and in the footer, appear only while Ctrl is held, in the first frame and without a delay (AltGr shows nothing), the footer otherwise has two hints, the status dot appears only for work in progress and problems, and the Explorer bar has a status strip only when there is something to say.
 
 No animation at all, no translucency, no shadow drawn by us. Shadow and outer rounding come from DWM. On Windows 10 set `square-border`.
 
@@ -113,9 +113,27 @@ A compact choice in the query row, left of the three buttons: **Any time**, **La
 - **The footer** shows "Copy to…", "Move to…", "Tags…" and a cross as soon as something is selected, with their keys. Without a selection the keys act on the current row.
 - **Copy to and Move to** open a list of the last six folders and "Choose a folder…", or the dialog at once when no folder is known. A folder from the list asks once more, because one wrong key could send files there. Windows shows the progress and the conflicts.
 - **Tags** are edited as text with commas. Several items show the tags they have in common; taking one away takes it from all.
-- **Launcher and Explorer bar** have a box on files and folders, not on drives, apps or commands, and none in file dialogs, which take one name. The ticked rows carry the selection colour; the row with the cursor then only has its bar. The footer (bar: the line on top) says how many are selected and shows Alt+C, Alt+M and →. Enter opens all, and asks above ten. Esc takes the ticks away first; another text clears them, so nothing out of sight is ever copied or deleted.
+- **The boxes are there only when needed** (owner, SF-40): once something is selected, or always with `appearance.always_checkboxes`. In deep search a single row that is only the current one does not bring them.
+- **Launcher and Explorer bar** have a box on files and folders, not on drives, apps or commands, and none in file dialogs, which take one name. The ticked rows carry the selection colour; the row with the cursor then only has its bar. The footer (bar: the input row) says how many are selected. Enter opens all, and asks above ten. Esc takes the ticks away first; another text clears them, so nothing out of sight is ever copied or deleted.
 - **Dragging** starts six pixels from the press and takes the row, or all ticked rows if it is one of them. The small windows hide once the mouse has left them, so that the target is visible, and close after a drop elsewhere.
 - **The "Tag" choice** left of "Modified" appears once something has a tag. Its list and those of the footer behave like the list of "Modified".
+
+### Basket, renaming many, undo and export (deep search)
+- **Basket:** the choice "Basket" appears left of "Tag" once something is in it, with the number. It is a switch without a list: on, the table shows only the basket, and the text, the filters and the date still narrow it. Alt+B adds the selection, or takes it out when all of it is inside; the button in the footer then says "Take out". Esc leaves the basket before it closes the window.
+- **Renaming many** (`components/rename-many.slint`): F2 with more than one selected. One panel with the way ("Replace text", "Number", "Letter case"), its fields, the list of old and new names and one line that says how many change or what is wrong. "Rename" is off until every name is good. Tab goes way, fields, buttons, and selects the text of a field; Enter renames from everywhere but "Cancel"; the arrows and Page keys scroll the list.
+- **Undo:** Ctrl+Z when the list has the keyboard; while typing it belongs to the text. The question names what happens and where.
+- **Export:** the first of the four buttons, or Alt+E, opens a list with three choices. What was saved or copied is said at the place of "n results".
+- **Window:** place, size, columns, preview and "maximized" are kept in `deep-search-window.txt`. If the middle of the title bar would not be on a screen, the window opens in the middle of the one with the pointer.
+
+### Action menu, keys while Ctrl is held, hidden items (SF-40)
+- **Action menu** (`ActionPanel`): a rounded card (8 px) with 26 px rows inside the window. It never makes the window larger; what does not fit scrolls. It lists the main actions and "More…"; `appearance.full_actions` lists all.
+- **Ctrl held:** the footer (bar: the input row) shows C Copy, X Cut, Space Select, H Hidden, F Full window. Releasing Ctrl brings back what was there. Ctrl+C and Ctrl+X belong to the text while some of it is marked.
+- **Explorer bar:** the icons for the full window and for the settings are at the right end of the input row.
+- **Hidden items:** a small eye (`HiddenButton`, no words; owner) is there only when a hidden item matches: in the footer of the launcher, in the input row of the bar, beside the number of results in deep search. It is crossed out while they are left out, and plain on the selection colour while they are shown. A click does what Ctrl+H does. The state lasts until the window closes. With "Always show hidden and system files" on it never appears.
+- **Bring files here** (folder action): deep search with a "Bring to NAME" choice in the query row, the name of the folder as text, and "Move to NAME" (Alt+M) as the main button. Esc or the choice ends it.
+
+### Liquid Glass (SF-40)
+A fourth theme, never the default. `windows-platform/src/input/glass.rs` takes the part of the screen behind the window just before it shows (the window is left out of the picture), makes it small, blurs it and tints it so that text keeps 4.5:1; `GlassSheet` draws it and `GlassRim` the light edge. The picture is a still one, only in memory, and is dropped when the window hides. It costs 20 to 50 ms at opening. Settings and deep search get a plain gradient. A contrast theme of Windows wins.
 
 ### Update message
 A small window in the bottom right corner of the screen with the mouse (`update-message.slint`), always on top, never activated, not in the taskbar. It stays until a button is pressed. When it is shown is in [UPDATE.md](UPDATE.md).
@@ -149,23 +167,26 @@ Focus stays in the text field. Keys go through its `key-pressed`, so typing, IME
 | Alt+C, Alt+M | copy to, move to a folder | copy to, move to a folder |
 | Alt+T | tags of the selection | the same |
 | Alt+G | | list of tags |
+| Alt+B | | into the basket or out of it |
+| Alt+E | | export |
 | Ctrl+click, Shift+click | tick, tick up to there | the same |
 | PgUp, PgDn | one page | one page |
 | Enter, Ctrl+Enter, Shift+Enter | `activate` with modifiers | the same, for the whole selection |
 | Ctrl+1..9 | activate that row | choose that filter |
 | Right (at the end of the text), Ctrl+O | action menu | Ctrl+O or Menu: native context menu |
-| Ctrl held | shows `Ctrl+1..9` in the rows and Ctrl+B, Ctrl+D (launcher: Ctrl+F) in the footer or the bar | |
+| Ctrl held | shows `Ctrl+1..9` in the rows and the keys for the row in the footer or the bar | |
+| Ctrl+H | with or without hidden items | the same |
 | Tab | `complete` | |
-| Ctrl+B | places, or back to the search | |
+| Ctrl+B | places, or back to the search | only the basket, or everything |
 | Ctrl+D | favorite on or off | |
 | Alt+Up, Alt+Down | move a favorite | |
 | Alt+P | preview (launcher only) | preview pane |
 | Ctrl+M | | "Modified" list |
-| Ctrl+A, C, X, Delete, Home, End | edit the text; Ctrl+A ticks all once something is ticked | the list after an arrow key or click, the text after typing |
-| Ctrl+Shift+C, F2, Ctrl+S | copy path, rename | copy path, rename, save search |
-| Ctrl+F, Ctrl+, | deep search, settings (launcher) | settings |
+| Ctrl+A, C, X, Z, Delete, Home, End | edit the text; Ctrl+A ticks all once something is ticked; Ctrl+C and Ctrl+X take the file when no text is marked | the list after an arrow key or click, the text after typing |
+| Ctrl+Shift+C, F2, Ctrl+S | copy path, rename | copy path, rename one or many, save search |
+| Ctrl+F, Ctrl+, | deep search, settings | settings |
 | Backspace in an empty field | remove the scope; bar: close | remove the scope |
-| Esc | menu, name or tags being typed, ticks, preview, query, then close. Bar: menu, ticks, then close | preview, query, close |
+| Esc | menu, name or tags being typed, ticks, preview, query, then close. Bar: menu, ticks, then close | preview, query, basket, close |
 
 In the Explorer bar Esc closes at once, because the user typed into a file list and expects to be back there.
 

@@ -52,6 +52,8 @@ impl Point {
 pub enum Theme {
     Light,
     Dark,
+    /// Liquid Glass, as light or dark as Windows.
+    Glass,
     #[default]
     #[serde(other)]
     System,
@@ -247,6 +249,10 @@ pub struct Appearance {
     pub accent: Option<Rgb>,
     pub font_scale: f32,
     pub density: Density,
+    /// Boxes in front of files before anything is selected.
+    pub always_checkboxes: bool,
+    /// The menu of a result has every action, not the main ones and "More…".
+    pub full_actions: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -451,7 +457,14 @@ impl Default for CustomAction {
 
 impl Default for Appearance {
     fn default() -> Self {
-        Appearance { theme: Theme::System, accent: None, font_scale: 1.0, density: Density::Comfortable }
+        Appearance {
+            theme: Theme::System,
+            accent: None,
+            font_scale: 1.0,
+            density: Density::Comfortable,
+            always_checkboxes: false,
+            full_actions: false,
+        }
     }
 }
 

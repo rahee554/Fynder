@@ -5,7 +5,7 @@
 //! internals below the user's own files without looking at a path while searching.
 use crate::base::checksum;
 use crate::provider::Exclusions;
-use crate::smart::{self, Policy};
+use crate::smart::{self, Marks, Policy};
 use search_core::{flags, text};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -51,7 +51,8 @@ impl Rules {
         r.policy = Arc::new(Policy { on: ex.smart, keep: high.to_vec() });
         let mut names: Vec<_> = r.names.iter().collect();
         names.sort();
-        r.hash = checksum(2, format!("{names:?}{:?}{}", r.paths, ex.smart).as_bytes());
+        let smart = if ex.smart { smart::VERSION } else { 0 };
+        r.hash = checksum(2, format!("{names:?}{:?}{smart}", r.paths).as_bytes());
         r
     }
 
@@ -73,11 +74,16 @@ impl Rules {
 
     /// Whether a folder is closed: `beside` are the markers of the files next to it, `inside` those
     /// of the files in it. The caller asks [`Rules::keeps`] as well.
-    pub fn closes(&self, name: &[u8], beside: u16, inside: u16) -> bool {
+    pub fn closes(&self, name: &[u8], beside: Marks, inside: Marks) -> bool {
         self.smart()
             && (smart::closed_by_name(name)
                 || smart::sibling_evidence(name) & beside != 0
                 || inside & smart::OWN != 0)
+    }
+
+    /// Whether a file of this name is not indexed; `package`: its folder is part of a program package.
+    pub fn leaves_out(&self, name: &[u8], package: bool) -> bool {
+        self.smart() && (smart::is_compiled_file(name) || package && smart::is_runtime_file(name))
     }
 
     pub fn excludes_name(&self, folded: &[u8]) -> bool {

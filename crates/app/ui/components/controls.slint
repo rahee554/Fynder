@@ -20,6 +20,23 @@ export component IconButton inherits Rectangle {
     Icon { name: root.icon; color: ta.has-hover ? Theme.text : Theme.text-dim; }
 }
 
+/// An eye that is there only when hidden items match: crossed out while they are left out. Shows them, or
+/// leaves them out again. A mouse shortcut for Ctrl+H, so not a tab stop.
+export component HiddenButton inherits Rectangle {
+    /// They are in the list.
+    in property <bool> on;
+    callback clicked <=> ta.clicked;
+    width: 26px;
+    height: 26px;
+    border-radius: Theme.r-small;
+    background: ta.has-hover ? Theme.control-hover : on ? Theme.selection : transparent;
+    accessible-role: button;
+    accessible-label: on ? "Leave hidden items out (Ctrl+H)" : "Hidden items match too. Show them (Ctrl+H)";
+    accessible-action-default => { ta.clicked(); }
+    ta := TouchArea { }
+    Icon { name: root.on ? IconName.eye : IconName.eye-off; color: root.on && !ta.has-hover ? Theme.selection-text : Theme.text-accent; }
+}
+
 /// Keyboard and mouse behaviour of everything that is pressed.
 component Pressable inherits FocusScope {
     out property <bool> hover: ta.has-hover;
@@ -124,7 +141,9 @@ export component Segmented inherits Rectangle {
     in property <[string]> options;
     in-out property <int> current;
     in property <string> label;
+    out property <bool> has-focus <=> f.has-focus;
     callback chosen(index: int);
+    forward-focus: f;
     function choose(i: int) {
         if (i >= 0 && i < options.length && i != root.current) { root.current = i; root.chosen(i); }
     }

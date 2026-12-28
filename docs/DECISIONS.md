@@ -112,3 +112,28 @@
 - **Own drag source.** Slint can not offer files to other programs, so `shell/drag.rs` runs the drag of Windows with the data object of the shell. The shell leaves out the plain list of paths when the files are in different folders; Fynder adds it, because browsers and mail programs read only that. Moving is left to the target, and Fynder deletes nothing itself.
 - **The update message does not take the keyboard** and waits for a full-screen program to end. A message that takes the focus would catch keys meant for something else. "Later" lasts a day, in memory only.
 - **A look every four hours** and when Fynder is used after an hour, because a new version was only seen after "Check now" (owner). It is one small file, and still nothing about the user is sent.
+
+## 2026-12-27: undo, renaming many, basket, export (SF-39)
+- **Undo of our own,** because Windows gives programs no way to its own undo list. `shell/batch.rs` listens to the file operation of Windows and keeps only top items that are really new in the target folder. What replaced a file or was merged into a folder is left out: taking it back would take away more than was brought.
+- **Undo always asks,** and never deletes: copies go to the Recycle Bin, and where there is none, nothing happens. An item stays where it is if its old place is taken, and a copied file that was changed since stays too. Two items of one name that went to the same folder are left out unless both were kept. Ten steps, in memory only.
+- **Not undone:** drags (the other program did it) and deletions (the Recycle Bin of Windows has them).
+- **Renaming many does not use the file operation of Windows,** but `MoveFileExW` without the flag that replaces files. So it can not overwrite, not even a file that appears at that moment, and items can swap names through a spare name. The price: no administrator prompt for protected folders; that is an error message.
+- **All names are checked before the first one changes.** Items in each other can not be renamed together.
+- **The basket is the answer to "a selection that survives several searches"** (SF-38): a place where it can be seen. In memory only, up to 5,000 items, looked up by id and then by path, as favorites are.
+- **Ctrl+B shows the basket in deep search,** although it opens Places in the small windows: deep search has no Places, and B is easy to keep in mind with Alt+B.
+- **CSV with a mark for UTF-8,** or Excel shows wrong letters. Sizes in bytes and dates as 2026-12-27 09:05, so that a program can calculate with them. A name that begins with `=`, `+`, `-` or `@` gets an apostrophe, or the spreadsheet would calculate it; the path has the real name.
+- **Deep search opens where it was closed (plan of 2026-12-26).** This replaces "in the middle of the monitor with the pointer".
+
+## 2026-12-27: checkboxes on demand, small menu, hidden items, glass, build output (SF-40, SF-41)
+- **Hidden items only after Ctrl+H (owner).** Replaces "Found in hidden folders" and the hidden folder listed by its name (SF-36). A search only says that something was left out.
+- **Checkboxes appear with the first selection (owner),** or always with a setting.
+- **The action menu never makes the window larger (owner).** It has the main actions and "More…"; a setting shows all.
+- **Ctrl+C and Ctrl+X belong to the text while some of it is marked,** otherwise to the row. Both are what the user expects at that moment.
+- **The double tap still opens on the second release of Ctrl.** Opening on the press would save the time of a tap, but the program behind would see Ctrl go down and never up.
+- **First results do not wait for Explorer.** Its folder is asked on a thread of its own; the bar waits 40 ms at most, the launcher not at all, and the list is completed when the folder is known. Enter waits for that completed list, for a second at most, because its first row may differ.
+- **"Bring files here" is a search, not a guess.** It lists what carries the name of the folder and moves only what the user selects, after a question. Proposals for a whole folder ("Tidy up") are in the features plan. Hidden files are never listed.
+- **Liquid Glass is a still, blurred picture** taken when the window opens. The live blur of Windows does not work behind the software renderer, and a live copy would cost power all the time. Optional, because it costs 20 to 50 ms at opening.
+- **After an update every drive is compared once.** The drives that are done are noted with the version in `index-checked-by.txt`, each only after a scan that succeeded, so an interrupted check or a drive that was away is made up for later.
+- **Build folders with ordinary names are closed only beside a project file,** and `Win32` and `ARM64` not at all: they often hold code written by hand.
+- **A drive that is off or paused gets no visited folders (owner).**
+- **The website is white or dark grey, with blue only for links and the download button.** The docs show every window with a picture; `scripts/screenshots.ps1` draws them all, those for the docs only into `site/img/shots`. Long lists are folded.

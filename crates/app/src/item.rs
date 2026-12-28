@@ -89,6 +89,8 @@ impl Item {
         item.hits = matcher::highlight(hit.name(), terms);
         if hit.flags & flags::OFFLINE != 0 {
             item.badge = "Online only";
+        } else if hit.flags & flags::HIDDEN != 0 {
+            item.badge = "Hidden";
         }
         item
     }

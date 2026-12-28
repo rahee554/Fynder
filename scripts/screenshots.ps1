@@ -30,6 +30,22 @@ $shots = @(
     @('settings-hotkeys-{t}',    'settings-hotkeys-{t}',   1),
     @('settings-appearance-{t}', 'settings-appearance-{t}', 1)
 )
+# Only for the website, mostly the docs page.
+$docs = @(
+    @('launcher-keys-{t}',       'launcher-ctrl-{t}',      1),
+    @('launcher-hidden-{t}',     'launcher-hidden-{t}',    1),
+    @('launcher-ticked-{t}',     'launcher-ticked-{t}',    1),
+    @('launcher-glass-{t}',      'glass-launcher-{t}',     1),
+    @('places-{t}',              'places-{t}@2',           2),
+    @('deep-search-dates-{t}',   'deep-dates-{t}',         1),
+    @('copy-to-{t}',             'deep-copy-to-{t}',       1),
+    @('gather-{t}',              'deep-gather-{t}',        1),
+    @('basket-{t}',              'deep-basket-{t}',        1),
+    @('rename-{t}',              'deep-rename-{t}',        1),
+    @('tags-{t}',                'deep-tags-{t}',          1),
+    @('settings-search-{t}',     'settings-search-{t}',    1),
+    @('update-message-{t}',      'update-message-{t}@2',   2)
+)
 $single = @(
     @('calculator-dark', 'launcher-calculator', 1, $true),
     @('contrast-theme',  'launcher-high-contrast', 1, $true)
@@ -84,21 +100,21 @@ $site = Join-Path $repo 'site\img\shots'
 New-Item -ItemType Directory -Force $out, $site | Out-Null
 Get-ChildItem $out, $site -Filter *.png | Remove-Item
 
-function Save-Shot($bitmap, [string]$name) {
-    $path = Join-Path $out "$name.png"
+function Save-Shot($bitmap, [string]$name, [bool]$siteOnly) {
+    $path = Join-Path $(if ($siteOnly) { $site } else { $out }) "$name.png"
     $bitmap.Save($path, [Drawing.Imaging.ImageFormat]::Png)
-    Copy-Item $path $site
+    if (-not $siteOnly) { Copy-Item $path $site }
     '{0,-28} {1}x{2}  {3:N0} KB' -f $name, $bitmap.Width, $bitmap.Height, ((Get-Item $path).Length / 1KB)
     $bitmap.Dispose()
 }
 
-function Save-Window([string]$name, [string]$source, [float]$scale, [bool]$dark) {
+function Save-Window([string]$name, [string]$source, [float]$scale, [bool]$dark, [bool]$siteOnly) {
     $image = Read-Image $source
     $canvas = New-Canvas $image.Width $image.Height
     $g = [Drawing.Graphics]::FromImage($canvas)
     Add-Window $g $image 0 0 $scale $dark
     $g.Dispose(); $image.Dispose()
-    Save-Shot $canvas $name
+    Save-Shot $canvas $name $siteOnly
 }
 
 # A plain file manager window, 900x560 at double size, with the real search bar in its corner.
@@ -183,6 +199,9 @@ function Save-Explorer([string]$theme) {
 
 foreach ($theme in 'light', 'dark') {
     Save-Explorer $theme
+    foreach ($shot in $docs) {
+        Save-Window ($shot[0] -replace '\{t\}', $theme) ($shot[1] -replace '\{t\}', $theme) $shot[2] ($theme -eq 'dark') $true
+    }
     foreach ($shot in $shots) {
         Save-Window ($shot[0] -replace '\{t\}', $theme) ($shot[1] -replace '\{t\}', $theme) $shot[2] ($theme -eq 'dark')
     }

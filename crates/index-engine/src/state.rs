@@ -506,10 +506,10 @@ impl State {
             let inherited = self.bias(v, self.current(p)?);
             Some((p, self.place_bias(v, p, inherited, &folded, is_dir)?))
         });
-        // What is in a closed folder, and a run-time file in a package, is not indexed either.
+        // What is in a closed folder, a compiled file and a run-time file in a package are not indexed.
         let around = place.and_then(|(p, _)| Some(self.meta(v, self.current(p)?).flags)).unwrap_or(0);
         let left_out = around & flags::CLOSED != 0
-            || !is_dir && around & flags::PACKAGE != 0 && smart::is_runtime_file(&folded);
+            || !is_dir && self.rules.leaves_out(&folded, around & flags::PACKAGE != 0);
         let Some((parent, bias)) = place.filter(|_| !left_out) else {
             // Moved to a place that is not indexed.
             existing.into_iter().for_each(|n| self.kill(n));
@@ -617,14 +617,14 @@ impl State {
         self.rules.keeps(&comps)
     }
 
-    fn markers_in(&self, v: &View, dir: u32) -> u16 {
+    fn markers_in(&self, v: &View, dir: u32) -> smart::Marks {
         let files = self.children(v, dir).into_iter().filter(|&c| !self.is_dir(v, c));
         files.fold(0, |m, c| m | smart::marker(self.name(v, c)))
     }
 
     /// A file that is evidence appeared in `dir`: close what it proves closed. Evidence that goes is
     /// only noticed by the next scan.
-    fn evidence(&mut self, v: &View, dir: u32, marker: u16) {
+    fn evidence(&mut self, v: &View, dir: u32, marker: smart::Marks) {
         if marker == 0 {
             return;
         }

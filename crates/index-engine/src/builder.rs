@@ -6,7 +6,7 @@
 use crate::base::{pack_size, pack_time, Base, Meta, Sect, Writer, NONE};
 use crate::provider::{EntrySink, RawEntry};
 use crate::rules::{self, PathRule, Rules};
-use crate::smart::{self, Census};
+use crate::smart::{Census, Marks};
 use rayon::prelude::*;
 use search_core::{flags, matcher, text};
 use std::collections::HashMap;
@@ -29,7 +29,7 @@ struct Open {
     next: u32,
     end: u32,
     /// Markers of the files directly in it.
-    markers: u16,
+    markers: Marks,
     package: bool,
 }
 
@@ -281,8 +281,8 @@ impl Collector {
         let special = self.special_nodes(rules, &kids);
 
         // Pre-order walk. Entries that can not be reached from the root (orphans, cycles), excluded
-        // subtrees, the content of closed folders and of folders that the user can not list, and the
-        // run-time files of program packages are left out.
+        // subtrees, the content of closed folders and of folders that the user can not list, compiled
+        // files and the run-time files of program packages are left out.
         let mut order: Vec<u32> = Vec::with_capacity(n + 1);
         let mut parents: Vec<u32> = Vec::with_capacity(n + 1);
         let mut bias: Vec<i8> = Vec::with_capacity(n + 1);
@@ -322,7 +322,7 @@ impl Collector {
                     _ => rules::dir_bias(parent_bias, &fold, parent == 0 && at_drive_root),
                 }
             } else {
-                if packaged && smart::is_runtime_file(&fold) {
+                if rules.leaves_out(&fold, packaged) {
                     continue;
                 }
                 rules::file_bias(parent_bias, rules::ext_of(&fold))

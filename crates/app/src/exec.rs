@@ -113,6 +113,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
             out.push(entry("reveal", "Show in folder", I::Folder, "Shift+Enter"));
             if *is_dir {
                 out.push(entry("scope", "Search in this folder", I::Search, "Tab"));
+                out.push(entry("gather", "Bring files here…", I::Basket, ""));
             } else {
                 out.push(entry("open-with", "Open with", I::App, ""));
             }
@@ -123,8 +124,8 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
             copy.divider = true;
             out.push(copy);
             out.push(entry("copy-name", "Copy name", I::Copy, ""));
-            out.push(entry("copy", if *is_dir { "Copy folder" } else { "Copy file" }, I::Copy, ""));
-            out.push(entry("cut", if *is_dir { "Cut folder" } else { "Cut file" }, I::Cut, ""));
+            out.push(entry("copy", if *is_dir { "Copy folder" } else { "Copy file" }, I::Copy, "Ctrl+C"));
+            out.push(entry("cut", if *is_dir { "Cut folder" } else { "Cut file" }, I::Cut, "Ctrl+X"));
             favorite(&mut out, true);
             for (i, a) in core.settings().actions.iter().enumerate() {
                 let fits = match a.scope {
@@ -162,6 +163,27 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
         Kind::Add(_) => out.push(entry("open", star, I::Star, "Enter")),
         Kind::Prompt => {}
     }
+    out
+}
+
+/// The actions that are needed most, and "More…" for the rest.
+pub fn main_ones(all: Vec<ActionItem>, is_dir: bool) -> Vec<ActionItem> {
+    let main = |id: &str| match id {
+        "open" | "vs-code" | "copy" | "cut" | "rename" | "recycle" => true,
+        "new-window" | "terminal" | "gather" => is_dir,
+        "reveal" | "open-with" | "admin" | "copy-path" => !is_dir,
+        // Made by the user.
+        _ => id.starts_with("custom:"),
+    };
+    if all.iter().filter(|a| !main(&a.id)).count() < 3 {
+        return all;
+    }
+    let mut out: Vec<ActionItem> = all.into_iter().filter(|a| main(&a.id)).collect();
+    // The first of its group, now that "Copy path" is not there.
+    if let Some(copy) = out.iter_mut().find(|a| is_dir && a.id == "copy") {
+        copy.divider = true;
+    }
+    out.push(ActionItem { divider: true, ..entry("more", "More…", IconName::ChevronRight, "") });
     out
 }
 
@@ -398,6 +420,23 @@ fn builtin(core: &Core, id: CommandId, argument: Option<&str>, context: &Context
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_short_menu_has_the_main_actions_and_the_way_to_the_rest() {
+        let menu = |ids: &[&str], is_dir| {
+            let all = ids.iter().map(|id| entry(id, id, IconName::None, "")).collect();
+            main_ones(all, is_dir).iter().map(|a| a.id.to_string()).collect::<Vec<_>>().join(" ")
+        };
+        let folder =
+            ["open", "terminal", "reveal", "scope", "gather", "copy-name", "copy", "custom:0", "menu"];
+        assert_eq!(menu(&folder, true), "open terminal gather copy custom:0 more");
+        assert_eq!(menu(&["open", "terminal", "reveal", "menu", "properties"], false), "open reveal more");
+        assert_eq!(
+            menu(&["open", "admin", "favorite"], false),
+            "open admin favorite",
+            "nothing worth a second step"
+        );
+    }
 
     #[test]
     fn an_editor_is_offered_for_text() {

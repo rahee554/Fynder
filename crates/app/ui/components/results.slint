@@ -54,7 +54,7 @@ component RowView inherits Rectangle {
 
     property <bool> lit: picking ? item.ticked : selected;
     property <bool> has-section: item.section != "";
-    property <color> back: lit ? Theme.selection : ta.has-hover ? Theme.hover : Theme.surface;
+    property <color> back: lit ? Theme.selection : ta.has-hover ? Theme.hover : Theme.sheet;
     property <color> fg: lit ? Theme.selection-text : Theme.text;
     property <color> dim: lit ? Theme.selection-text-dim : Theme.text-dim;
     property <length> icon-size: compact ? 16px * Theme.font-scale : 32px * Theme.font-scale;
@@ -219,7 +219,10 @@ export component ResultList inherits Rectangle {
     /// The box, or a click with Ctrl (`toggle`) or Shift (`extend`).
     callback tick(index: int, how: string);
     callback drag(index: int);
+    /// Rows can be selected.
     in property <bool> boxes;
+    /// The column with the boxes is there. Without it the keys and clicks with Ctrl or Shift still select.
+    in property <bool> box-column;
     in property <bool> picking;
 
     property <length> row-h: compact ? Theme.row-compact : Theme.row;
@@ -289,7 +292,7 @@ export component ResultList inherits Rectangle {
             section-height: root.section-h;
             keys: root.show-keys;
             quiet: root.quiet;
-            box-w: root.boxes ? 24px * Theme.font-scale : 0px;
+            box-w: root.boxes && root.box-column ? 24px * Theme.font-scale : 0px;
             picking: root.picking;
             toggled => { root.selected = self.i; root.tick(self.i, "toggle"); }
             dragged => { root.drag(self.i); }
@@ -323,90 +326,120 @@ export component ResultList inherits Rectangle {
     }
 }
 
-/// Panel at the right edge with everything that can be done to the selected result.
+/// A card over the list with what can be done to the selected result. It never makes the window larger
+/// than a full list does: what does not fit is scrolled to.
 export component ActionPanel inherits Rectangle {
     in property <string> title;
     in property <[ActionItem]> items;
     in-out property <int> current;
+    /// The room there is. The card is as high as it needs to be, at most this.
+    in property <length> room;
     callback chosen(id: string);
-    property <length> item-h: 32px * Theme.font-scale;
-    out property <length> wanted-height: 36px * Theme.font-scale + lay.preferred-height + 6px;
+    property <length> item-h: Theme.row-action;
+    property <length> head-h: 26px * Theme.font-scale;
+    property <length> pad: 5px;
+    out property <length> wanted-height: head-h + items.length * item-h + pad;
+    property <length> list-h: root.height - head-h - pad;
+    property <length> scroll;
 
+    /// Opens it at the first entry.
+    public function reset() { root.scroll = 0px; root.current = 0; }
     public function step(delta: int) {
         if (items.length == 0) { return; }
         root.current = delta == -1 && root.current == 0 ? items.length - 1
             : delta == 1 && root.current == items.length - 1 ? 0
             : clamp(root.current + delta, 0, items.length - 1);
+        root.scroll = clamp(root.scroll, (root.current + 1) * item-h - list-h, root.current * item-h);
+        root.scroll = max(0px, root.scroll);
     }
     public function accept-current() {
         if (root.current < items.length) { root.chosen(items[root.current].id); }
     }
 
-    width: 264px * Theme.font-scale;
-    background: Theme.base;
-    clip: true;
+    width: 236px * Theme.font-scale;
+    height: min(wanted-height, room);
+    background: Theme.raised;
+    border-radius: Theme.r-panel;
+    border-width: 1px;
+    border-color: Theme.high-contrast ? Theme.text : Theme.dark ? #3a414b : #d5dae1;
     accessible-role: list;
     accessible-label: "Actions for " + root.title;
     accessible-item-count: items.length;
     // Keeps clicks from reaching the results below.
-    TouchArea { }
-    if Theme.high-contrast: Rectangle { x: 0; width: 1px; background: Theme.line; }
+    TouchArea {
+        scroll-event(e) => {
+            root.scroll = clamp(root.scroll - e.delta-y, 0px, max(0px, items.length * item-h - list-h));
+            accept
+        }
+    }
     Label {
-        x: Theme.s4;
-        y: 6px;
-        width: parent.width - 2 * Theme.s4;
-        height: 30px * Theme.font-scale;
+        x: 12px;
+        y: 1px;
+        width: parent.width - 24px;
+        height: head-h;
         text: root.title;
-        font-size: Theme.t-caption;
+        font-size: Theme.t-micro;
         font-weight: 600;
         color: Theme.text-dim;
         overflow: elide;
     }
-    lay := VerticalLayout {
-        x: 6px;
-        y: 36px * Theme.font-scale;
-        width: root.width - 12px;
-        height: self.preferred-height;
-        for a[i] in root.items: VerticalLayout {
-            // Groups are set apart by space.
-            padding-top: a.divider ? 10px : 0px;
+    Rectangle {
+        x: 5px;
+        y: head-h;
+        width: root.width - 10px;
+        height: root.list-h;
+        clip: true;
+        for a[i] in root.items: Rectangle {
+            property <bool> sel: i == root.current;
+            y: i * root.item-h - root.scroll;
+            height: root.item-h;
+            accessible-role: list-item;
+            accessible-label: a.label;
+            accessible-item-selectable: true;
+            accessible-item-selected: self.sel;
+            accessible-item-index: i;
+            accessible-action-default => { root.chosen(a.id); }
             Rectangle {
-                property <bool> sel: i == root.current;
-                height: root.item-h;
-                border-radius: Theme.r-row;
+                y: 1px;
+                height: parent.height - 1px;
+                border-radius: Theme.r-small;
                 background: sel ? Theme.selection : t.has-hover ? Theme.control-hover : transparent;
-                accessible-role: list-item;
-                accessible-label: a.label;
-                accessible-item-selectable: true;
-                accessible-item-selected: self.sel;
-                accessible-item-index: i;
-                accessible-action-default => { root.chosen(a.id); }
-                t := TouchArea { clicked => { root.current = i; root.chosen(a.id); } }
-                if sel: Rectangle {
-                    x: 0;
-                    width: 3px;
-                    height: 14px;
-                    border-radius: 1.5px;
-                    background: Theme.high-contrast ? Theme.selection-text : Theme.fill;
+            }
+            // Groups are set apart by a hairline, which takes no room.
+            if a.divider && i > 0: Rectangle { x: 8px; y: 0; width: parent.width - 16px; height: 1px; background: Theme.high-contrast ? Theme.line : Theme.dark ? #3a414b : #e1e5ea; }
+            t := TouchArea {
+                clicked => { root.current = i; root.chosen(a.id); }
+                scroll-event(e) => {
+                    root.scroll = clamp(root.scroll - e.delta-y, 0px, max(0px, items.length * item-h - list-h));
+                    accept
                 }
-                Icon {
-                    x: 10px;
-                    name: a.icon;
-                    color: sel ? Theme.selection-text-dim : a.danger ? Theme.danger : Theme.text-dim;
-                }
-                Label {
-                    x: 36px;
-                    width: parent.width - 36px - k.preferred-width - 18px;
-                    text: a.label;
-                    color: sel ? Theme.selection-text : a.danger ? Theme.danger : Theme.text;
-                    overflow: elide;
-                }
-                k := Label {
-                    x: parent.width - self.preferred-width - 10px;
-                    text: a.shortcut;
-                    color: sel ? Theme.selection-text-dim : Theme.text-dim;
-                    font-size: Theme.t-micro;
-                }
+            }
+            if sel: Rectangle {
+                x: 0;
+                width: 3px;
+                height: 12px;
+                border-radius: 1.5px;
+                background: Theme.high-contrast ? Theme.selection-text : Theme.fill;
+            }
+            Icon {
+                x: 9px;
+                size: 14px * Theme.font-scale;
+                name: a.icon;
+                color: sel ? Theme.selection-text-dim : a.danger ? Theme.danger : Theme.text-dim;
+            }
+            Label {
+                x: 31px * Theme.font-scale;
+                width: parent.width - self.x - k.preferred-width - 16px;
+                text: a.label;
+                font-size: Theme.t-caption;
+                color: sel ? Theme.selection-text : a.danger ? Theme.danger : Theme.text;
+                overflow: elide;
+            }
+            k := Label {
+                x: parent.width - self.preferred-width - 8px;
+                text: a.shortcut;
+                color: sel ? Theme.selection-text-dim : Theme.text-dim;
+                font-size: Theme.t-micro;
             }
         }
     }
@@ -415,7 +448,7 @@ export component ActionPanel inherits Rectangle {
 export component PreviewPane inherits Rectangle {
     in property <Preview> preview;
     property <length> facts-h: preview.facts.length * 22px * Theme.font-scale;
-    background: Theme.base;
+    background: Theme.glass ? Theme.raised : Theme.base;
     clip: true;
     accessible-role: complementary;
     accessible-label: "Preview of " + preview.name;

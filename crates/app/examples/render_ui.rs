@@ -93,12 +93,12 @@ impl<W: ComponentHandle> Stage<W> {
         self.window.dispatch_event(WindowEvent::KeyReleased { text });
         slint::platform::update_timers_and_animations();
     }
-    /// Long enough for the key hints to appear.
+    /// The key hints appear at once: no time passes here.
     fn hold_ctrl(&self) {
         self.window.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
-        slint::platform::update_timers_and_animations();
-        CLOCK.set(CLOCK.get() + 300);
-        slint::platform::update_timers_and_animations();
+    }
+    fn release(&self, key: Key) {
+        self.window.dispatch_event(WindowEvent::KeyReleased { text: key.into() });
     }
     fn chord(&self, modifier: Key, text: impl Into<SharedString>) {
         self.window.dispatch_event(WindowEvent::KeyPressed { text: modifier.into() });
@@ -387,7 +387,51 @@ fn bar_rows(hit: Hit) -> Vec<ResultRow> {
     sectioned(rows, &[("This folder", 3), ("This drive", 3), ("Other drives", 2)])
 }
 
+/// What lies behind a window, as `windows_platform::input::glass` would make it.
+fn behind(width: u32, height: u32, dark: bool) -> slint::Image {
+    let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(width, height);
+    for (i, p) in buffer.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % width) as f32 / width as f32, (i as u32 / width) as f32 / height as f32);
+        let base = if dark { [20.0, 26.0, 36.0] } else { [222.0, 228.0, 238.0] };
+        let c = |v: f32, add: f32| (v + add).clamp(0.0, 255.0) as u8;
+        let (a, b) = (18.0 * (x * 5.0).sin(), 18.0 * (y * 4.0 + x).cos());
+        *p = slint::Rgba8Pixel::new(c(base[0], a), c(base[1], b), c(base[2], 14.0 * (1.0 - y)), 255);
+    }
+    slint::Image::from_rgba8(buffer)
+}
+
+fn glass_states(dir: &Path) {
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        let mut s = launcher(dark, 1.0, "report");
+        s.ui.global::<Theme>().set_glass(true);
+        s.ui.set_glass(behind(640, 700, dark));
+        let hit = hit_color(&s.ui);
+        set_rows(&mut s, files("report", hit, 8));
+        s.save(dir, &format!("glass-launcher-{name}"));
+        let mut s = bar(dark, 1.0, "rep", bar_rows);
+        s.ui.global::<Theme>().set_glass(true);
+        s.ui.set_glass(behind(440, 460, dark));
+        tick(s.ui.get_rows(), &[1, 2]);
+        s.ui.set_ticked(2);
+        s.save(dir, &format!("glass-bar-{name}"));
+        s.ui.set_ticked(0);
+        s.ui.set_actions(model(actions()));
+        s.chord(Key::Control, "o");
+        s.save(dir, &format!("glass-bar-actions-{name}"));
+        let (mut s, _) = deep(dark, 1.0, 100, &[1, 2, 3]);
+        s.ui.global::<Theme>().set_glass(true);
+        s.ui.set_selected_count(3);
+        s.save(dir, &format!("glass-deep-{name}"));
+        let (mut s, _) = deep(dark, 1.0, 12_408, &[1, 2, 3]);
+        s.ui.set_selected_count(3);
+        s.ui.set_selection_summary("3 selected, 8.4 MB".into());
+        s.ui.set_gather("Annual reports".into());
+        s.save(dir, &format!("deep-gather-{name}"));
+    }
+}
+
 fn bar_states(dir: &Path) {
+    glass_states(dir);
     for (dark, name) in [(false, "light"), (true, "dark")] {
         for scale in [1.0, 2.0] {
             bar(dark, scale, "rep", bar_rows).save(dir, &format!("bar-8-{name}@{scale}"));
@@ -405,6 +449,31 @@ fn bar_states(dir: &Path) {
     s.chord(Key::Control, "o");
     fit_bar(&mut s);
     s.save(dir, "bar-actions");
+    // A full list stays as high as it is; what does not fit is scrolled to.
+    let mut s = bar(true, 1.0, "rep", |h| files("rep", h, 12));
+    let full = s.ui.get_wanted_height();
+    s.ui.set_actions(model(favorite_actions()));
+    s.chord(Key::Control, "o");
+    assert_eq!(s.ui.get_wanted_height(), full, "the menu does not make the bar larger");
+    s.save(dir, "bar-actions-long");
+    s.key(Key::UpArrow);
+    s.save(dir, "bar-actions-end");
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        let mut s = bar(dark, 1.0, "rep", bar_rows);
+        s.ui.set_hidden_found(true);
+        s.save(dir, &format!("bar-hidden-{name}"));
+        let clicked = Rc::new(Cell::new(0));
+        let count = clicked.clone();
+        s.ui.on_toggle_hidden(move || count.set(count.get() + 1));
+        s.click(356.0, s.ui.get_wanted_height() - 22.0);
+        assert_eq!(clicked.get(), 1, "a click on the eye shows them");
+        s.ui.set_hidden_shown(true);
+        s.save(dir, &format!("bar-hidden-shown-{name}"));
+        s.ui.set_hidden_shown(false);
+        s.ui.set_hidden_found(true);
+        s.hold_ctrl();
+        s.save(dir, &format!("bar-ctrl-{name}"));
+    }
     let mut s = bar(true, 1.0, "", |_| vec![]);
     s.ui.set_folder("".into());
     s.save(dir, "bar-all-drives");
@@ -457,6 +526,17 @@ fn deep_states(dir: &Path) {
         s.ui.set_selection_summary("4 selected, 8.2 MB".into());
         s.resize(700.0, 400.0);
         s.save(dir, &format!("deep-small-multi-{name}"));
+        let (mut s, _) = deep(dark, 1.0, 12_408, &[]);
+        s.ui.set_hidden_found(true);
+        s.save(dir, &format!("deep-hidden-{name}"));
+        s.ui.set_hidden_shown(true);
+        s.resize(700.0, 400.0);
+        s.save(dir, &format!("deep-hidden-small-{name}"));
+        let mut s = launcher(dark, 1.0, "report");
+        let hit = hit_color(&s.ui);
+        set_rows(&mut s, files("report", hit, 5));
+        s.ui.set_hidden_found(true);
+        s.save(dir, &format!("launcher-hidden-{name}"));
     }
     let (mut s, _) = deep(false, 1.0, 12_408, &[1]);
     s.ui.set_prompt(rename_prompt());
@@ -469,6 +549,7 @@ fn deep_states(dir: &Path) {
 
     let (mut s, _) = deep(false, 1.0, 0, &[]);
     s.ui.set_summary("No results".into());
+    s.ui.set_hidden_found(true);
     s.ui.set_notice(Notice {
         icon: IconName::Search,
         title: "No matches".into(),
@@ -516,6 +597,78 @@ fn selection_states(dir: &Path) {
         s.ui.invoke_open_menu("tags".into(), 1);
         s.save(dir, &format!("deep-tags-{name}"));
     }
+    for (dark, name) in [(false, "light"), (true, "dark"), (false, "contrast")] {
+        let (mut s, _) = deep(dark, 1.0, 12_408, &[1, 2]);
+        s.ui.global::<Theme>().set_high_contrast(name == "contrast");
+        s.ui.set_has_tags(true);
+        s.ui.set_basket_count(7);
+        s.ui.set_basket_on(name != "dark");
+        s.ui.set_selected_count(2);
+        s.ui.set_selection_summary("2 selected, 6.1 MB".into());
+        s.save(dir, &format!("deep-basket-{name}"));
+        s.ui.set_menu_items(model(vec![
+            "Save as a CSV file…".into(),
+            "Save the paths as text…".into(),
+            "Copy as a table".into(),
+        ]));
+        s.ui.invoke_open_menu("export".into(), -1);
+        s.save(dir, &format!("deep-export-{name}"));
+        s.key(Key::Escape);
+        s.resize(640.0, 320.0);
+        s.save(dir, &format!("deep-basket-small-{name}"));
+        s.ui.set_names_title("Rename 5 items".into());
+        s.ui.set_names(model(new_names()));
+        s.ui.set_names_ready(true);
+        s.ui.set_names_summary("3 of 5 change".into());
+        s.ui.invoke_open_names();
+        s.save(dir, &format!("deep-names-small-{name}"));
+        s.resize(960.0, 620.0);
+        s.key("I");
+        s.save(dir, &format!("deep-names-{name}"));
+        s.key(Key::Backtab);
+        s.key(Key::RightArrow);
+        s.save(dir, &format!("deep-names-number-{name}"));
+        s.key(Key::RightArrow);
+        s.save(dir, &format!("deep-names-case-{name}"));
+    }
+    // For the website: what is typed fits the new names.
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        let (mut s, _) = deep(dark, 1.0, 12_408, &[1, 2, 3, 4, 5]);
+        let row = |old: &str, new: &str| NameRow {
+            old: old.into(),
+            new: new.into(),
+            different: old != new,
+            problem: "".into(),
+        };
+        s.ui.set_names_title("Rename 5 items".into());
+        s.ui.set_names(model(vec![
+            row("IMG_2041.jpg", "Trip 2041.jpg"),
+            row("IMG_2042.jpg", "Trip 2042.jpg"),
+            row("IMG_2043.jpg", "Trip 2043.jpg"),
+            row("IMG_2044.mp4", "Trip 2044.mp4"),
+            row("packing list.docx", "packing list.docx"),
+        ]));
+        s.ui.set_names_ready(true);
+        s.ui.set_names_summary("4 of 5 change".into());
+        s.ui.invoke_open_names();
+        for letter in "IMG_".chars() {
+            s.key(letter);
+        }
+        s.key(Key::Tab);
+        for letter in "Trip ".chars() {
+            s.key(letter);
+        }
+        s.save(dir, &format!("deep-rename-{name}"));
+    }
+    let (mut s, _) = deep(false, 2.0, 12_408, &[0, 1]);
+    s.ui.global::<Theme>().set_font_scale(1.3);
+    s.ui.set_names_title("Rename 5 items".into());
+    s.ui.set_names(model(new_names()));
+    s.ui.set_names_problem(true);
+    s.ui.set_names_summary("1 name can not be used".into());
+    s.ui.invoke_open_names();
+    s.save(dir, "deep-names-text-130@2");
+
     let (mut s, _) = deep(false, 2.0, 12_408, &[0, 1]);
     s.ui.global::<Theme>().set_font_scale(1.3);
     s.ui.set_selected_count(2);
@@ -524,6 +677,26 @@ fn selection_states(dir: &Path) {
     s.ui.set_menu_items(model(folders()));
     s.ui.invoke_open_menu("move-to".into(), -1);
     s.save(dir, "deep-move-to-text-130@2");
+}
+
+fn new_names() -> Vec<NameRow> {
+    let row = |old: &str, new: &str, problem: &str| NameRow {
+        old: old.into(),
+        new: new.into(),
+        different: old != new,
+        problem: problem.into(),
+    };
+    vec![
+        row("IMG_2041.jpg", "Trip 2041.jpg", ""),
+        row("IMG_2042.jpg", "Trip 2042.jpg", ""),
+        row(
+            "notes for the week in the mountains, second version.docx",
+            "notes for the week in the mountains, second version.docx",
+            "",
+        ),
+        row("IMG_2043.jpg", "Trip 2042.jpg", "Another item would have the same name"),
+        row("img_2044.jpg", "Trip 2044.jpg", ""),
+    ]
 }
 
 fn tick(rows: slint::ModelRc<ResultRow>, which: &[usize]) {
@@ -542,7 +715,10 @@ fn tick_states(dir: &Path) {
         let hit = hit_color(&s.ui);
         set_rows(&mut s, files("rep", hit, 6));
         fit(&mut s);
+        s.save(dir, &format!("launcher-no-boxes-{name}"));
+        s.ui.set_always_boxes(true);
         s.save(dir, &format!("launcher-boxes-{name}"));
+        s.ui.set_always_boxes(false);
         tick(s.ui.get_rows(), &[0, 2, 3]);
         s.ui.set_ticked(3);
         s.key(Key::DownArrow);
@@ -582,6 +758,10 @@ fn tick_checks() {
             s.ui.on_drag(move |i| e(format!("drag:{i}")));
             let e = log();
             s.ui.on_dismissed(move || e("dismissed".into()));
+            let e = log();
+            s.ui.on_shortcut(move |i, id| e(format!("{id}:{i}")));
+            let e = log();
+            s.ui.on_toggle_hidden(move || e("hidden".into()));
             s.chord(Key::Shift, Key::DownArrow);
             s.chord(Key::Shift, Key::DownArrow);
             assert_eq!(take(), "anchor:0 extend:1 anchor:1 extend:2", "Rust keeps the first anchor");
@@ -599,8 +779,16 @@ fn tick_checks() {
             s.key(Key::Escape);
             assert_eq!(take(), "none:4 none:4", "Esc takes the ticks away and closes nothing");
             s.ui.set_ticked(0);
+            s.chord(Key::Control, "h");
+            s.chord(Key::Control, "c");
+            s.chord(Key::Control, "x");
+            assert_eq!(take(), "hidden copy:4 cut:4");
             // The mouse: the box, the row, and with keys held.
             let y = |i: f32| $first + $row * (i + 0.5);
+            s.draw_all();
+            s.click(24.0, y(1.0));
+            assert_eq!(take(), "activate:1", "no boxes before something is selected");
+            s.ui.set_always_boxes(true);
             s.draw_all();
             s.click(24.0, y(1.0));
             assert_eq!(take(), "toggle:1");
@@ -858,6 +1046,21 @@ fn keyboard_checks() {
     };
     let take = || std::mem::take(&mut *events.borrow_mut()).join(" ");
 
+    // Ctrl shows its keys in the next frame and takes them away in the one after it is let go. AltGr, which
+    // arrives as Ctrl and Alt, shows nothing.
+    let mut s = launcher(false, 1.0, "report");
+    set_rows(&mut s, files("report", None, 6));
+    let before = s.picture();
+    s.hold_ctrl();
+    assert!(s.picture() != before, "the keys are there at once");
+    s.release(Key::Control);
+    assert!(s.picture() == before, "and gone at once");
+    s.hold_ctrl();
+    s.window.dispatch_event(WindowEvent::KeyPressed { text: Key::AltGr.into() });
+    assert!(s.picture() == before, "AltGr shows nothing");
+    s.release(Key::AltGr);
+    s.release(Key::Control);
+
     // Ctrl+U takes the line about a ready update, and nothing without one.
     let mut s = launcher(false, 1.0, "");
     set_rows(&mut s, files("", None, 3));
@@ -982,6 +1185,8 @@ fn keyboard_checks() {
     s.draw();
     s.click(100.0, 171.0);
     assert_eq!(take(), "select:1:00", "a click on the highlighted name selects the row");
+    s.ui.set_always_boxes(true);
+    s.draw_all();
     s.click(20.0, 171.0);
     assert_eq!(take(), "select:1:10", "a click on the box ticks the row beside the others");
     // As in Explorer: Ctrl walks without selecting, Ctrl+Space ticks, Shift extends.
@@ -1220,6 +1425,72 @@ fn prompt_checks() {
     s.key(Key::Escape);
     assert_eq!(take(), "cancelled");
     println!("prompt: all checks passed");
+
+    // The window that renames several.
+    let (s, _) = deep(false, 1.0, 100, &[1, 2]);
+    let e = events.clone();
+    s.ui.on_command(move |c| e.borrow_mut().push(c.into()));
+    let e = events.clone();
+    s.ui.on_menu_wanted(move |id| e.borrow_mut().push(format!("menu:{id}")));
+    s.chord(Key::Control, "z");
+    assert_eq!(take(), "", "while typing, Ctrl+Z is for the text");
+    s.ui.set_list_active(true);
+    s.chord(Key::Control, "z");
+    s.chord(Key::Control, "b");
+    s.chord(Key::Alt, "b");
+    s.chord(Key::Alt, "e");
+    s.key(Key::F2);
+    assert_eq!(take(), "undo basket-show basket menu:export rename");
+    s.ui.invoke_set_query("".into(), false);
+    s.ui.set_basket_on(true);
+    s.key(Key::Escape);
+    assert_eq!(take(), "basket-show", "Esc leaves the basket before it closes the window");
+
+    let e = events.clone();
+    s.ui.on_names_edited(move |m, a, b, c| e.borrow_mut().push(format!("names:{m}:{a}:{b}:{c}")));
+    let e = events.clone();
+    s.ui.on_names_accepted(move || e.borrow_mut().push("renamed".into()));
+    let e = events.clone();
+    s.ui.on_names_cancelled(move || e.borrow_mut().push("left".into()));
+    let e = events.clone();
+    s.ui.on_query_changed(move |t| e.borrow_mut().push(format!("query:{t}")));
+    s.ui.invoke_open_names();
+    assert_eq!(take(), "names:0:::0");
+    s.key("a");
+    s.key(Key::Tab);
+    s.key("b");
+    assert_eq!(take(), "names:0:a::0 names:0:a:b:0");
+    s.key(Key::Return);
+    s.key(Key::Tab);
+    s.key(Key::Return);
+    assert_eq!(take(), "left", "without new names Tab goes to Cancel, and Enter does nothing before");
+    assert!(!s.ui.get_names_open());
+    s.ui.invoke_open_names();
+    s.ui.set_names_ready(true);
+    s.key(Key::Return);
+    s.key(Key::Backtab);
+    s.key(Key::RightArrow);
+    s.key(Key::Tab);
+    s.key("x");
+    s.key(Key::Tab);
+    s.key("2");
+    assert_eq!(take(), "names:0:::0 renamed names:1::1:0 names:1:x:1:0 names:1:x:2:0");
+    s.key(Key::Tab);
+    s.key(Key::Return);
+    s.key(Key::Tab);
+    s.key(Key::Tab);
+    s.key(Key::RightArrow);
+    s.key(Key::Tab);
+    s.key(Key::RightArrow);
+    s.key(Key::Return);
+    assert_eq!(take(), "renamed names:2:x:2:0 names:2:x:2:1 renamed");
+    s.key(Key::Tab);
+    s.key(Key::Tab);
+    s.key(Key::Return);
+    assert_eq!(take(), "left", "the buttons follow the letter case");
+    s.key("q");
+    assert_eq!(take(), "query:q", "the focus is back in the query");
+    println!("renaming several: all checks passed");
 }
 
 fn luminance(c: Color) -> f64 {
@@ -1352,6 +1623,16 @@ fn timings() {
             s.draw();
             start.elapsed().as_secs_f64() * 1000.0
         });
+        let ctrl = median(60, |_| {
+            let start = Instant::now();
+            s.hold_ctrl();
+            s.draw();
+            let taken = start.elapsed().as_secs_f64() * 1000.0;
+            s.release(Key::Control);
+            s.draw();
+            taken
+        });
+        println!("launcher x{scale}: Ctrl pressed to keys drawn {ctrl:.2} ms (median of 60)");
         println!("launcher x{scale}: full frame {full:.2} ms, selection step {step:.2} ms, new 12-row results {update:.2} ms (median of 60)");
 
         let (mut s, rows) = deep(false, scale, 1_000_000, &[0]);

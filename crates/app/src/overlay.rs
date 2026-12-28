@@ -22,6 +22,7 @@ use crate::item::{self, Item, Kind};
 use crate::places;
 use crate::search::{Message, Reply, Request, Surface};
 use crate::ticks::Many;
+use crate::transfer;
 use crate::{
     ActionItem, ExplorerBar, IconName, LauncherWindow, Modifiers, Notice, ResultRow, Status, StatusKind,
     Theme,
@@ -49,6 +50,10 @@ pub trait Panel: ComponentHandle + 'static {
     fn ticks(&self, count: usize, boxes: bool);
     /// The field holds a name or tags, not a search.
     fn prompting(&self, on: bool);
+    /// `found`: hidden items match as well. `shown`: they are in the list.
+    fn hidden(&self, found: bool, shown: bool);
+    /// The background of the Liquid Glass theme.
+    fn glass(&self, picture: Image);
     fn overlay(app: &App) -> &Overlay<Self>
     where
         Self: Sized;
@@ -108,6 +113,13 @@ macro_rules! panel {
             fn prompting(&self, on: bool) {
                 self.set_prompting(on);
             }
+            fn hidden(&self, found: bool, shown: bool) {
+                self.set_hidden_found(found);
+                self.set_hidden_shown(shown);
+            }
+            fn glass(&self, picture: Image) {
+                self.set_glass(picture);
+            }
             fn overlay(app: &App) -> &Overlay<Self> {
                 &app.$field
             }
@@ -135,6 +147,8 @@ pub struct State {
     /// Number of the last request and of the one on screen.
     pub asked: u64,
     pub shown: u64,
+    /// The rows on screen were found without the Explorer folder, which is not known yet.
+    pub early: bool,
     /// Enter pressed before the results of the current text were there.
     pub waiting: Option<Modifiers>,
     /// The user moved the selection since the last change of the text.
@@ -165,6 +179,8 @@ pub struct State {
     /// The action panel is about these.
     pub many: Option<Many>,
     pub message: Message,
+    /// Hidden items are shown until the window closes: Ctrl+H.
+    pub hidden: bool,
     /// A window of ours or the shell's is open on top: losing the focus does not close this one.
     pub hold: bool,
     /// Bottom-right corner of the Explorer bar in physical pixels.
@@ -182,10 +198,10 @@ enum Press {
 
 impl State {
     fn press(&self, index: usize, selection: usize) -> Press {
-        if !matches!(self.mode, Mode::Search) || self.shown == self.asked {
+        if !matches!(self.mode, Mode::Search) || (self.shown == self.asked && !self.early) {
             return Press::Open;
         }
-        // The rows still belong to the text before the last key. Unless one of them was chosen on
+        // The rows still belong to the text before the last key, or lack the folder on screen. Unless one of them was chosen on
         // purpose, the user means the first of the new ones.
         match (self.other_list, index == selection) {
             (true, false) => Press::Nothing,
@@ -391,6 +407,7 @@ impl App {
                 host: s.host,
                 folder: s.folder.clone(),
                 rows: self.rows(W::SURFACE),
+                hidden: s.hidden,
             }
         };
         self.searcher.submit(request);
@@ -409,14 +426,22 @@ impl App {
                 s.select = row.filter(|_| s.moved);
             }
             s.shown = reply.seq;
+            s.early = !reply.folder_known;
             s.other_list = false;
-            s.folder = reply.folder;
-            if W::SURFACE == Surface::Launcher && s.folder.is_none() {
-                // Not an Explorer window: no need to ask it again for every key.
-                s.host = None;
+            if reply.folder_known {
+                s.folder = reply.folder;
+                if W::SURFACE == Surface::Launcher && s.folder.is_none() {
+                    // Not an Explorer window: no need to ask it again for every key.
+                    s.host = None;
+                }
             }
+            // With the switch in the settings on, they are always there: nothing to say or to toggle.
+            let has_hidden = reply.has_hidden && !self.core.settings().search.show_hidden;
+            o.window.hidden(has_hidden, s.hidden);
             let select = s.select.take().map(|at| row_of(&at, &reply.items));
-            (s.waiting.take(), select)
+            // Enter waits for the final rows: the first one may still change.
+            let waiting = if s.early { None } else { s.waiting.take() };
+            (waiting, select)
         };
         self.show_items(o, reply.items, reply.message, select);
         if W::SURFACE == Surface::Bar {
@@ -444,9 +469,23 @@ impl App {
         o.redraw(self);
         o.window.updated(select.unwrap_or(0), select.is_some());
         o.refresh_status(self);
-        if W::SURFACE == Surface::Launcher {
-            self.renew_preview();
+        match W::SURFACE {
+            Surface::Launcher => self.renew_preview(),
+            // Here and not in a handler of Slint, which would leave the new rows undrawn.
+            Surface::Bar => self.place_bar(),
         }
+    }
+
+    /// Ctrl+H: hidden items as well, or no longer.
+    pub fn toggle_hidden<W: Panel>(&self, o: &Overlay<W>) {
+        {
+            let mut s = o.state.borrow_mut();
+            if !matches!(s.mode, Mode::Search) || s.places.is_some() {
+                return;
+            }
+            s.hidden = !s.hidden;
+        }
+        self.ask(o);
     }
 
     /// Enter, a click or Ctrl+1..9.
@@ -544,24 +583,36 @@ impl App {
             (s.confirm, s.subject, s.many) = (None, item.clone(), None);
         }
         let Some(item) = item else { return o.window.offer("", Vec::new()) };
-        let mut choices = exec::choices(&self.core, &item, &o.context());
+        self.offer_actions(o, &item, self.core.settings().appearance.full_actions);
+    }
+
+    /// `full`: every action, not only the main ones.
+    fn offer_actions<W: Panel>(&self, o: &Overlay<W>, item: &Item, full: bool) {
+        let mut choices = exec::choices(&self.core, item, &o.context());
         {
             // The first favorite can not go up, the last one not down.
             let s = o.state.borrow();
-            let can_move = |by| o.window.text().is_empty() && item::neighbor(&s.items, &item, by).is_some();
+            let can_move = |by| o.window.text().is_empty() && item::neighbor(&s.items, item, by).is_some();
             choices.retain(|c| match c.id.as_str() {
                 "move-up" => can_move(-1),
                 "move-down" => can_move(1),
                 _ => true,
             });
         }
-        o.window.offer("", choices);
+        o.window.offer("", if full { choices } else { exec::main_ones(choices, item.is_dir()) });
     }
 
     /// A key that stands beside an entry of the action panel, pressed without opening it.
     pub fn shortcut<W: Panel>(&self, o: &Overlay<W>, index: usize, id: &str) {
         let Some(item) = self.settled(o, index) else { return };
-        if exec::choices(&self.core, &item, &o.context()).iter().any(|c| c.id == id) {
+        let choices = exec::choices(&self.core, &item, &o.context());
+        // Copying a result of the calculator or an address is what these have instead.
+        let id = match (id, &item.kind) {
+            ("copy", Kind::Calc { .. }) => "open",
+            ("copy", Kind::Web { .. }) => "copy-path",
+            _ => id,
+        };
+        if choices.iter().any(|c| c.id == id) {
             {
                 let mut s = o.state.borrow_mut();
                 (s.subject, s.many) = (Some(item), None);
@@ -597,6 +648,16 @@ impl App {
             "reveal" => self.open_item(o, item, Open::Reveal),
             "admin" => self.open_item(o, item, Open::Admin),
             "scope" => self.enter_folder(o, &item),
+            "more" => {
+                self.offer_actions(o, &item, true);
+                o.state.borrow_mut().subject = Some(item);
+                o.window.open_offer();
+            }
+            "gather" => {
+                let Some(path) = item.path().cloned() else { return };
+                self.dismiss(o, false);
+                self.open_gather(&item.name, path);
+            }
             "rename" => self.start_rename(o, item),
             "favorite" => self.toggle_favorite(o, &item),
             "move-up" => self.move_favorite(o, &item, -1),
@@ -726,8 +787,9 @@ impl App {
         let Some(target) = item.target().filter(|_| new_name != item.name) else {
             return self.leave_prompt(o);
         };
+        let core = self.core.clone();
         self.core.run_user_job("rename", move || {
-            let result = execute(&Action::Rename { new_name }, &[target], 0);
+            let result = transfer::rename(&core, target, new_name);
             std::thread::sleep(Duration::from_millis(250));
             on_ui(move |app| {
                 let o = W::overlay(app);
@@ -920,9 +982,18 @@ impl App {
         window::set_cloaked(o.hwnd(), true);
         o.window.close_offer();
         o.window.prompting(false);
+        o.window.hidden(false, false);
+        // Nothing of the screen is kept.
+        o.window.glass(Image::default());
         // The next text starts without the rows, icons and selection of this one.
         o.model.clear();
         o.window.updated(0, false);
+        // Windows shows the last picture first when the window comes back: that must not be a tall, empty
+        // bar with the old text.
+        o.window.set_text("", false);
+        if W::SURFACE == Surface::Bar {
+            self.resize_bar();
+        }
         self.after_hide();
     }
 
@@ -959,6 +1030,9 @@ mod tests {
         assert_eq!((s.press(0, 0), s.press(3, 0)), (Press::Wait, Press::Open));
         s.moved_to(1);
         assert_eq!(s.press(1, 1), Press::Open, "chosen on purpose");
+        // Rows for this text, but without the folder on screen yet.
+        let early = State { asked: 3, shown: 3, early: true, ..State::default() };
+        assert_eq!((early.press(0, 0), early.press(2, 0)), (Press::Wait, Press::Open));
         // After Ctrl+B none of the old rows can be opened.
         s.other_list = true;
         assert_eq!((s.press(1, 1), s.press(3, 1)), (Press::Wait, Press::Nothing));

@@ -65,8 +65,7 @@ Grammar checked against `crates/search-core/src/parser.rs` at 96756b7. Items mar
 - Similar names: only if nothing matches, a second pass allows one wrong, missing, extra or swapped letter at the start of a word (words of 4 bytes or more), or names with only some of the words. They stand under "Similar names". Quoted phrases and exclusions stay strict.
 
 ## Hidden folders (owner decision, SF-36)
-- Hidden folders and what is in them are in the index. A search lists a hidden folder by its name, but not hidden files, hidden system folders, or anything inside a hidden folder.
-- If no name has the words, a second pass looks among what was left out; the results stand under "Found in hidden folders", before similar names are tried. Names that only fit as an abbreviation do not stop it: they stay on top, and up to five hidden results follow. The pass also runs for a drive or folder chosen with Tab. The pass runs only if the first one left something out.
+- Hidden folders and what is in them are in the index. Since SF-40 (owner) a search leaves out every hidden or system item and everything inside a hidden folder, and only says that something was left out (`SearchResults::has_hidden`). Ctrl+H runs the search again with them, until the window closes; their rows carry the badge "Hidden".
 - `hidden:` asks for them directly. `recent:` and `fav:` show items wherever they are.
 - A search inside a hidden folder (opened in Explorer, or chosen with Tab) is an ordinary search.
 - Settings > Search > "Always show hidden and system files" lists everything as before.

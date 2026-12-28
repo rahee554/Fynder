@@ -205,3 +205,33 @@ export component ScrollBar inherits Rectangle {
         background: Theme.outline;
     }
 }
+
+/// The sheet of the Liquid Glass theme, below everything else in a window: the picture, a light that falls
+/// in at the top, and a bright rim.
+export component GlassSheet inherits Rectangle {
+    in property <image> picture;
+    /// The window grows upwards, so its lower edge is where the picture is anchored.
+    in property <bool> from-bottom;
+    property <length> h: picture.width > 0 ? root.width * picture.height / picture.width : 0px;
+    if picture.width > 0: Image {
+        x: 0;
+        y: root.from-bottom ? root.height - root.h : 0px;
+        width: root.width;
+        height: root.h;
+        source: root.picture;
+        image-fit: fill;
+        accessible-role: none;
+    }
+    Rectangle {
+        y: 0;
+        height: min(root.height, 90px);
+        background: @linear-gradient(180deg, (Theme.dark ? #ffffff1c : #ffffff70) 0%, transparent 100%);
+    }
+}
+
+/// The rim of a sheet of glass, above everything else.
+export component GlassRim inherits Rectangle {
+    border-width: 1px;
+    border-radius: 8px;
+    border-color: Theme.dark ? #ffffff30 : #ffffffd0;
+}

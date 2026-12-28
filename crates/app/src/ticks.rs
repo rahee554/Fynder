@@ -47,7 +47,7 @@ impl State {
         !self.ticked.is_empty() && self.items.get(index).is_some_and(|i| self.ticked.contains(&i.key()))
     }
 
-    fn ticked_items(&self) -> Vec<Item> {
+    pub fn ticked_items(&self) -> Vec<Item> {
         (0..self.items.len()).filter(|&i| self.is_ticked(i)).map(|i| self.items[i].clone()).collect()
     }
 

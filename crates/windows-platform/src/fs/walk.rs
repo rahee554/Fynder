@@ -247,7 +247,7 @@ impl Shared<'_> {
         let mut markers = 0;
         let mut name_of_file = Vec::new();
         // Sub folders that are closed if a file beside them says so, with what it has to say.
-        let mut doubtful: Vec<(usize, u16)> = Vec::new();
+        let mut doubtful: Vec<(usize, smart::Marks)> = Vec::new();
         let result = nt::list(
             &dir,
             class,

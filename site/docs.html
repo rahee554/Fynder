@@ -17,17 +17,17 @@
 <meta property="og:image:alt" content="Fynder. Type a few letters. Open the file.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#1f5ae0" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1b3b9b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121419" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="preload" href="fonts/outfit-semibold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
-<div class="field">
+<div class="head">
   <header class="top wrap">
-    <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="153" height="40" alt=""></a>
+    <a class="brand" href="index.html" aria-label="Fynder, home"><picture><source media="(prefers-color-scheme: dark)" srcset="img/logo-dark.svg"><img src="img/logo.svg" width="153" height="40" alt=""></picture></a>
     <nav aria-label="Main">
       <a href="features.html">Features</a>
       <a href="docs.html" aria-current="page">Docs</a>
@@ -38,134 +38,131 @@
       <a href="https://github.com/rahee554/Fynder">GitHub</a>
     </nav>
   </header>
-  <div class="title wrap"><h1>Documentation</h1><p>How to build Fynder and use it. The design documents are in <a href="https://github.com/rahee554/Fynder/tree/main/docs">the repository</a>.</p></div>
+  <div class="title wrap"><h1>Documentation</h1><p>Everything Fynder can do, with pictures. In a hurry? Read <a href="#start">Install</a> and <a href="#shortcuts">Shortcuts</a>.</p></div>
 </div>
 
 <main id="main">
 <div class="wrap doc">
-<nav class="toc" aria-labelledby="toc-h"><h2 id="toc-h">On this page</h2><ul>
-<li><a href="#start">Getting started</a></li>
-<li><a href="#build">Build from source</a></li>
+<nav class="toc groups" aria-labelledby="toc-h"><h2 id="toc-h" class="sr">On this page</h2><h3>Start</h3><ul>
+<li><a href="#start">Install</a></li>
 <li><a href="#first-index">The first index</a></li>
+</ul><h3>Search</h3><ul>
 <li><a href="#explorer">In Explorer</a></li>
-<li><a href="#quick-switch">Quick Switch</a></li>
 <li><a href="#launcher">Launcher</a></li>
+<li><a href="#places">Places and favorites</a></li>
+<li><a href="#hidden">Hidden items</a></li>
 <li><a href="#deep-search">Deep search</a></li>
-<li><a href="#select">Select, copy, move, tag</a></li>
 <li><a href="#syntax">Search syntax</a></li>
-<li><a href="#shortcuts">Shortcuts</a></li>
 <li><a href="#commands">Commands and web</a></li>
 <li><a href="#calculator">Calculator</a></li>
+</ul><h3>Work with files</h3><ul>
+<li><a href="#select">Select many</a></li>
+<li><a href="#drag">Drag</a></li>
+<li><a href="#copy-to">Copy or move</a></li>
+<li><a href="#gather">Bring files here</a></li>
+<li><a href="#basket">Basket</a></li>
+<li><a href="#rename-many">Rename many</a></li>
+<li><a href="#undo">Undo</a></li>
+<li><a href="#export">Export</a></li>
+<li><a href="#tags">Tags</a></li>
+<li><a href="#quick-switch">Quick Switch</a></li>
+</ul><h3>Reference</h3><ul>
+<li><a href="#shortcuts">Shortcuts</a></li>
 <li><a href="#settings">Settings</a></li>
+<li><a href="#skipped">What is skipped</a></li>
 <li><a href="#updates">Updates</a></li>
 <li><a href="#data">Data folder</a></li>
+<li><a href="#build">Build from source</a></li>
 </ul></nav>
 <div class="prose">
-<section id="start" aria-labelledby="start-h"><h2 id="start-h">Getting started</h2>
-<p><a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe">Download Fynder-Setup.exe</a> and run it. It installs for you, without an administrator prompt, into <code>%LOCALAPPDATA%\Programs\Fynder</code>. Its first dialog also offers “for all users”, which installs to <code>C:\Program Files\Fynder</code> with one prompt; the <a href="#first-index">turbo scan</a> needs that. Unless you switch it off in Setup, Fynder then starts with Windows and waits in the notification area. The files are not code signed yet: if Windows SmartScreen asks, choose “More info”, then “Run anyway”.</p>
-<p>To use Fynder without installing it, unpack the <a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Portable.zip">portable zip</a> and start <code>fynder.exe</code>. It keeps its data next to the program. You can also <a href="#build">build it yourself</a>. To remove an installed Fynder, open Settings, Apps, Installed apps.</p>
-<p>Fynder runs on 64-bit Windows 10 (1809 or later) and Windows 11. When it is running:</p>
+<p class="part">Start</p>
+<section id="start" aria-labelledby="start-h"><h2 id="start-h">Install</h2>
+<p><a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe">Download Fynder-Setup.exe</a> and run it. It needs no administrator. Fynder runs on 64-bit Windows 10 (1809 or later) and Windows 11.</p>
 <ol>
 <li>Tap <span class="keys"><kbd>Ctrl</kbd></span> twice. The launcher opens.</li>
 <li>Type part of a name.</li>
-<li>Press <span class="keys"><kbd>Enter</kbd></span> to open the first result, or use <span class="keys"><kbd>↓</kbd></span> to pick another.</li>
+<li>Press <span class="keys"><kbd>Enter</kbd></span> to open the first result, or <span class="keys"><kbd>↓</kbd></span> to pick another.</li>
 </ol>
-<p>Then open a folder in Explorer and just start typing. Fynder sits in the notification area; quit it from there.</p>
-</section>
-<section id="build" aria-labelledby="build-h"><h2 id="build-h">Build from source</h2>
-<ol>
-<li><p>Install <a href="https://git-scm.com">Git</a> and <a href="https://rustup.rs">Rust</a> 1.93 or newer. On Windows, rustup picks the MSVC toolchain by default.</p></li>
-<li><p>Install the <a href="https://visualstudio.microsoft.com/downloads/">Visual Studio Build Tools</a> with the workload “Desktop development with C++”.</p></li>
-<li><p>Get the code and start it:</p>
-<pre tabindex="0" aria-label="Commands"><code>git clone https://github.com/rahee554/Fynder.git
-cd Fynder
-cargo run --release -p fynder</code></pre></li>
-</ol>
-<p>The first build compiles the interface toolkit too, so give it time. The program ends up in <code>target\release\fynder.exe</code>. It is a single file and needs no installer.</p>
-<p>You can start it with one of these options. If Fynder is already running, the option goes to the running copy.</p>
-<table><caption>Command line</caption><thead><tr><th scope="col">Option</th><th scope="col">Effect</th></tr></thead><tbody>
-<tr><th scope="row"><code>--background</code></th><td>Start without opening the launcher</td></tr>
-<tr><th scope="row"><code>--quit</code></th><td>Close the running copy</td></tr>
-<tr><th scope="row"><code>--start-with-windows</code></th><td>Only switch on “Start with Windows” for you, and end</td></tr>
-</tbody></table>
+<p>Then open a folder in Explorer and just start typing. Fynder waits in the notification area; quit it from there.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-dark.png"><img src="img/shots/launcher-light.png" width="640" height="454" alt="The launcher with results for report. The matching letters are in colour." loading="lazy" decoding="async"></picture><figcaption>The launcher. File names in all pictures are made up.</figcaption></figure>
+<details class="fold"><summary>Windows SmartScreen, all users, portable, uninstall</summary>
+<ul class="dots">
+<li><strong>SmartScreen:</strong> the files are not code signed yet. If Windows asks, choose “More info”, then “Run anyway”.</li>
+<li><strong>Start with Windows:</strong> on, unless you switch it off in Setup.</li>
+<li><strong>For all users:</strong> Setup offers this in its first dialog. It installs to <code>C:\Program Files\Fynder</code> with one administrator prompt. The <a href="#turbo">turbo scan</a> needs it. Otherwise Fynder goes to <code>%LOCALAPPDATA%\Programs\Fynder</code>.</li>
+<li><strong>Portable:</strong> unpack the <a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Portable.zip">portable zip</a> and start <code>fynder.exe</code>. Its data stays next to the program.</li>
+<li><strong>Uninstall:</strong> in Windows, open Settings, Apps, Installed apps.</li>
+</ul>
+</details>
 </section>
 <section id="first-index" aria-labelledby="first-index-h"><h2 id="first-index-h">The first index</h2>
-<p>On the first start, Fynder reads the names, sizes and dates in every folder you can open, on the fixed drives. Drive C: is the exception: only your personal folders on it (Downloads, Desktop, Documents, Pictures, Music, Videos) are read, unless you switch C: on in <a href="#settings">Settings &gt; Indexing</a>. It does this with your own rights, so there is no administrator prompt. You can search while it runs. The launcher shows the progress in its bottom line.</p>
-<p>After that it follows the change journal that NTFS keeps anyway. New, renamed and deleted files show up without another scan. Drives without a journal, such as exFAT, are watched for changes instead.</p>
-<p>USB and network drives are left out until you <a href="#settings">allow them</a>.</p>
-<h3>Turbo scan</h3>
-<p>As an option, Fynder can read the NTFS file table instead of walking through the folders. Windows asks for permission, a helper reads the table and then ends. Nothing keeps running with extra rights. That table also lists names you may not see. Fynder leaves those out before it stores the index.</p>
-<p>Start it with “Scan now” on the Indexing page of <a href="#settings">the settings</a>. The button works only when the program is in a folder that needs administrator rights to change, such as Program Files, so install Fynder “for all users”. Elsewhere another program could have replaced it. A copy you built yourself does not offer it.</p>
-<h3>Rebuild or pause</h3>
-<p>Type <code>rebuild</code> in the launcher to scan again, or <code>pause</code> and <code>resume</code>. The tray menu can pause too.</p>
+<p>On the first start, Fynder reads the names, sizes and dates of your files. You can search while it runs, and the bottom line of the launcher shows how far it is. After that it notices new, renamed and deleted files by itself.</p>
+<table><caption>What is indexed</caption><thead><tr><th scope="col">Where</th><th scope="col">Default</th></tr></thead><tbody>
+<tr><th scope="row">Drive C:</th><td>Only Downloads, Desktop, Documents, Pictures, Music and Videos</td></tr>
+<tr><th scope="row">Other fixed drives</th><td>Everything you can open, without <a href="#skipped">clutter</a></td></tr>
+<tr><th scope="row">USB and network drives</th><td>Off until you allow them</td></tr>
+<tr><th scope="row">Folders you stay in with Explorer</th><td>Added in the background, up to 16</td></tr>
+</tbody></table>
+<p>You change all of this in Settings, Indexing.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-indexing-dark.png"><img src="img/shots/settings-indexing-light.png" width="820" height="820" alt="The Indexing page of the settings: a switch for each drive, the personal folders, extra folders and exclusions." loading="lazy" decoding="async"></picture><figcaption>Settings, Indexing, with sample drives.</figcaption></figure>
+<p>To scan again, type <code>rebuild</code> in the launcher. <code>pause</code> and <code>resume</code> stop and continue the indexing; the tray menu can pause too.</p>
+<details class="fold" id="turbo"><summary>Turbo scan</summary>
+<p>As an option, Fynder can read the NTFS file table instead of walking through the folders. Windows asks for permission, a helper reads the table and then ends. Nothing keeps running with extra rights. That table also lists names you may not see; Fynder leaves those out before it stores the index.</p>
+<p>Start it with “Scan now” in Settings, Indexing. The button works only if Fynder is installed for all users, in a folder such as Program Files. Elsewhere another program could have replaced it. A copy you built yourself does not offer it.</p>
+</details>
 </section>
+<p class="part">Search</p>
 <section id="explorer" aria-labelledby="explorer-h"><h2 id="explorer-h">In Explorer</h2>
-<p>Click into the list of files and type. The search bar opens in the bottom-right corner of the window with what you typed.</p>
-<ul class="dots">
-<li>In a folder, matches in it and below come first, then this drive, then other drives.</li>
-<li>On the desktop, in This PC and in Home, all drives are searched alike.</li>
-<li>A place that you type, such as <code>E: report</code>, wins over the folder on screen. Typing only <code>E:</code> shows the drive first, with its icon and free space. <span class="keys"><kbd>Enter</kbd></span> opens it, and <span class="keys"><kbd>Tab</kbd></span> searches inside it.</li>
-<li><span class="keys"><kbd>Enter</kbd></span> opens a file. A folder opens in the same window.</li>
-<li><span class="keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></span> opens the folder of the selected row and selects the item there.</li>
-<li><span class="keys"><kbd>Tab</kbd></span> on a folder searches inside it.</li>
-<li><code>mkdir name</code> and <code>touch name</code> make a folder or an empty file right here. <code>..</code> goes up one folder.</li>
-<li>After <span class="keys"><kbd>Tab</kbd></span> into a folder, type <code>cmd</code>, <code>terminal</code> or <code>powershell</code> and press <span class="keys"><kbd>Enter</kbd></span> to open it there.</li>
-<li><span class="keys"><kbd>Esc</kbd></span> steps back: first the text, then the drive or folder chosen with Tab, and only then the bar closes. <span class="keys"><kbd>Backspace</kbd></span> closes the bar when it is empty.</li>
-<li>A right click on a result shows the actions for it.</li>
-</ul>
-<p>Fynder reacts only when a file list has the keyboard focus. It leaves the address bar, the Explorer search box, menus and renaming alone. The desktop and standard open and save dialogs work the same way. In a dialog, Enter fills in the file name and you press Open or Save yourself.</p>
-</section>
-<section id="quick-switch" aria-labelledby="quick-switch-h"><h2 id="quick-switch-h">Quick Switch</h2>
-<p>In an open or save dialog, press <span class="keys"><kbd>Ctrl</kbd> + <kbd>G</kbd></span>. The dialog goes to the folder that you used last in Explorer. The file name you typed stays.</p>
-<p>To have this happen each time a dialog opens, set <code>explorer.auto_quick_switch</code> to <code>true</code> in <a href="#settings">the settings</a>.</p>
-<p>This needs a standard Windows dialog. Very old dialogs, dialogs a program draws itself, and dialogs of programs that run as administrator do not work.</p>
+<p>Click into the list of files and type. The search bar opens in the bottom-right corner of the window. Matches in this folder and below come first, then this drive, then the others.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/explorer-dark.png"><img src="img/shots/explorer-light.png" width="900" height="560" alt="A file manager window. In its bottom-right corner the Fynder bar lists matches for rep, in sections from near to far." loading="lazy" decoding="async"></picture><figcaption>Typing “rep” in a folder. The window behind the bar is a drawing.</figcaption></figure>
+<table><caption>In the bar</caption><thead><tr><th scope="col">Press or type</th><th scope="col">To</th></tr></thead><tbody>
+<tr><th scope="row"><span class="keys"><kbd>Enter</kbd></span></th><td>Open a file, or go to a folder in the same window</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></span></th><td>Show the item in its folder</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Tab</kbd></span></th><td>Search inside the folder or drive</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>→</kbd></span> or a right click</th><td>See the actions</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Esc</kbd></span></th><td>Step back: the text, the drive or folder chosen with Tab, then the bar</td></tr>
+<tr><th scope="row"><code>E:</code></th><td>See the drive with its free space. <code>E: report</code> searches only there</td></tr>
+<tr><th scope="row"><code>mkdir name</code> <code>touch name</code></th><td>Make a folder or an empty file here</td></tr>
+<tr><th scope="row"><code>..</code></th><td>Go up one folder</td></tr>
+<tr><th scope="row"><code>cmd</code> <code>terminal</code> <code>powershell</code></th><td>Open it in a folder, after <span class="keys"><kbd>Tab</kbd></span> into that folder</td></tr>
+</tbody></table>
+<p>The two buttons in the corner open the <a href="#deep-search">full window</a> (<span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span>) and the settings (<span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span>).</p>
+<p>The desktop and the standard open and save dialogs work the same way. In a dialog, Enter fills in the file name, and you press Open or Save yourself. Fynder reacts only when a file list has the keyboard focus, so the address bar, the search box of Explorer and renaming are left alone.</p>
 </section>
 <section id="launcher" aria-labelledby="launcher-h"><h2 id="launcher-h">Launcher</h2>
-<p>Tap <span class="keys"><kbd>Ctrl</kbd></span> twice. Any other key or a mouse click in between cancels it, so shortcuts such as <span class="keys"><kbd>Ctrl</kbd> + <kbd>C</kbd></span> are safe.</p>
-<p>The list mixes files, folders, installed apps, commands, web searches and sums. The best match is on top. What you open often and the folders you visit move up over time.</p>
-<p>Before you type, it shows your favorites, recent files, recent folders and apps.</p>
-<ul class="dots">
-<li><span class="keys"><kbd>Tab</kbd></span> on a folder limits the search to it. <span class="keys"><kbd>Backspace</kbd></span> in the empty field lifts the limit.</li>
-<li><span class="keys"><kbd>→</kbd></span> at the end of the text opens the actions of the selected row.</li>
-<li><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span> opens the preview.</li>
-<li>If Explorer was in front, commands such as <code>mkdir</code> work in its folder.</li>
-</ul>
-<h3>Actions</h3>
-<p>For files and folders: open, show in folder, open with, run as administrator (programs), open terminal here, copy path, copy name, copy, cut, add to favorites, properties, the Windows menu, rename, and move to the Recycle Bin after a question.</p>
-<p>For folders there are also: open in new window (<span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span>), open in VS Code, open terminal here (<span class="keys"><kbd>Ctrl</kbd> + <kbd>T</kbd></span>) and rename (<span class="keys"><kbd>F2</kbd></span>). VS Code is listed only if it is installed. It is listed for text and code files too.</p>
+<p>Tap <span class="keys"><kbd>Ctrl</kbd></span> twice, anywhere. Files, folders, apps, commands, web searches and sums share one list, with the best match on top. What you open often moves up over time.</p>
+<p>Before you type, it shows your favorites, recent items and apps. <span class="keys"><kbd>Tab</kbd></span> on a folder limits the search to it, and <span class="keys"><kbd>Backspace</kbd></span> in the empty field lifts the limit.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-start-dark.png"><img src="img/shots/launcher-start-light.png" width="640" height="558" alt="The empty launcher with sections for favorites, recent items and apps." loading="lazy" decoding="async"></picture><figcaption>Before anything is typed.</figcaption></figure>
+<h3 id="keys">See the keys</h3>
+<p>Hold <span class="keys"><kbd>Ctrl</kbd></span> in the launcher or the Explorer bar and the most useful keys appear at the bottom at once.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-keys-dark.png"><img src="img/shots/launcher-keys-light.png" width="640" height="454" alt="The launcher while Ctrl is held: numbers beside the results, and the keys to copy, cut, select, favorite, places and full window at the bottom." loading="lazy" decoding="async"></picture><figcaption>While Ctrl is held.</figcaption></figure>
+<h3 id="actions">Actions</h3>
+<p><span class="keys"><kbd>→</kbd></span> at the end of the text, or a right click, opens what you can do with a result. “More…” lists all of it: open with, copy path, properties, the Windows menu, rename and so on. Folders also have a terminal, a new window and, if it is installed, VS Code. Deleting means the Recycle Bin, after a question.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-actions-dark.png"><img src="img/shots/launcher-actions-light.png" width="640" height="341" alt="Results on the left, the list of actions for the selected item on the right." loading="lazy" decoding="async"></picture><figcaption>The actions of a result.</figcaption></figure>
+<h3 id="preview">Preview</h3>
+<p><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span> shows a picture, the start of a text file or the contents of a folder.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-preview-dark.png"><img src="img/shots/launcher-preview-light.png" width="640" height="454" alt="The launcher with a preview of a picture beside the results." loading="lazy" decoding="async"></picture></figure>
+</section>
+<section id="places" aria-labelledby="places-h"><h2 id="places-h">Places and favorites</h2>
+<p><span class="keys"><kbd>Ctrl</kbd> + <kbd>B</kbd></span> in the launcher or the Explorer bar lists your favorite folders, the drives with their free space and recent folders. <span class="keys"><kbd>Enter</kbd></span> takes the Explorer window or the file dialog there. Type a letter to pick a drive.</p>
+<p><span class="keys"><kbd>Ctrl</kbd> + <kbd>D</kbd></span> makes the selected item a favorite, or takes it off the list again.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/places-dark.png"><img src="img/shots/places-light.png" width="640" height="532" alt="The list of places with favorites, drives with free space and recent folders." loading="lazy" decoding="async"></picture></figure>
+</section>
+<section id="hidden" aria-labelledby="hidden-h"><h2 id="hidden-h">Hidden items</h2>
+<p>Hidden files, and everything in hidden folders, stay out of the results. If something hidden matches your search, a small crossed-out eye appears. Click it or press <span class="keys"><kbd>Ctrl</kbd> + <kbd>H</kbd></span> to see those items, and again to leave them out. No eye means nothing hidden matches.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-hidden-dark.png"><img src="img/shots/launcher-hidden-light.png" width="640" height="322" alt="The launcher with a crossed-out eye in its bottom line." loading="lazy" decoding="async"></picture><figcaption>The eye in the bottom line.</figcaption></figure>
+<p><code>hidden:</code> searches only hidden items. A switch in Settings, Search shows them always.</p>
 </section>
 <section id="deep-search" aria-labelledby="deep-search-h"><h2 id="deep-search-h">Deep search</h2>
-<p>A full window with a table. <span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span> in the launcher takes your search there. So does tapping <span class="keys"><kbd>Ctrl</kbd></span> twice again. The tray menu opens it empty.</p>
+<p>A full window for long lists. <span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span> takes your search there, and so does tapping <span class="keys"><kbd>Ctrl</kbd></span> twice again. The tray menu opens it empty.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/deep-search-dark.png"><img src="img/shots/deep-search-light.png" width="960" height="620" alt="The deep search window: filter buttons, a table with name, folder, size and date, and a preview pane." loading="lazy" decoding="async"></picture></figure>
 <ul class="dots">
 <li>Click a column to sort by it.</li>
-<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>1</kbd></span> to <span class="keys"><kbd>9</kbd></span> picks a filter, such as Folders or Pictures.</li>
+<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>1</kbd></span> to <span class="keys"><kbd>9</kbd></span> picks a kind, such as Folders or Pictures. <span class="keys"><kbd>Ctrl</kbd> + <kbd>M</kbd></span> filters by date.</li>
+<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>S</kbd></span> saves the search as a button.</li>
 <li><span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span> or a right click opens the Windows menu for everything you selected.</li>
-<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>S</kbd></span> saves the search as a filter.</li>
-<li>The box above the names ticks everything. See <a href="#select">Select, copy, move, tag</a>.</li>
 </ul>
-</section>
-<section id="select" aria-labelledby="select-h"><h2 id="select-h">Select, copy, move, tag</h2>
-<p>Files and folders have a box in front, in the launcher, in the Explorer bar and in deep search. Tick what you want. <span class="keys"><kbd>Ctrl</kbd></span> and a click tick a row, <span class="keys"><kbd>Shift</kbd></span> and a click everything up to it. With the keyboard it works as in Explorer:</p>
-<ul class="dots">
-<li><span class="keys"><kbd>Shift</kbd></span> with <span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span> selects one row after the other. Hold them to go on.</li>
-<li><span class="keys"><kbd>Ctrl</kbd></span> with <span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span> moves without changing the selection, and <span class="keys"><kbd>Ctrl</kbd> + <kbd>Space</kbd></span> ticks or unticks the row you are on.</li>
-<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>A</kbd></span> selects everything: in the launcher and the Explorer bar once something is ticked, in deep search once an arrow key or a click has taken you into the list. Otherwise it selects the text.</li>
-<li><span class="keys"><kbd>Esc</kbd></span> in the launcher and the Explorer bar takes the ticks away first.</li>
-</ul>
-<p>Then <span class="keys"><kbd>Enter</kbd></span> opens all of them. In the launcher and the Explorer bar <span class="keys"><kbd>→</kbd></span> lists what else you can do: show in folder, copy, cut, copy the paths, or move them to the Recycle Bin. Typing something else there clears the ticks; deep search has more room for a long selection. In open and save dialogs there are no boxes, because a dialog takes one name.</p>
-<h3 id="drag">Drag into another program</h3>
-<p>Drag a result out of the list and drop it in Explorer, on the desktop, in a mail or on a page in the browser. If the row is ticked, all ticked ones come along. The other program decides what happens, as with a drag from Explorer: a folder on the same drive usually moves files, one on another drive copies them. Hold <span class="keys"><kbd>Ctrl</kbd></span> to copy, or <span class="keys"><kbd>Shift</kbd></span> to move.</p>
-<p>The launcher and the Explorer bar step aside while you drag. A program that runs as administrator does not take files from Fynder; Windows does not allow it.</p>
-<h3 id="copy-to">Copy or move to a folder</h3>
-<ol>
-<li>Search for a word. All indexed drives are searched, unless you name a place.</li>
-<li>Tick what you want.</li>
-<li>Press <span class="keys"><kbd>Alt</kbd> + <kbd>C</kbd></span> to copy or <span class="keys"><kbd>Alt</kbd> + <kbd>M</kbd></span> to move, and choose the folder. The last six folders you used are in a list; for those, Fynder asks once before it starts.</li>
-</ol>
-<p>Windows shows the progress and asks if a file is already there. The folders are part of the history: clearing or turning off the history forgets them.</p>
-<h3 id="tags">Tags</h3>
-<p>Select files or folders, press <span class="keys"><kbd>Alt</kbd> + <kbd>T</kbd></span> and type one or more tags with a comma between them, such as <code>work, client a</code>. Delete a tag from the text to take it away. With several items you see the tags that all of them have.</p>
-<p><code>tag:work</code> finds them again in every search window. In deep search <span class="keys"><kbd>Alt</kbd> + <kbd>G</kbd></span> opens the list of your tags. Tags are kept by Fynder, not in your files, so other programs do not see them. They stay when you clear the history, and follow an item that you rename or move on the same drive. To another drive they follow only what you move with “Move to” in Fynder, and not the files inside a folder.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/deep-search-dates-dark.png"><img src="img/shots/deep-search-dates-light.png" width="960" height="620" alt="The Modified list is open: any time, last 24 hours, 7 days, 30 days, last year." loading="lazy" decoding="async"></picture><figcaption>Filter by date.</figcaption></figure>
 </section>
 <section id="syntax" aria-labelledby="syntax-h"><h2 id="syntax-h">Search syntax</h2>
 <p>Everything combines: <code>E: doc: report modified:month -draft</code> is one search. Capital letters do not matter.</p>
@@ -191,7 +188,7 @@ cargo run --release -p fynder</code></pre></li>
 <tr><th scope="row"><code>image:</code> <code>images:</code> <code>img:</code> <code>photo:</code> <code>videos:</code> <code>music:</code> <code>document:</code> <code>documents:</code> <code>docs:</code></th><td>The same kinds, under other names. A kind with nothing behind it, such as <code>video:</code>, lists the newest files first</td></tr>
 <tr><th scope="row"><code>app:</code></th><td>Installed apps</td></tr>
 <tr><th scope="row"><code>recent:</code></th><td>Things you opened lately</td></tr>
-<tr><th scope="row"><code>hidden:</code></th><td>Hidden files, and what is inside hidden folders. Without it, hidden folders are listed by name only, and their content appears when no other name has your words</td></tr>
+<tr><th scope="row"><code>hidden:</code></th><td>Only hidden files and folders, and what is inside them. Without it they are left out, until you press <span class="keys"><kbd>Ctrl</kbd> + <kbd>H</kbd></span> or click the eye, which appears only when something hidden matches</td></tr>
 <tr><th scope="row"><code>fav:</code></th><td>Your favorites</td></tr>
 <tr><th scope="row"><code>tag:work</code> <code>tag:&quot;client a&quot;</code></th><td>What you gave this <a href="#tags">tag</a>. If no tag has that name, tags that begin with it. <code>tag:</code> alone lists everything with a tag</td></tr>
 <tr><th scope="row"><code>ext:pdf</code> <code>ext:rs;toml</code></th><td>These extensions. <code>-ext:tmp</code> leaves one out</td></tr>
@@ -212,44 +209,8 @@ cargo run --release -p fynder</code></pre></li>
 </tbody></table>
 <p><code>date:</code> and <code>dm:</code> mean the same as <code>modified:</code>.</p>
 <h3>Your own filters</h3>
-<p>A filter such as <code>src:</code> can stand for a set of extensions and folders. Add it under <code>search.custom_filters</code> in <a href="#settings">the settings</a>.</p>
-</section>
-<section id="shortcuts" aria-labelledby="shortcuts-h"><h2 id="shortcuts-h">Shortcuts</h2>
-<table><caption>Everywhere</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
-<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd></span> twice</th><td>Open the launcher</td></tr>
-<tr><th scope="row">Type in a file list</th><td>Open the search bar in that window</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>G</kbd></span></th><td>In an open or save dialog: go to the Explorer folder</td></tr>
-</tbody></table>
-<table><caption>In the launcher and the Explorer bar</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
-<tr><th scope="row"><span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Move. <span class="keys"><kbd>Ctrl</kbd> + <kbd>P</kbd></span> and <span class="keys"><kbd>Ctrl</kbd> + <kbd>N</kbd></span> do the same</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Page Up</kbd></span> <span class="keys"><kbd>Page Down</kbd></span></th><td>Move by a page</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Enter</kbd></span></th><td>Open</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></span></th><td>Show in folder</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd></span></th><td>Run as administrator. Windows asks first</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>1</kbd></span> to <span class="keys"><kbd>9</kbd></span></th><td>Open that result</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>→</kbd></span> or <span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span></th><td>Actions. <span class="keys"><kbd>←</kbd></span> goes back</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Tab</kbd></span></th><td>Go into a folder, or complete the text</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span></th><td>Preview (launcher only)</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span></th><td>Settings (launcher only)</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Esc</kbd></span></th><td>Take the ticks away first. Launcher: close the preview, clear the text, then close. Bar: clear the text, leave the drive or folder chosen with Tab, then close</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span></th><td>Open a folder in a new window</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>T</kbd></span></th><td>Open a terminal in the folder</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>F2</kbd></span></th><td>Rename</td></tr>
-</tbody></table>
-<table><caption>To select, in every list of files</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
-<tr><th scope="row"><span class="keys"><kbd>Shift</kbd></span> with <span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Select a range</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd></span> with <span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Move without changing the selection</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Space</kbd></span></th><td>Tick or untick the row</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>A</kbd></span></th><td>Select everything (<a href="#select">when</a>)</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>C</kbd></span> <span class="keys"><kbd>Alt</kbd> + <kbd>M</kbd></span></th><td>Copy or move to a folder</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>T</kbd></span></th><td>Change the tags</td></tr>
-</tbody></table>
-<table><caption>In deep search</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
-<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>G</kbd></span></th><td>List what has a tag</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>M</kbd></span></th><td>Filter by date</td></tr>
-<tr><th scope="row"><span class="keys"><kbd>Delete</kbd></span></th><td>Move to the Recycle Bin, after a question, once you are in the list</td></tr>
-</tbody></table>
-<p>Double <span class="keys"><kbd>Ctrl</kbd></span> can be turned off, and other shortcuts can be set, in <a href="#settings">the settings</a>.</p>
+<p>A filter such as <code>src:</code> can stand for a set of extensions and folders. Add it in Settings, Search.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-search-dark.png"><img src="img/shots/settings-search-light.png" width="820" height="600" alt="The Search page of the settings, with two custom filters: src and work." loading="lazy" decoding="async"></picture><figcaption>Settings, Search, with two filters of its own.</figcaption></figure>
 </section>
 <section id="commands" aria-labelledby="commands-h"><h2 id="commands-h">Commands and web</h2>
 <p>Type the word in the launcher and press Enter. Finding a command by its title works too, for example “recycle bin”. In the Explorer bar only <code>mkdir</code>, <code>touch</code> and <code>..</code> work. Web keywords and sums are for the launcher.</p>
@@ -281,6 +242,7 @@ cargo run --release -p fynder</code></pre></li>
 </section>
 <section id="calculator" aria-labelledby="calculator-h"><h2 id="calculator-h">Calculator</h2>
 <p>Type a sum. The result is the first row, and Enter copies it.</p>
+<figure class="shot"><img src="img/shots/calculator-dark.png" width="640" height="190" alt="The launcher showing 57.6 as the result of 12% * 480, with a web search below it." loading="lazy" decoding="async"></figure>
 <table><caption>Sums and units</caption><thead><tr><th scope="col">Type</th><th scope="col">What it knows</th></tr></thead><tbody>
 <tr><th scope="row"><code>(1240 + 380) * 1.2</code></th><td><code>+ - * / ^</code>, brackets, <code>%</code></td></tr>
 <tr><th scope="row"><code>200 + 10%</code></th><td>220</td></tr>
@@ -292,9 +254,167 @@ cargo run --release -p fynder</code></pre></li>
 </tbody></table>
 <p>Angles are in radians.</p>
 </section>
+<p class="part">Work with files</p>
+<section id="select" aria-labelledby="select-h"><h2 id="select-h">Select many</h2>
+<p>It works as in Explorer, in the launcher, the Explorer bar and deep search. Boxes appear with the first selection.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-ticked-dark.png"><img src="img/shots/launcher-ticked-light.png" width="640" height="366" alt="The launcher with three of six results ticked. The bottom line says 3 selected and offers copy to and move to." loading="lazy" decoding="async"></picture><figcaption>Three selected.</figcaption></figure>
+<table><caption>To select</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd></span> and a click, or <span class="keys"><kbd>Ctrl</kbd> + <kbd>Space</kbd></span></th><td>Tick or untick one row</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Shift</kbd></span> and a click, or with <span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Select a range</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd></span> with <span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Move without changing the selection</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>A</kbd></span></th><td>Select everything: in the small windows once something is ticked, in deep search once you are in the list</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Enter</kbd></span></th><td>Open all of them</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>→</kbd></span></th><td>In the launcher and the Explorer bar: show in folder, copy, cut, copy the paths, Recycle Bin</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Esc</kbd></span></th><td>In the launcher and the Explorer bar: take the ticks away</td></tr>
+</tbody></table>
+<p>In the small windows, typing something else clears the ticks; deep search has more room for a long selection. Open and save dialogs have no boxes, because a dialog takes one name. Settings, Appearance has a switch to show the boxes always.</p>
+</section>
+<section id="drag" aria-labelledby="drag-h"><h2 id="drag-h">Drag into another program</h2>
+<p>Drag a result into Explorer, onto the desktop, into a mail or onto a page in the browser. If it is ticked, all ticked ones come along. A folder on the same drive usually moves files, one on another drive copies them. Hold <span class="keys"><kbd>Ctrl</kbd></span> to copy, or <span class="keys"><kbd>Shift</kbd></span> to move.</p>
+<p>A program that runs as administrator does not take files from Fynder; Windows does not allow it.</p>
+</section>
+<section id="copy-to" aria-labelledby="copy-to-h"><h2 id="copy-to-h">Copy or move to a folder</h2>
+<ol>
+<li>Search for a word. All indexed drives are searched, unless you name a place.</li>
+<li>Select what you want.</li>
+<li>Press <span class="keys"><kbd>Alt</kbd> + <kbd>C</kbd></span> to copy or <span class="keys"><kbd>Alt</kbd> + <kbd>M</kbd></span> to move, and choose the folder.</li>
+</ol>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/copy-to-dark.png"><img src="img/shots/copy-to-light.png" width="960" height="620" alt="Deep search with three rows selected and the Copy to list open: two recent folders and Choose a folder." loading="lazy" decoding="async"></picture><figcaption>The last six folders are offered.</figcaption></figure>
+<p>Windows shows the progress and asks if a file is already there. Clearing or turning off the history forgets the folders.</p>
+</section>
+<section id="gather" aria-labelledby="gather-h"><h2 id="gather-h">Bring files to a folder</h2>
+<p>For files of one folder that are scattered over Downloads, the Desktop and other drives.</p>
+<ol>
+<li>Select the folder, open its actions and choose “Bring files here…”. Deep search opens with the name of the folder and lists what lies elsewhere.</li>
+<li>Change the words if you like, and select what belongs in the folder.</li>
+<li>Press <span class="keys"><kbd>Alt</kbd> + <kbd>M</kbd></span>. Fynder asks before it moves anything.</li>
+</ol>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/gather-dark.png"><img src="img/shots/gather-light.png" width="960" height="620" alt="Deep search with the choice Bring to Annual reports at the top and the button Move to Annual reports at the bottom." loading="lazy" decoding="async"></picture><figcaption>Files for the folder “Annual reports”.</figcaption></figure>
+<p>Hidden files are not listed. <span class="keys"><kbd>Esc</kbd></span> leaves this mode, and <span class="keys"><kbd>Ctrl</kbd> + <kbd>Z</kbd></span> in the list takes the move back.</p>
+</section>
+<section id="basket" aria-labelledby="basket-h"><h2 id="basket-h">Collect in the basket</h2>
+<p>When one search does not find everything you need, collect. Select something in deep search and press <span class="keys"><kbd>Alt</kbd> + <kbd>B</kbd></span>, then search for the next thing. <span class="keys"><kbd>Ctrl</kbd> + <kbd>B</kbd></span> shows only what is in the basket; there you copy, move or tag all of it.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/basket-dark.png"><img src="img/shots/basket-light.png" width="960" height="620" alt="Deep search with a Basket button that says 7, and two rows selected." loading="lazy" decoding="async"></picture><figcaption>Seven items in the basket.</figcaption></figure>
+<p><span class="keys"><kbd>Alt</kbd> + <kbd>B</kbd></span> on something in the basket takes it out. The basket is empty again when Fynder closes. The files stay where they are.</p>
+</section>
+<section id="rename-many" aria-labelledby="rename-many-h"><h2 id="rename-many-h">Rename many at once</h2>
+<p>Select several files or folders in deep search and press <span class="keys"><kbd>F2</kbd></span>. You see every new name before anything happens.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/rename-dark.png"><img src="img/shots/rename-light.png" width="960" height="620" alt="The Rename 5 items dialog: IMG_ is replaced by Trip, with old and new names side by side." loading="lazy" decoding="async"></picture><figcaption>Replace text in the names.</figcaption></figure>
+<ul class="dots">
+<li><strong>Replace text:</strong> every place with that text, in capital or small letters. Leave the second field empty to take the text out.</li>
+<li><strong>Number:</strong> one name for all, in the order of the list. <code>Trip ###</code> gives Trip 001, Trip 002 and so on.</li>
+<li><strong>Letter case:</strong> lower case, UPPER CASE or Every Word.</li>
+</ul>
+<p>If a name is not allowed or is there twice, nothing is renamed until that is solved. Extensions stay as they are, and no other file is overwritten. Up to 1,000 at once.</p>
+</section>
+<section id="undo" aria-labelledby="undo-h"><h2 id="undo-h">Undo</h2>
+<p><span class="keys"><kbd>Ctrl</kbd> + <kbd>Z</kbd></span> in the list of deep search takes back the last copy, move or new name, up to ten steps, as long as Fynder runs. That includes what you did in the launcher or the Explorer bar. Fynder says what it will do and asks first. Moved files go back to their folders, and copies go to the Recycle Bin.</p>
+<p>It can not take back a file that replaced another one, a folder that was put together with another, a copy that you changed since, or a drag. Deleted files are in the Recycle Bin of Windows.</p>
+</section>
+<section id="export" aria-labelledby="export-h"><h2 id="export-h">Export the list</h2>
+<p><span class="keys"><kbd>Alt</kbd> + <kbd>E</kbd></span> in deep search saves the results as a table (CSV, with name, folder, size, date and path) or only the paths as text, or copies the table for a spreadsheet. If rows are selected, only those.</p>
+</section>
+<section id="tags" aria-labelledby="tags-h"><h2 id="tags-h">Tags</h2>
+<p>Select files or folders, press <span class="keys"><kbd>Alt</kbd> + <kbd>T</kbd></span> and type tags with a comma between them, such as <code>work, client a</code>. <code>tag:work</code> finds them again in every search window, and <span class="keys"><kbd>Alt</kbd> + <kbd>G</kbd></span> in deep search lists your tags.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/tags-dark.png"><img src="img/shots/tags-light.png" width="960" height="620" alt="Deep search with the list of tags open: client a with 12 items, work with 3." loading="lazy" decoding="async"></picture></figure>
+<p>Delete a tag from the text to take it away. With several items you see the tags that all of them have.</p>
+<p>Tags are kept by Fynder, not in your files, so other programs do not see them. They follow an item that you rename or move on the same drive. To another drive they follow only what you move with “Move to” in Fynder, and not the files inside a folder.</p>
+</section>
+<section id="quick-switch" aria-labelledby="quick-switch-h"><h2 id="quick-switch-h">Quick Switch</h2>
+<p>In an open or save dialog, press <span class="keys"><kbd>Ctrl</kbd> + <kbd>G</kbd></span>. The dialog goes to the folder that you used last in Explorer, and the file name you typed stays. “Follow Explorer in dialogs” in Settings, Explorer does this each time a dialog opens.</p>
+<p>It needs a standard Windows dialog. Very old dialogs, dialogs a program draws itself, and dialogs of programs that run as administrator do not work.</p>
+</section>
+<p class="part">Reference</p>
+<section id="shortcuts" aria-labelledby="shortcuts-h"><h2 id="shortcuts-h">Shortcuts</h2>
+<table><caption>Everywhere</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd></span> twice</th><td>Open the launcher</td></tr>
+<tr><th scope="row">Type in a file list</th><td>Open the search bar in that window</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>G</kbd></span></th><td>In an open or save dialog: go to the Explorer folder</td></tr>
+</tbody></table>
+<table><caption>In the launcher and the Explorer bar</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
+<tr><th scope="row"><span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Move. <span class="keys"><kbd>Ctrl</kbd> + <kbd>P</kbd></span> and <span class="keys"><kbd>Ctrl</kbd> + <kbd>N</kbd></span> do the same</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Page Up</kbd></span> <span class="keys"><kbd>Page Down</kbd></span></th><td>Move by a page</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Enter</kbd></span></th><td>Open</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></span></th><td>Show in folder</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Enter</kbd></span></th><td>Run as administrator. Windows asks first</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>1</kbd></span> to <span class="keys"><kbd>9</kbd></span></th><td>Open that result</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>→</kbd></span> or <span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span></th><td>Actions. <span class="keys"><kbd>←</kbd></span> goes back</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Tab</kbd></span></th><td>Go into a folder, or complete the text</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span></th><td>Preview (launcher only)</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span></th><td>Settings</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span></th><td>Go on in the full window</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>H</kbd></span></th><td>Show hidden items, or leave them out again. In deep search too</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>B</kbd></span></th><td><a href="#places">Places</a>, or back to the search</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>D</kbd></span></th><td>Favorite, on or off</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>C</kbd></span> <span class="keys"><kbd>Ctrl</kbd> + <kbd>X</kbd></span></th><td>Copy or cut the file, or the marked text</td></tr>
+<tr><th scope="row">Hold <span class="keys"><kbd>Ctrl</kbd></span></th><td><a href="#keys">See the keys</a></td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Esc</kbd></span></th><td>Take the ticks away first. Launcher: close the preview, clear the text, then close. Bar: clear the text, leave the drive or folder chosen with Tab, then close</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Enter</kbd></span></th><td>Open a folder in a new window</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>T</kbd></span></th><td>Open a terminal in the folder</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>F2</kbd></span></th><td>Rename</td></tr>
+</tbody></table>
+<table><caption>To select, in every list of files</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
+<tr><th scope="row"><span class="keys"><kbd>Shift</kbd></span> with <span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Select a range</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd></span> with <span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Move without changing the selection</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Space</kbd></span></th><td>Tick or untick the row</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>A</kbd></span></th><td>Select everything (<a href="#select">when</a>)</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>C</kbd></span> <span class="keys"><kbd>Alt</kbd> + <kbd>M</kbd></span></th><td>Copy or move to a folder</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>T</kbd></span></th><td>Change the tags</td></tr>
+</tbody></table>
+<table><caption>In deep search</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>G</kbd></span></th><td>List what has a tag</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>M</kbd></span></th><td>Filter by date</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>B</kbd></span></th><td>Put into the <a href="#basket">basket</a>, or take out</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>B</kbd></span></th><td>Show only the basket, or everything again</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>E</kbd></span></th><td><a href="#export">Export the list</a></td></tr>
+<tr><th scope="row"><span class="keys"><kbd>F2</kbd></span></th><td>Rename. With several selected, <a href="#rename-many">all of them</a></td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Z</kbd></span></th><td><a href="#undo">Undo</a> the last copy, move or new name, once you are in the list</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Delete</kbd></span></th><td>Move to the Recycle Bin, after a question, once you are in the list</td></tr>
+</tbody></table>
+<p>Double <span class="keys"><kbd>Ctrl</kbd></span> can be turned off, and other shortcuts can be set, in <a href="#settings">the settings</a>.</p>
+</section>
 <section id="settings" aria-labelledby="settings-h"><h2 id="settings-h">Settings</h2>
-<p>Open the settings from the tray icon, or with <span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span> in the launcher. Changes apply at once.</p>
-<h3>The settings file</h3>
+<p>Open them from the tray icon, or with <span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span> in any search window. Changes apply at once.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-appearance-dark.png"><img src="img/shots/settings-appearance-light.png" width="820" height="600" alt="The Appearance page: theme, accent colour, text size and switches for the lists." loading="lazy" decoding="async"></picture><figcaption>Appearance: theme, colour, text size, checkboxes and the size of the action menu.</figcaption></figure>
+<h3 id="glass">Liquid Glass</h3>
+<p>A theme you can choose in Settings, Appearance. The launcher and the Explorer bar look like frosted glass over what is behind them. Without it, Fynder follows the light and dark mode of Windows.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-glass-dark.png"><img src="img/shots/launcher-glass-light.png" width="640" height="454" alt="The launcher in the Liquid Glass theme: a blurred, coloured background shows through." loading="lazy" decoding="async"></picture></figure>
+<h3 id="hotkeys">Hotkeys</h3>
+<p>Click a field and press the new shortcut. The double <span class="keys"><kbd>Ctrl</kbd></span> has its switch on the page General, and programs in which Fynder stays silent are listed on the page Explorer.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-hotkeys-dark.png"><img src="img/shots/settings-hotkeys-light.png" width="820" height="600" alt="The Hotkeys page of the settings." loading="lazy" decoding="async"></picture><figcaption>The shortcuts shown are examples, not the defaults.</figcaption></figure>
+<details class="fold"><summary>All important settings by name</summary>
+<table><caption>The settings you are most likely to want</caption><thead><tr><th scope="col">Name</th><th scope="col">Default and meaning</th></tr></thead><tbody>
+<tr><th scope="row"><code>general.<wbr>max_<wbr>rows</code></th><td><code>10</code>. Rows in the launcher, 8 to 12</td></tr>
+<tr><th scope="row"><code>general.<wbr>close_<wbr>on_<wbr>blur</code></th><td><code>true</code>. Close when you click elsewhere</td></tr>
+<tr><th scope="row"><code>hotkeys.<wbr>double_<wbr>ctrl</code></th><td><code>true</code></td></tr>
+<tr><th scope="row"><code>hotkeys.<wbr>launcher</code></th><td>Empty. A second shortcut for the launcher</td></tr>
+<tr><th scope="row"><code>hotkeys.<wbr>search_<wbr>folder</code></th><td>Empty. Opens the launcher for the Explorer folder</td></tr>
+<tr><th scope="row"><code>hotkeys.<wbr>quick_<wbr>switch</code></th><td><code>Ctrl+G</code></td></tr>
+<tr><th scope="row"><code>hotkeys.<wbr>disable_<wbr>in_<wbr>fullscreen</code></th><td><code>true</code></td></tr>
+<tr><th scope="row"><code>hotkeys.<wbr>excluded_<wbr>apps</code></th><td>Empty. Programs such as <code>game.exe</code></td></tr>
+<tr><th scope="row">Drive C:, Indexing page</th><td>Off by default: only the personal folders on it are indexed. Turn it on there; an earlier choice of yours stays</td></tr>
+<tr><th scope="row">Personal folders, Indexing page</th><td>Downloads, Desktop, Documents, Pictures, Music and Videos, each with a switch, all on</td></tr>
+<tr><th scope="row">Index folders I open, Indexing page</th><td>On. A folder you stay in with Explorer and that is not in the index is added in the background, up to 16</td></tr>
+<tr><th scope="row">Skip clutter, Indexing page</th><td>On. Folders such as <code>node_modules</code>, <code>.git</code> and the build output of programming languages are found by name, but not what is in them; compiled files such as <code>.pyc</code>, <code>.class</code> and <code>.o</code> are left out, and so are libraries (DLL) in program folders. <a href="#skipped">The full list</a></td></tr>
+<tr><th scope="row"><code>explorer.<wbr>type_<wbr>to_<wbr>search</code></th><td><code>true</code>. Also <code>desktop</code> and <code>dialogs</code></td></tr>
+<tr><th scope="row"><code>explorer.<wbr>enter_<wbr>on_<wbr>file</code></th><td><code>open</code>, or <code>select</code> to show the file in the window</td></tr>
+<tr><th scope="row"><code>explorer.<wbr>auto_<wbr>quick_<wbr>switch</code></th><td><code>false</code></td></tr>
+<tr><th scope="row"><code>index.<wbr>removable_<wbr>allowed</code></th><td><code>false</code>. Index USB drives</td></tr>
+<tr><th scope="row"><code>index.<wbr>extra_<wbr>folders</code></th><td>Empty. Network folders, for example</td></tr>
+<tr><th scope="row"><code>index.<wbr>exclusions</code></th><td>The Recycle Bin and System Volume Information</td></tr>
+<tr><th scope="row"><code>search.<wbr>fuzzy</code></th><td><code>true</code>. Abbreviations</td></tr>
+<tr><th scope="row"><code>search.<wbr>show_<wbr>hidden</code></th><td><code>false</code>. Always show hidden items</td></tr>
+<tr><th scope="row"><code>search.<wbr>apps</code></th><td><code>true</code>. Also <code>calculator</code> and <code>suggestions</code></td></tr>
+<tr><th scope="row"><code>appearance.<wbr>theme</code></th><td><code>system</code>, <code>light</code>, <code>dark</code> or <code>glass</code> (Liquid Glass)</td></tr>
+<tr><th scope="row"><code>appearance.<wbr>always_<wbr>checkboxes</code></th><td><code>false</code>. Boxes in every list, also without a selection</td></tr>
+<tr><th scope="row"><code>appearance.<wbr>full_<wbr>actions</code></th><td><code>false</code>. All actions in the menu at once</td></tr>
+<tr><th scope="row"><code>appearance.<wbr>font_<wbr>scale</code></th><td><code>1.0</code>, from 0.8 to 1.6</td></tr>
+<tr><th scope="row"><code>privacy.<wbr>history_<wbr>enabled</code></th><td><code>true</code>. Opened items, visited folders, past searches</td></tr>
+<tr><th scope="row"><code>updates.<wbr>automatic</code></th><td><code>true</code>. <a href="#updates">Look for new versions and install them</a></td></tr>
+<tr><th scope="row"><code>widget.<wbr>enabled</code></th><td><code>false</code>. The desktop search box</td></tr>
+</tbody></table>
+</details>
+<details class="fold"><summary>Change the settings file by hand</summary>
 <p>Everything is kept in <code>%LOCALAPPDATA%\Fynder\settings.json</code>. To change it by hand:</p>
 <ol>
 <li>Quit Fynder from the tray icon. It may overwrite your change otherwise.</li>
@@ -314,38 +434,39 @@ cargo run --release -p fynder</code></pre></li>
   "appearance": { "theme": "dark", "font_scale": 1.1 }
 }</code></pre>
 <p>A backslash is written twice in this file. A list that you write replaces the default one, so the example keeps the two names that are left out by default. If the file can not be read, Fynder moves it aside as <code>settings.corrupt-1.json</code> and starts with the defaults.</p>
-<table><caption>The settings you are most likely to want</caption><thead><tr><th scope="col">Name</th><th scope="col">Default and meaning</th></tr></thead><tbody>
-<tr><th scope="row"><code>general.<wbr>max_<wbr>rows</code></th><td><code>10</code>. Rows in the launcher, 8 to 12</td></tr>
-<tr><th scope="row"><code>general.<wbr>close_<wbr>on_<wbr>blur</code></th><td><code>true</code>. Close when you click elsewhere</td></tr>
-<tr><th scope="row"><code>hotkeys.<wbr>double_<wbr>ctrl</code></th><td><code>true</code></td></tr>
-<tr><th scope="row"><code>hotkeys.<wbr>launcher</code></th><td>Empty. A second shortcut for the launcher</td></tr>
-<tr><th scope="row"><code>hotkeys.<wbr>search_<wbr>folder</code></th><td>Empty. Opens the launcher for the Explorer folder</td></tr>
-<tr><th scope="row"><code>hotkeys.<wbr>quick_<wbr>switch</code></th><td><code>Ctrl+G</code></td></tr>
-<tr><th scope="row"><code>hotkeys.<wbr>disable_<wbr>in_<wbr>fullscreen</code></th><td><code>true</code></td></tr>
-<tr><th scope="row"><code>hotkeys.<wbr>excluded_<wbr>apps</code></th><td>Empty. Programs such as <code>game.exe</code></td></tr>
-<tr><th scope="row">Drive C:, Indexing page</th><td>Off by default: only the personal folders on it are indexed. Turn it on there; an earlier choice of yours stays</td></tr>
-<tr><th scope="row">Personal folders, Indexing page</th><td>Downloads, Desktop, Documents, Pictures, Music and Videos, each with a switch, all on</td></tr>
-<tr><th scope="row">Index folders I open, Indexing page</th><td>On. A folder you stay in with Explorer and that is not in the index is added in the background, up to 16</td></tr>
-<tr><th scope="row">Skip clutter, Indexing page</th><td>On. Folders such as <code>node_modules</code>, <code>.git</code> and build output are found by name, but not what is in them; libraries (DLL) in program folders are left out</td></tr>
-<tr><th scope="row"><code>explorer.<wbr>type_<wbr>to_<wbr>search</code></th><td><code>true</code>. Also <code>desktop</code> and <code>dialogs</code></td></tr>
-<tr><th scope="row"><code>explorer.<wbr>enter_<wbr>on_<wbr>file</code></th><td><code>open</code>, or <code>select</code> to show the file in the window</td></tr>
-<tr><th scope="row"><code>explorer.<wbr>auto_<wbr>quick_<wbr>switch</code></th><td><code>false</code></td></tr>
-<tr><th scope="row"><code>index.<wbr>removable_<wbr>allowed</code></th><td><code>false</code>. Index USB drives</td></tr>
-<tr><th scope="row"><code>index.<wbr>extra_<wbr>folders</code></th><td>Empty. Network folders, for example</td></tr>
-<tr><th scope="row"><code>index.<wbr>exclusions</code></th><td>The Recycle Bin and System Volume Information</td></tr>
-<tr><th scope="row"><code>search.<wbr>fuzzy</code></th><td><code>true</code>. Abbreviations</td></tr>
-<tr><th scope="row"><code>search.<wbr>show_<wbr>hidden</code></th><td><code>false</code></td></tr>
-<tr><th scope="row"><code>search.<wbr>apps</code></th><td><code>true</code>. Also <code>calculator</code> and <code>suggestions</code></td></tr>
-<tr><th scope="row"><code>appearance.<wbr>theme</code></th><td><code>system</code>, <code>light</code> or <code>dark</code></td></tr>
-<tr><th scope="row"><code>appearance.<wbr>font_<wbr>scale</code></th><td><code>1.0</code>, from 0.8 to 1.6</td></tr>
-<tr><th scope="row"><code>privacy.<wbr>history_<wbr>enabled</code></th><td><code>true</code>. Opened items, visited folders, past searches</td></tr>
-<tr><th scope="row"><code>updates.<wbr>automatic</code></th><td><code>true</code>. <a href="#updates">Look for new versions and install them</a></td></tr>
-<tr><th scope="row"><code>widget.<wbr>enabled</code></th><td><code>false</code>. The desktop search box</td></tr>
+</details>
+</section>
+<section id="skipped" aria-labelledby="skipped-h"><h2 id="skipped-h">What is skipped</h2>
+<p>Folders that a tool fills by itself, such as <code>node_modules</code>, <code>.git</code> or <code>__pycache__</code>, are found by their name, but what is in them is not indexed. That keeps the index small and your own files on top. A common name such as <code>build</code> or <code>target</code> counts only next to the project file that shows what it is, so a folder of your own with that name is indexed as usual.</p>
+<details class="fold"><summary>The full list, by language</summary>
+<table><caption>By language</caption><thead><tr><th scope="col">For</th><th scope="col">Left out</th></tr></thead><tbody>
+<tr><th scope="row">JavaScript, TypeScript, web</th><td><code>node_modules</code> <code>bower_components</code> <code>.next</code> <code>.nuxt</code> <code>.svelte-kit</code> <code>.angular</code> <code>.turbo</code> <code>.vite</code> <code>.parcel-cache</code> <code>.astro</code> <code>.expo</code> <code>.yarn</code>; next to <code>package.json</code>: <code>dist</code> <code>out</code> <code>.output</code> <code>coverage</code></td></tr>
+<tr><th scope="row">Python</th><td><code>__pycache__</code> <code>.venv</code> <code>site-packages</code> <code>.tox</code> <code>.mypy_cache</code> <code>.pytest_cache</code> <code>.ipynb_checkpoints</code> <code>*.egg-info</code>, any virtual environment, whatever its name; next to <code>setup.py</code> or <code>pyproject.toml</code>: <code>build</code> <code>dist</code></td></tr>
+<tr><th scope="row">Rust</th><td><code>target</code> next to <code>Cargo.toml</code>, or anywhere if Cargo made it; downloaded crates; <code>.rustup</code>. The <code>crates</code> folder of your own project stays</td></tr>
+<tr><th scope="row">PHP, Laravel</th><td><code>vendor</code> next to <code>composer.json</code>; compiled views of Laravel, Twig and Smarty; <code>.phpunit.cache</code></td></tr>
+<tr><th scope="row">Java, Kotlin, Scala, Clojure, Android</th><td><code>target</code> next to <code>pom.xml</code>, <code>build.sbt</code>, <code>project.clj</code> or <code>deps.edn</code>; <code>build</code> next to <code>build.gradle</code>; <code>.gradle</code> <code>.m2</code> <code>.kotlin</code> <code>.metals</code> <code>.cxx</code>; <code>out</code> of IntelliJ and <code>bin</code> of Eclipse</td></tr>
+<tr><th scope="row">C#, F#, Visual Basic</th><td><code>bin</code> <code>obj</code> <code>TestResults</code> next to the project file; <code>.vs</code> <code>.nuget</code></td></tr>
+<tr><th scope="row">C and C++</th><td><code>build</code> next to <code>CMakeLists.txt</code> or <code>meson.build</code>; <code>CMakeFiles</code> <code>cmake-build-debug</code> <code>.ccache</code> <code>.conan</code>; <code>Debug</code> <code>Release</code> <code>x64</code> next to a Visual Studio project</td></tr>
+<tr><th scope="row">Go</th><td><code>vendor</code> next to <code>go.mod</code></td></tr>
+<tr><th scope="row">Ruby</th><td><code>.bundle</code>; <code>tmp</code> next to <code>Gemfile</code></td></tr>
+<tr><th scope="row">Swift, Xcode</th><td><code>DerivedData</code> <code>xcuserdata</code>; next to <code>Package.swift</code>, <code>Podfile</code> or <code>Cartfile</code>: <code>.build</code> <code>Pods</code> <code>Carthage</code></td></tr>
+<tr><th scope="row">Dart, Flutter</th><td><code>.dart_tool</code> <code>.pub-cache</code>; <code>build</code> next to <code>pubspec.yaml</code></td></tr>
+<tr><th scope="row">Haskell, OCaml, Elm, PureScript</th><td><code>.stack-work</code> <code>dist-newstyle</code> <code>.cabal</code> <code>.opam</code> <code>elm-stuff</code> <code>.spago</code>; <code>_build</code> next to <code>dune-project</code></td></tr>
+<tr><th scope="row">Elixir, Erlang, Gleam</th><td><code>_build</code> <code>deps</code> next to <code>mix.exs</code>; <code>_build</code> next to <code>rebar.config</code>; <code>build</code> next to <code>gleam.toml</code></td></tr>
+<tr><th scope="row">Zig, Nim, D, Lean, R, Delphi, Perl</th><td><code>zig-out</code> <code>.zig-cache</code> <code>nimcache</code> <code>.dub</code> <code>.lake</code> <code>.Rproj.user</code> <code>__history</code> <code>blib</code>; <code>renv</code> next to <code>renv.lock</code>; <code>Win32</code> <code>Win64</code> next to a Delphi project</td></tr>
+<tr><th scope="row">Solidity</th><td><code>artifacts</code> <code>cache</code> <code>out</code> next to the Hardhat or Foundry settings</td></tr>
+<tr><th scope="row">Unity, Unreal, Godot</th><td><code>Library</code> <code>Temp</code> <code>Logs</code> next to <code>Assembly-CSharp.csproj</code>; <code>Intermediate</code> <code>Binaries</code> <code>DerivedDataCache</code> next to a <code>.uproject</code>; <code>.godot</code></td></tr>
+<tr><th scope="row">Site generators</th><td><code>_site</code> <code>public</code> next to the settings of Jekyll, Hexo, Hugo or Gatsby; <code>.docusaurus</code></td></tr>
+<tr><th scope="row">Tools for all languages</th><td><code>.git</code> <code>.svn</code> <code>.hg</code> <code>bazel-out</code> <code>buck-out</code> <code>.terraform</code> <code>.serverless</code> <code>.vagrant</code>, and every folder that a tool marks as a cache with <code>CACHEDIR.TAG</code></td></tr>
+<tr><th scope="row">Compiled files, anywhere</th><td><code>.pyc</code> <code>.class</code> <code>.o</code> <code>.rlib</code> <code>.pch</code> <code>.gch</code> <code>.ilk</code> <code>.beam</code> <code>.hi</code> <code>.cmo</code> <code>.swiftmodule</code> <code>.elc</code> <code>.luac</code> <code>.dcu</code> and some more</td></tr>
 </tbody></table>
+</details>
+<p>The switch is “Skip clutter” in Settings, Indexing. To leave out something else, add it to the excluded folders there.</p>
 </section>
 <section id="updates" aria-labelledby="updates-h"><h2 id="updates-h">Updates</h2>
-<p>Fynder looks for a new version a minute after it starts, then about every four hours, and when you open the launcher and the last look was over an hour ago. It downloads it, checks it, installs it while no window of Fynder is open and you are away from the keyboard, and starts again in the notification area.</p>
-<p>If you are at the computer, a small message in the corner of the screen says that the new version is ready: update now, read what is new, or later. It never takes the keyboard. After “Later” it comes back a day later.</p>
+<p>Fynder looks for a new version every few hours, downloads it and tells you in the corner of the screen. The message never takes the keyboard, and after “Later” it comes back a day later.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/update-message-dark.png"><img src="img/shots/update-message-light.png" width="372" height="143" alt="A small message: Fynder is ready, with the buttons Update now, What's new and Later." loading="lazy" decoding="async"></picture></figure>
+<p>If you do nothing, it installs while no window of Fynder is open and you are away from the keyboard, and starts again in the notification area. The new version then compares your index with the drives once, in the background.</p>
 <p>A copy installed for all users downloads by itself too, but waits for you: choose “Update now” in the message, in the tray menu or at the bottom of the launcher (<span class="keys"><kbd>Ctrl</kbd> + <kbd>U</kbd></span>), and Windows asks for permission once. A copy you built yourself does not look by itself.</p>
 <p>To turn it off, use the switch in Settings, About. “Check now” works either way. <a href="privacy.html#network">What goes online</a>.</p>
 </section>
@@ -360,6 +481,23 @@ cargo run --release -p fynder</code></pre></li>
 </tbody></table>
 <p>To start fresh, quit Fynder and delete the folder. Your files are not affected. To use another folder, set the environment variable <code>FYNDER_DATA</code> before you start Fynder.</p>
 </section>
+<section id="build" aria-labelledby="build-h"><h2 id="build-h">Build from source</h2>
+<ol>
+<li><p>Install <a href="https://git-scm.com">Git</a> and <a href="https://rustup.rs">Rust</a> 1.93 or newer. On Windows, rustup picks the MSVC toolchain by default.</p></li>
+<li><p>Install the <a href="https://visualstudio.microsoft.com/downloads/">Visual Studio Build Tools</a> with the workload “Desktop development with C++”.</p></li>
+<li><p>Get the code and start it:</p>
+<pre tabindex="0" aria-label="Commands"><code>git clone https://github.com/rahee554/Fynder.git
+cd Fynder
+cargo run --release -p fynder</code></pre></li>
+</ol>
+<p>The first build compiles the interface toolkit too, so give it time. The program ends up in <code>target\release\fynder.exe</code>. It is a single file and needs no installer.</p>
+<p>You can start it with one of these options. If Fynder is already running, the option goes to the running copy.</p>
+<table><caption>Command line</caption><thead><tr><th scope="col">Option</th><th scope="col">Effect</th></tr></thead><tbody>
+<tr><th scope="row"><code>--background</code></th><td>Start without opening the launcher</td></tr>
+<tr><th scope="row"><code>--quit</code></th><td>Close the running copy</td></tr>
+<tr><th scope="row"><code>--start-with-windows</code></th><td>Only switch on “Start with Windows” for you, and end</td></tr>
+</tbody></table>
+</section>
 </div>
 </div>
 </main>
@@ -367,7 +505,7 @@ cargo run --release -p fynder</code></pre></li>
 <footer>
   <div class="wrap">
     <div class="foot-row">
-      <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="153" height="40" alt=""></a>
+      <a class="brand" href="index.html" aria-label="Fynder, home"><picture><source media="(prefers-color-scheme: dark)" srcset="img/logo-dark.svg"><img src="img/logo.svg" width="153" height="40" alt=""></picture></a>
       <nav aria-label="Footer">
       <a href="features.html">Features</a>
       <a href="docs.html">Docs</a>

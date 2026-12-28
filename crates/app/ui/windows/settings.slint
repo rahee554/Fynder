@@ -315,7 +315,7 @@ export component SettingsWindow inherits Window {
 
     title: "Fynder settings";
     icon: @image-url("../assets/mark.svg");
-    background: Theme.surface;
+    background: Theme.backdrop;
     default-font-family: Theme.font-family;
     default-font-size: Theme.t-body;
     preferred-width: 820px;
@@ -417,7 +417,7 @@ export component SettingsWindow inherits Window {
                     SwitchRow { title: "Installed apps"; on <=> root.settings.search-apps; changed => { root.changed(); } }
                     SwitchRow { title: "Calculator"; detail: "Type a sum such as 12% * 480 to see the result."; on <=> root.settings.calculator; changed => { root.changed(); } }
                     SwitchRow { title: "Suggestions before typing"; detail: "Favorites, recent files and folders, apps."; on <=> root.settings.show-suggestions; changed => { root.changed(); } }
-                    SwitchRow { title: "Always show hidden and system files"; detail: "Off: hidden folders are listed by name. What is in them appears with hidden: or when no other name has your words."; on <=> root.settings.show-hidden; changed => { root.changed(); } }
+                    SwitchRow { title: "Always show hidden and system files"; detail: "Off: they stay out of the results. Ctrl+H shows them for one search."; on <=> root.settings.show-hidden; changed => { root.changed(); } }
                     Setting {
                         title: "Rows in the launcher";
                         Segmented { label: "Rows in the launcher"; options: ["8", "10", "12"]; current <=> root.settings.launcher-rows; chosen => { root.changed(); } }
@@ -730,8 +730,8 @@ export component SettingsWindow inherits Window {
                 if root.page == 6: VerticalLayout {
                     Setting {
                         title: "Theme";
-                        detail: "Contrast themes of Windows are always followed.";
-                        Segmented { label: "Theme"; options: ["Windows", "Light", "Dark"]; current <=> root.settings.theme; chosen => { root.changed(); } }
+                        detail: root.settings.theme == 3 ? "Shows what is behind, blurred. Light or dark as Windows is. The windows open a moment later." : "Contrast themes of Windows are always followed.";
+                        Segmented { label: "Theme"; options: ["Windows", "Light", "Dark", "Liquid Glass"]; current <=> root.settings.theme; chosen => { root.changed(); } }
                     }
                     Setting {
                         title: "Accent";
@@ -753,6 +753,8 @@ export component SettingsWindow inherits Window {
                         detail: "On top of the display scale of Windows.";
                         Segmented { label: "Text size"; options: ["90%", "100%", "115%", "130%"]; current <=> root.settings.text-size; chosen => { root.changed(); } }
                     }
+                    SwitchRow { title: "Always show checkboxes"; detail: "Off: they appear with the first selection, for example with Ctrl+Space."; on <=> root.settings.always-checkboxes; changed => { root.changed(); } }
+                    SwitchRow { title: "All actions in the menu"; detail: "Off: the main ones, and the others under More."; on <=> root.settings.full-actions; changed => { root.changed(); } }
                 }
 
                 if root.page == 7: VerticalLayout {

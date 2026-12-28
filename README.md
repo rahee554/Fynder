@@ -44,7 +44,7 @@
 | **Type in Explorer** | Click into a folder and type. Results open in the corner of that window: this folder first, then this drive, then the others. |
 | **Launcher anywhere** | Tap <kbd>Ctrl</kbd> twice. Files, folders, apps, commands, web searches and sums share one list. |
 | **Quick Switch** | <kbd>Ctrl</kbd>+<kbd>G</kbd> moves an open or save dialog to the folder you have open in Explorer. |
-| **Deep search** | A full window with columns, filters, a preview and saved searches. |
+| **Deep search** | A full window with columns, filters, a preview and saved searches. Rename many files at once, collect them in a basket, export the list, and undo with Ctrl+Z. |
 | **Work on many at once** | Tick files from any drive in any list, with the mouse or as in Explorer with <kbd>Shift</kbd> and <kbd>Ctrl</kbd>. Copy, move or tag them, or drag them into another program. |
 | **Remembers for you** | Files you opened and folders you visited rise to the top. One switch turns that off. |
 | **Updates itself** | Looks every few hours, says when a new version is ready, installs by itself, and one switch turns that off. |

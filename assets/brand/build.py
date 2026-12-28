@@ -158,12 +158,13 @@ def main():
         f'<img style="image-rendering:pixelated;width:{s * 5}px" src="data:image/png;base64,{b64encode(png(frames[i])).decode()}">' for i, s in enumerate(sizes[:4])) + "</div>" for bg in ("#ffffff", DARK))
     shot(f'<div style="width:1280px">{rows}<div style="display:flex;height:256px">{zoom}</div></div>', 1280, 1124).crop((0, 0, 1280, 1024)).convert("RGB").save(HERE / "preview.png", optimize=True)
 
-    for src, dst in (("mark.svg", "crates/app/ui/assets/mark.svg"), ("mark.svg", "site/img/mark.svg"), ("logo-on-blue.svg", "site/img/logo-on-blue.svg"),
+    for src, dst in (("mark.svg", "crates/app/ui/assets/mark.svg"), ("mark.svg", "site/img/mark.svg"), ("logo.svg", "site/img/logo.svg"), ("logo-dark.svg", "site/img/logo-dark.svg"),
                      ("social-preview.png", "site/img/social-preview.png"), ("fynder.ico", "site/favicon.ico")):
         shutil.copyfile(HERE / src, ROOT / dst)
     # The error page is served for every address, so it carries the logo in itself.
     page = ROOT / "site/404.html"
-    logo = files["logo-on-blue.svg"].replace("<svg ", '<svg width="153" height="40" role="img" aria-label="Fynder" ', 1)
+    # The name takes the colour of the text, light or dark.
+    logo = files["logo.svg"].replace('fill="#12182B"', 'fill="currentColor"').replace("<svg ", '<svg width="153" height="40" role="img" aria-label="Fynder" ', 1)
     page.write_text(re.sub(r"<svg .*</svg>", lambda _: logo, page.read_text(encoding="utf-8"), count=1, flags=re.S), encoding="utf-8", newline="\n")
 
 

@@ -17,17 +17,17 @@
 <meta property="og:image:alt" content="Fynder. Type a few letters. Open the file.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#1f5ae0" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1b3b9b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121419" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="preload" href="fonts/outfit-semibold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
-<div class="field">
+<div class="head">
   <header class="top wrap">
-    <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="153" height="40" alt=""></a>
+    <a class="brand" href="index.html" aria-label="Fynder, home"><picture><source media="(prefers-color-scheme: dark)" srcset="img/logo-dark.svg"><img src="img/logo.svg" width="153" height="40" alt=""></picture></a>
     <nav aria-label="Main">
       <a href="features.html">Features</a>
       <a href="docs.html">Docs</a>
@@ -44,7 +44,8 @@
 <main id="main">
 <div class="wrap doc">
 <nav class="toc" aria-labelledby="toc-h"><h2 id="toc-h">On this page</h2><ul>
-<li><a href="#unreleased">Unreleased</a></li>
+<li><a href="#unreleased">Unreleased</a>
+<ul><li><a href="#unreleased-added">Added</a></li><li><a href="#unreleased-changed">Changed</a></li><li><a href="#unreleased-fixed">Fixed</a></li></ul></li>
 <li><a href="#v0.4.0">0.4.0, 2026-12-27</a>
 <ul><li><a href="#v0.4.0-added">Added</a></li><li><a href="#v0.4.0-changed">Changed</a></li></ul></li>
 <li><a href="#v0.3.0">0.3.0, 2026-12-26</a>
@@ -55,7 +56,42 @@
 <div class="log">
 <section class="release next" id="unreleased" aria-labelledby="unreleased-h">
 <div class="rel"><h2 id="unreleased-h">Unreleased</h2> <span class="tag">Not in a download yet</span></div>
-<p class="sum">Nothing yet. Changes that are made but not in a release are listed here. <a href="https://github.com/rahee554/Fynder/compare/v0.4.0...HEAD">See the newest work on GitHub</a>.</p>
+<p class="sum">These changes are made but not in a release. They come with the next version. <a href="https://github.com/rahee554/Fynder/compare/v0.4.0...HEAD">See them on GitHub</a>.</p>
+<div class="group added" id="unreleased-added">
+<h3>Added</h3>
+<ul>
+<li><h4>Bring files to a folder</h4><p>A folder's files are scattered over Downloads, the Desktop and other drives? Choose "Bring files here…" in the actions of the folder. Deep search opens with its name and lists what lies elsewhere. Select what belongs there and press Alt+M: after a question it moves to the folder. Hidden files and what is already in the folder are not listed, and Ctrl+Z takes it back.</p></li>
+<li><h4>Liquid Glass</h4><p>A fourth choice for the theme in Settings &gt; Appearance. The launcher and the Explorer bar look like frosted glass over what is behind them, light or dark as Windows is. Fynder follows Windows as before unless you choose it. The windows open a moment later with it.</p></li>
+<li><h4>Hold Ctrl to see the keys</h4><p>As soon as you press Ctrl, the launcher and the Explorer bar show what goes with it: C copies the file, X cuts it, Space selects, H shows hidden items, F opens the full window. Let go and it is gone. If you marked text in the search field, C and X work on the text.</p></li>
+<li><h4>Buttons in the Explorer bar</h4><p>The full window and the settings are in the bottom corner of the bar, and on Ctrl+F and Ctrl+comma, as in the launcher.</p></li>
+<li><h4>A look at your index after an update</h4><p>After Fynder installed a new version, it compares every index with the drive once, in the background, and corrects what differs. If the new version has other rules for the index, the index is built again. You can search in the old one meanwhile.</p></li>
+<li><h4>Rename many at once</h4><p>In deep search, select several files or folders and press F2. Replace text in the names, number them (<code>Trip ###</code> gives Trip 001, Trip 002), or change the letter case. You see every new name before anything happens, extensions stay, and no other file is ever overwritten.</p></li>
+<li><h4>Undo</h4><p>Ctrl+Z in the list of deep search takes back the last copy, move or new name, up to ten steps, also what you did in the launcher or the Explorer bar. Fynder says what it will do and asks first. Copies go to the Recycle Bin. What replaced another file or went into a folder that was already there can not be taken back.</p></li>
+<li><h4>Basket</h4><p>Collect files from several searches, then work on all of them together. Alt+B in deep search puts the selection in the basket or takes it out, and Ctrl+B shows only what is in it. The basket is empty again when Fynder closes.</p></li>
+<li><h4>Export the list</h4><p>Alt+E in deep search saves the results as a table for Excel (CSV) or their paths as text, or copies them as a table. With a selection, only the selected rows.</p></li>
+<li><h4>A message about taken shortcuts</h4><p>If another program already uses a shortcut that you set, Fynder says so once when it starts.</p></li>
+</ul>
+</div>
+<div class="group changed" id="unreleased-changed">
+<h3>Changed</h3>
+<ul>
+<li><h4>Checkboxes only when you need them</h4><p>Lists open without boxes. They appear with the first selection (Ctrl+Space, Shift with an arrow key, or Ctrl and a click) and go with it. Settings &gt; Appearance has the switch "Always show checkboxes".</p></li>
+<li><h4>A small action menu</h4><p>The menu shows the main actions in a compact card inside the window, and the others under "More…". The window keeps its size. "All actions in the menu" in Settings &gt; Appearance lists everything at once.</p></li>
+<li><h4>Hidden items stay out until you ask</h4><p>Hidden files and what is in hidden folders no longer appear by themselves below the results, and a hidden folder is not listed by its name either. If something was left out, a small eye appears: click it or press Ctrl+H to see it, in every search window. <code>hidden:</code> still searches only there.</p></li>
+<li><h4>Build output is not indexed</h4><p>The rules of "Skip clutter" know the tools of more than 30 programming languages now, among them JavaScript, Python, Rust, PHP with Laravel, Java, Kotlin, C#, C and C++, Go, Ruby, Swift and Dart, and of Unity, Unreal and Godot. Compiled files are left out too, such as <code>.pyc</code>, <code>.class</code> and <code>.o</code>. A folder called <code>dist</code> or <code>build</code> is only left out beside the project file it belongs to. The index is built again once for this. <a href="docs.html#skipped">What is skipped</a></p></li>
+<li><h4>A drive that is off stays off</h4><p>If you switched a drive off or paused it, opening a folder there in Explorer no longer adds that folder to the index.</p></li>
+<li><h4>Results come sooner</h4><p>In the Explorer bar the first results no longer wait for Explorer to name its folder, and Fynder stays ready longer between two searches.</p></li>
+<li><h4>Ticks come along</h4><p>What you ticked in the launcher stays selected when you go on in deep search with Ctrl+F. Without a search text it goes into the basket.</p></li>
+<li><h4>Deep search opens as you left it</h4><p>It keeps its place, size and columns, also after Fynder was closed. Before, it opened in the middle of the screen.</p></li>
+<li><h4>Docs with pictures</h4><p>The <a href="docs.html">documentation</a> on the website is shorter, sorted by what you want to do, and shows each window. The website is plainer.</p></li>
+</ul>
+</div>
+<div class="group fixed" id="unreleased-fixed">
+<h3>Fixed</h3>
+<ul>
+<li><h4>Empty search bar</h4><p>The Explorer bar no longer opens as a tall, empty box with the text of the last search, and it takes its new size together with the results.</p></li>
+</ul>
+</div>
 </section>
 
 <section class="release" id="v0.4.0" aria-labelledby="v0.4.0-h">
@@ -211,7 +247,7 @@
 <footer>
   <div class="wrap">
     <div class="foot-row">
-      <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="153" height="40" alt=""></a>
+      <a class="brand" href="index.html" aria-label="Fynder, home"><picture><source media="(prefers-color-scheme: dark)" srcset="img/logo-dark.svg"><img src="img/logo.svg" width="153" height="40" alt=""></picture></a>
       <nav aria-label="Footer">
       <a href="features.html">Features</a>
       <a href="docs.html">Docs</a>

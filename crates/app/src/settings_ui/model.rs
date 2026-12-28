@@ -67,7 +67,10 @@ pub fn to_ui(s: &Settings) -> SettingsData {
             Theme::System => 0,
             Theme::Light => 1,
             Theme::Dark => 2,
+            Theme::Glass => 3,
         },
+        always_checkboxes: s.appearance.always_checkboxes,
+        full_actions: s.appearance.full_actions,
         accent: accent_index(s.appearance.accent),
         text_size: text_size(s.appearance.font_scale),
         remember_history: s.privacy.history_enabled,
@@ -104,9 +107,12 @@ pub fn from_ui(d: &SettingsData, s: &mut Settings) {
     s.index.smart_folders = d.index_smart;
     s.privacy.history_enabled = d.remember_history;
     s.updates.automatic = d.update_automatically;
+    s.appearance.always_checkboxes = d.always_checkboxes;
+    s.appearance.full_actions = d.full_actions;
     s.appearance.theme = match d.theme {
         1 => Theme::Light,
         2 => Theme::Dark,
+        3 => Theme::Glass,
         _ => Theme::System,
     };
     if d.launcher_rows != before.launcher_rows {
@@ -704,7 +710,9 @@ mod tests {
             index_personal_videos: !d.index_personal_videos,
             index_visited: !d.index_visited,
             index_smart: !d.index_smart,
-            theme: 2,
+            theme: 3,
+            always_checkboxes: !d.always_checkboxes,
+            full_actions: !d.full_actions,
             accent: 3,
             text_size: 3,
             remember_history: !d.remember_history,

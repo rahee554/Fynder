@@ -15,10 +15,11 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
-    FileOperation, IFileOperation, ILFindLastID, IShellItem, IShellLinkW, SHCreateItemFromParsingName,
-    SHOpenFolderAndSelectItems, SHOpenWithDialog, SHQueryRecycleBinW, ShellExecuteExW, ShellLink, DROPFILES,
-    FOFX_RECYCLEONDELETE, FOF_ALLOWUNDO, FOF_WANTNUKEWARNING, OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO,
-    SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHQUERYRBINFO,
+    FileOperation, IFileOperation, IFileOperationProgressSink, ILFindLastID, IShellItem, IShellLinkW,
+    SHCreateItemFromParsingName, SHOpenFolderAndSelectItems, SHOpenWithDialog, SHQueryRecycleBinW,
+    ShellExecuteExW, ShellLink, DROPFILES, FOFX_RECYCLEONDELETE, FOF_ALLOWUNDO, FOF_WANTNUKEWARNING,
+    OAIF_ALLOW_REGISTRATION, OAIF_EXEC, OPENASINFO, SEE_MASK_FLAG_NO_UI, SEE_MASK_INVOKEIDLIST,
+    SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, SHQUERYRBINFO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, HWND_MESSAGE, SW_HIDE, SW_SHOWNORMAL, WINDOW_EX_STYLE, WINDOW_STYLE,
@@ -26,7 +27,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::cmdline::{self, CustomAction, CustomContext};
 use super::commands::system_dir;
-use super::recycle_sink::recycle_only;
+use super::sink::recycle_only;
 use super::{hwnd, is_removable_or_remote, wide, ComGuard, Pidl};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,7 +178,7 @@ fn check_path(path: &Path) -> Result<(), ActionError> {
 }
 
 /// True when the target is (still) a folder.
-fn verify(target: &Target) -> Result<bool, ActionError> {
+pub(super) fn verify(target: &Target) -> Result<bool, ActionError> {
     check_path(&target.path)?;
     let meta =
         std::fs::symlink_metadata(&target.path).map_err(|_| ActionError::NotFound(target.path.clone()))?;
@@ -195,6 +196,11 @@ fn is_drive_in(mask: u32, path: &Path) -> bool {
         [l, b':', b'\\'] if l.is_ascii_alphabetic() => mask & (1 << (l.to_ascii_uppercase() - b'A')) != 0,
         _ => false,
     }
+}
+
+/// Whether Windows takes this as the name of a file.
+pub fn is_valid_name(name: &str) -> bool {
+    valid_name(name).is_ok()
 }
 
 pub(crate) fn valid_name(name: &str) -> Result<(), ActionError> {
@@ -299,7 +305,7 @@ fn run(action: &Action, targets: &[Target], dirs: &[bool], owner: isize) -> Resu
             if !verify(&Target::from(dir.clone()))? {
                 return Err(ActionError::NotFound(dir.clone()));
             }
-            transfer(&paths(), dir, matches!(action, Action::MoveTo { .. }), owner)?;
+            transfer(&paths(), dir, matches!(action, Action::MoveTo { .. }), owner, None)?;
         }
         Action::CreateShortcut => {
             let mut made = Vec::new();
@@ -543,13 +549,13 @@ fn set_clipboard_files(paths: &[PathBuf], cut: bool, owner: isize) -> Result<(),
     clipboard.set(effect_format, &effect.to_le_bytes())
 }
 
-fn shell_item(path: &Path) -> windows::core::Result<IShellItem> {
+pub(super) fn shell_item(path: &Path) -> windows::core::Result<IShellItem> {
     let w = wide(path);
     // SAFETY: NUL terminated.
     unsafe { SHCreateItemFromParsingName(PCWSTR(w.as_ptr()), None) }
 }
 
-fn file_operation(owner: isize) -> windows::core::Result<IFileOperation> {
+pub(super) fn file_operation(owner: isize) -> windows::core::Result<IFileOperation> {
     // SAFETY: standard COM creation; SetOwnerWindow only stores the handle.
     unsafe {
         let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
@@ -561,7 +567,7 @@ fn file_operation(owner: isize) -> windows::core::Result<IFileOperation> {
 }
 
 /// Runs the queued operations; a user abort is `Cancelled`.
-fn perform(op: &IFileOperation) -> Result<(), ActionError> {
+pub(super) fn perform(op: &IFileOperation) -> Result<(), ActionError> {
     // SAFETY: COM calls on a live object.
     unsafe {
         op.PerformOperations()?;
@@ -626,7 +632,13 @@ fn rename(path: &Path, new_name: &str, owner: isize) -> Result<Outcome, ActionEr
     Ok(Outcome::Created(vec![new]))
 }
 
-fn transfer(paths: &[PathBuf], dir: &Path, move_items: bool, owner: isize) -> Result<(), ActionError> {
+pub(super) fn transfer(
+    paths: &[PathBuf],
+    dir: &Path,
+    move_items: bool,
+    owner: isize,
+    sink: Option<&IFileOperationProgressSink>,
+) -> Result<(), ActionError> {
     let folder = shell_item(dir)?;
     let op = file_operation(owner)?;
     // SAFETY: COM calls on live objects. Windows shows its own progress and conflict dialogs.
@@ -635,9 +647,9 @@ fn transfer(paths: &[PathBuf], dir: &Path, move_items: bool, owner: isize) -> Re
         for p in paths {
             let item = shell_item(p)?;
             if move_items {
-                op.MoveItem(&item, &folder, PCWSTR::null(), None)?;
+                op.MoveItem(&item, &folder, PCWSTR::null(), sink)?;
             } else {
-                op.CopyItem(&item, &folder, PCWSTR::null(), None)?;
+                op.CopyItem(&item, &folder, PCWSTR::null(), sink)?;
             }
         }
     }

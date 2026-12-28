@@ -426,6 +426,10 @@ fn closed_folders_are_not_read() {
         r"plain\target\notes.txt",
         r"env\pyvenv.cfg",
         r"env\Lib\m.py",
+        r"js\package.json",
+        r"js\dist\a.js",
+        r"views\0123456789abcdef0123456789abcdef.php",
+        r"views\sub\b.php",
     ] {
         t.file(file);
     }
@@ -440,6 +444,9 @@ fn closed_folders_are_not_read() {
             // Seen while the folder is listed; the engine leaves them out.
             r"env\Lib",
             r"env\pyvenv.cfg",
+            "js",
+            r"js\dist",
+            r"js\package.json",
             "plain",
             r"plain\target",
             r"plain\target\notes.txt",
@@ -448,6 +455,9 @@ fn closed_folders_are_not_read() {
             r"rust\src",
             r"rust\src\main.rs",
             r"rust\target",
+            "views",
+            r"views\0123456789abcdef0123456789abcdef.php",
+            r"views\sub",
             "web",
             r"web\.git",
             r"web\node_modules",

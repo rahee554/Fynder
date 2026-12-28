@@ -1,11 +1,12 @@
 //! The deep search query: filter chips, saved searches and the worker thread that runs the query.
 //! The newest request wins and cancels the one before.
-use index_engine::{Ranked, SortKey};
+use index_engine::{Hidden, Ranked, SortKey};
 use parking_lot::{Condvar, Mutex};
 use search_core::cancel::CancelSource;
 use search_core::parser::{parse, CustomFilter};
 use search_core::query::{Query, Term};
-use search_core::{kinds, text, CancelToken};
+use search_core::{flags, kinds, text, CancelToken, StableId};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,11 +14,13 @@ use std::time::{Duration, Instant};
 use super::selection::{locate, Mark};
 use crate::core::Core;
 use crate::format;
-use crate::search::{apply_scope, nothing, options, parse_context, sentence, Message};
+use crate::search::{apply_scope, nothing, options, parse_context, sentence, with_hidden, Message};
 
 /// Rows that are searched by id for a remembered row whose record changed.
 const LOOK_DEEP: usize = 50_000;
 const MAX_SAVED: usize = 50;
+/// Files that are offered for a folder at once; each is looked up.
+const GATHER_MAX: usize = 20_000;
 /// How far back the choices of "Modified" reach, in the order of `deep-search.slint`; the first one is
 /// "Any time".
 const AGES: [Option<i64>; 5] = [None, Some(DAY), Some(7 * DAY), Some(30 * DAY), Some(365 * DAY)];
@@ -180,6 +183,12 @@ pub struct Request {
     pub chip: Option<String>,
     /// The tag chosen under "Tags".
     pub tag: Option<String>,
+    /// Only what is in the basket.
+    pub basket: bool,
+    /// Hidden items as well: Ctrl+H.
+    pub hidden: bool,
+    /// Files are brought to this folder: what is in it already is left out.
+    pub gather: Option<String>,
     /// The choice of "Modified", 0 for any time.
     pub age: usize,
     pub sort: SortKey,
@@ -197,6 +206,8 @@ pub struct Answer {
     /// False: there was nothing to search for.
     pub asked: bool,
     pub elapsed: Duration,
+    /// Hidden items match as well and are not in the list.
+    pub has_hidden: bool,
     pub kept: Option<Kept>,
 }
 
@@ -256,6 +267,14 @@ impl Drop for Worker {
     }
 }
 
+/// Not what lies in the folder already, not the folder itself, and none that it is in.
+fn can_be_brought(path: &str, dir: &str) -> bool {
+    let (path, dir) = (text::fold(path), text::fold(dir));
+    let (path, dir) = (path.trim_end_matches('\\'), dir.trim_end_matches('\\'));
+    let within = |a: &str, b: &str| a == b || a.strip_prefix(b).is_some_and(|rest| rest.starts_with('\\'));
+    !within(path, dir) && !within(dir, path)
+}
+
 fn warning(title: String) -> Message {
     Message { title, detail: String::new(), warning: true }
 }
@@ -270,9 +289,10 @@ fn run(core: &Core, request: Request, cancel: &CancelToken) -> Answer {
         order: (request.sort, request.descending),
         asked: false,
         elapsed: Duration::ZERO,
+        has_hidden: false,
         kept: None,
     };
-    let settings = core.settings();
+    let settings = with_hidden(core.settings(), request.hidden);
     let context = parse_context(&settings);
     let typed = request.text.trim();
     let mut query = match parse(typed, &context) {
@@ -300,7 +320,7 @@ fn run(core: &Core, request: Request, cancel: &CancelToken) -> Answer {
     }
     let dated = limit_age(&mut query, request.age, format::now());
     answer.order = order(request.sort, request.descending, &query, dated);
-    if query.is_blank() {
+    if query.is_blank() && !request.basket {
         answer.message = Message {
             title: "Search files and folders".into(),
             detail: "Type part of a name, or choose a filter above.".into(),
@@ -311,22 +331,63 @@ fn run(core: &Core, request: Request, cancel: &CancelToken) -> Answer {
     answer.asked = true;
     let mut hits = Vec::new();
     let mut status = Default::default();
-    let mut hidden = false;
     if possible {
         let mut opts = options(core, &settings, &query, typed, usize::MAX);
         (opts.sort, opts.descending) = answer.order;
+        if request.basket {
+            let basket = core.basket_ids();
+            opts.only = Some(match opts.only.take() {
+                Some(ids) => {
+                    let inside: HashSet<StableId> = basket.into_iter().collect();
+                    ids.into_iter().filter(|id| inside.contains(id)).collect()
+                }
+                None => basket,
+            });
+            // Put in on purpose.
+            opts.hidden = Hidden::All;
+        }
+        if request.gather.is_some() && !request.basket {
+            // Nothing is moved that the user does not see otherwise.
+            opts.hidden = Hidden::None;
+        }
         let found = core.engine.search(&query, &opts, cancel);
-        (hits, status, hidden) = (found.hits, found.scope, found.hidden);
+        (hits, status, answer.has_hidden) = (found.hits, found.scope, found.has_hidden);
+    }
+    if let Some(dir) = &request.gather {
+        let own = flags::HIDDEN | flags::SYSTEM;
+        hits.retain({
+            let mut room = GATHER_MAX;
+            move |h| {
+                let fits = room > 0
+                    && !cancel.is_cancelled()
+                    && core
+                        .engine
+                        .resolve(h.record)
+                        .is_some_and(|h| h.flags & own == 0 && can_be_brought(&h.path, dir));
+                room -= usize::from(fits);
+                fits
+            }
+        });
+        answer.has_hidden = false;
     }
     if let Some(w) = query.warnings.first() {
         answer.message = warning(sentence(w));
     } else if hits.is_empty() {
         answer.message = nothing(core, &query, status);
+        if answer.has_hidden && !settings.search.show_hidden {
+            answer.message.title = "Only hidden items match".into();
+            answer.message.detail = "Press Ctrl+H, or click the eye above.".into();
+        } else if request.gather.is_some() {
+            answer.message.title = "Nothing to bring here".into();
+            answer.message.detail = "Everything with these words is in the folder already.".into();
+        }
+        if request.basket {
+            answer.message.title = "Nothing in the basket matches".into();
+            answer.message.detail = "Ctrl+B shows everything again.".into();
+        }
         if dated && answer.message.title == "No matches" {
             answer.message.detail = "Try another time under Modified, or fewer letters.".into();
         }
-    } else if hidden {
-        answer.message = warning("Only found in hidden folders".into());
     }
     answer.kept = request.keep.map(|keep| {
         let id_of = |r| core.engine.resolve(r).map(|h| h.id);
@@ -358,6 +419,17 @@ mod tests {
     fn joined(typed: &str, chip: &str) -> Option<Query> {
         let mut query = q(typed);
         combine(&mut query, q(&chip_text(chip))).then_some(query)
+    }
+
+    #[test]
+    fn only_what_is_elsewhere_can_be_brought() {
+        let dir = r"G:\Clients\ACME\";
+        for elsewhere in [r"D:\ACME notes.txt", r"G:\Clients\ACME old", r"C:\Users\me\Downloads\acme"] {
+            assert!(can_be_brought(elsewhere, dir), "{elsewhere}");
+        }
+        for not in [r"g:\clients\acme", r"G:\Clients\ACME\a\acme.pdf", r"G:\Clients", "G:"] {
+            assert!(!can_be_brought(not, dir), "{not}");
+        }
     }
 
     #[test]

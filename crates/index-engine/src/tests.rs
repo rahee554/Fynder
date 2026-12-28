@@ -1522,6 +1522,29 @@ fn checking(e: &Engine) -> bool {
 }
 
 #[test]
+fn a_check_compares_an_index_from_the_disk_once() {
+    let dir = TempDir::new();
+    let (e, slot, s) = one_volume(&dir, true);
+    let before = scans(&s);
+    e.check(slot);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(scans(&s), before, "just built, so it is right");
+    e.shutdown();
+    drop(e);
+    // The journal does not know about this one.
+    s.lock().entries.push(entry(12, ROOT, "beta.txt", false));
+    let e = engine(&dir);
+    let slot = add(&e, "E:", 1, &s, true);
+    wait("loaded", || ready(&e, slot));
+    e.check(slot);
+    wait("found", || hits(&e, "beta").len() == 1);
+    assert_eq!((scans(&s), hits(&e, "alpha").len()), (before + 1, 1));
+    e.check(slot);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(scans(&s), before + 1, "once is enough");
+}
+
+#[test]
 fn a_drive_without_a_journal_is_compared_and_keeps_its_snapshot() {
     let dir = TempDir::new();
     let (e, slot, s) = one_volume(&dir, false);
@@ -2014,7 +2037,7 @@ fn similar_names_only_when_nothing_matches() {
 }
 
 #[test]
-fn hidden_folders_are_listed_but_not_what_is_inside() {
+fn hidden_items_are_left_out_and_reported() {
     const HIDE: u8 = search_core::flags::HIDDEN;
     let entries = [
         (10, ROOT, "secret stuff", true, HIDE),
@@ -2023,6 +2046,7 @@ fn hidden_folders_are_listed_but_not_what_is_inside() {
         (13, ROOT, "secret note.txt", false, HIDE),
         (14, ROOT, "open", true, 0),
         (15, 14, "plan b.txt", false, 0),
+        (16, 14, "sxexcxrxext zoo.txt", false, 0),
     ]
     .map(|(i, p, n, d, f)| {
         let e = entry(i, p, n, d);
@@ -2030,54 +2054,33 @@ fn hidden_folders_are_listed_but_not_what_is_inside() {
     });
     let dir = TempDir::new();
     let st = build(&dir, 1, collect(entries), &Rules::new("E:", &Exclusions::default(), &[], &[]));
-    let search = |text: &str, dirs: Vec<u32>, hidden: Hidden, last: bool| {
-        let opts = SearchOptions { hidden, hidden_last: last, loose: last, ..Default::default() };
+    let search = |text: &str, dirs: Vec<u32>, hidden: Hidden| {
+        let opts = SearchOptions { hidden, fuzzy: false, ..Default::default() };
         let targets = [Target { slot: 0, state: &st, dirs, near: None }];
         let found = run(&targets, &query(text), &opts, &CancelToken::never());
         let mut names = paths(&st, &found.hits);
         names.sort();
-        (names, found.hidden, found.loose)
+        (names, found.has_hidden)
     };
     let all = || vec![0];
     let (folder, inside, note) =
         (r"\secret stuff", r"\secret stuff\inner\secret plan.txt", r"\secret note.txt");
     let v = |x: &[&str]| x.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    assert_eq!(search("secret", all(), Hidden::Folders, true), (v(&[folder]), false, false));
-    assert_eq!(search("plan", all(), Hidden::Folders, true).0, v(&[r"\open\plan b.txt"]));
-    // Nothing else matches: the hidden ones, and before similar names.
-    assert_eq!(search("secret plan", all(), Hidden::Folders, true), (v(&[inside]), true, false));
-    assert_eq!(search("secret plan", all(), Hidden::Folders, false), (v(&[]), false, false));
-    assert_eq!(search("secret", all(), Hidden::All, false).0.len(), 3);
-    assert_eq!(search("hidden: secret", all(), Hidden::Folders, true).0, v(&[note, folder, inside]));
-    assert_eq!(search("hidden: open", all(), Hidden::Folders, false).0, v(&[]));
+    assert_eq!(search("secret", all(), Hidden::None), (v(&[]), true));
+    assert_eq!(search("plan", all(), Hidden::None), (v(&[r"\open\plan b.txt"]), true));
+    assert_eq!(search("open", all(), Hidden::None), (v(&[r"\open"]), false));
+    let shown = search("secret", all(), Hidden::All);
+    assert_eq!((shown.0.len(), shown.1), (3, true), "still reported once they are shown");
+    assert!(!search("open", all(), Hidden::All).1);
+    assert_eq!(search("hidden: secret", all(), Hidden::None).0, v(&[note, folder, inside]));
+    assert_eq!(search("hidden: open", all(), Hidden::None).0, v(&[]));
     // Inside the folder it is an ordinary search.
     let below = st.lookup(&st.base.view(), &[b"secret stuff".to_vec()]).unwrap();
-    assert_eq!(search("plan", vec![below], Hidden::Folders, false).0, v(&[inside]));
-}
-
-#[test]
-fn an_abbreviation_does_not_keep_a_hidden_file_from_being_found() {
-    const HIDE: u8 = search_core::flags::HIDDEN;
-    let entries = [
-        (10, ROOT, "vault", true, HIDE),
-        (11, 10, "zebra.txt", false, 0),
-        (12, ROOT, "zoo entry before the rain again.txt", false, 0),
-    ]
-    .map(|(i, p, n, d, f)| {
-        let e = entry(i, p, n, d);
-        OwnedEntry { flags: e.flags | f, ..e }
-    });
-    let dir = TempDir::new();
-    let st = build(&dir, 1, collect(entries), &Rules::new("E:", &Exclusions::default(), &[], &[]));
-    let search = |last: bool| {
-        let opts = SearchOptions { hidden: Hidden::Folders, hidden_last: last, ..Default::default() };
-        let targets = [Target { slot: 0, state: &st, dirs: vec![0], near: None }];
-        let found = run(&targets, &query("zebra"), &opts, &CancelToken::never());
-        (paths(&st, &found.hits), paths(&st, &found.aside), found.hidden)
-    };
-    let short = vec![r"\zoo entry before the rain again.txt".to_string()];
-    assert_eq!(search(true), (short.clone(), vec![r"\vault\zebra.txt".to_string()], false));
-    assert_eq!(search(false), (short, vec![], false));
+    assert_eq!(search("plan", vec![below], Hidden::None), (v(&[inside]), false));
+    // An abbreviation of a hidden name is not worth a word.
+    let opts = SearchOptions { hidden: Hidden::None, ..Default::default() };
+    let targets = [Target { slot: 0, state: &st, dirs: all(), near: None }];
+    assert!(!run(&targets, &query("sctnt"), &opts, &CancelToken::never()).has_hidden);
 }
 
 #[test]
@@ -2261,6 +2264,201 @@ fn folders_are_closed_by_name_and_by_evidence() {
 }
 
 #[test]
+fn folders_of_more_languages_are_closed() {
+    let hash = "0123456789abcdef0123456789ABCDEF01234567";
+    // Closed by their name alone.
+    let names = [
+        ".svelte-kit",
+        ".angular",
+        ".turbo",
+        ".vite",
+        ".expo",
+        ".yarn",
+        ".nyc_output",
+        ".sass-cache",
+        ".phpunit.cache",
+        ".hypothesis",
+        ".eggs",
+        "__pypackages__",
+        ".ipynb_checkpoints",
+        ".cxx",
+        ".externalNativeBuild",
+        "CMakeFiles",
+        ".stack-work",
+        "dist-newstyle",
+        ".zig-cache",
+        "zig-cache",
+        ".bundle",
+        ".serverless",
+        ".aws-sam",
+        ".docusaurus",
+        "mine.Egg-Info",
+        ".venv",
+        ".M2",
+        "elm-stuff",
+        "bazel-out",
+        "cmake-build-debug",
+        "DerivedData",
+        "zig-out",
+        ".godot",
+    ];
+    // Closed by the file beside them.
+    let beside: &[(&str, &[&str])] = &[
+        ("package.json", &["dist", "out", "coverage"]),
+        ("setup.py", &["build", "dist"]),
+        ("setup.cfg", &["build", "dist"]),
+        ("pyproject.toml", &["build", "dist"]),
+        ("build.sbt", &["target"]),
+        ("App.vcxproj", &["Debug", "Release", "x64", "ipch"]),
+        ("App.sln", &["Debug", "Release"]),
+        ("Game.uproject", &["Intermediate", "Binaries", "DerivedDataCache"]),
+        ("mix.exs", &["_build", "deps"]),
+        ("dune-project", &["_build"]),
+        ("rebar.config", &["_build"]),
+        ("project.clj", &["target"]),
+        (".classpath", &["bin"]),
+        ("app.iml", &["out"]),
+        ("tool.cabal", &["dist"]),
+        ("meson.build", &["build", "builddir"]),
+        ("Gemfile", &["tmp"]),
+        ("Package.swift", &[".build"]),
+        ("Podfile", &["Pods"]),
+        ("App.dproj", &["Win32", "Win64", "Debug"]),
+        ("hardhat.config.ts", &["artifacts", "cache"]),
+        ("foundry.toml", &["out", "cache"]),
+        ("Assembly-CSharp.csproj", &["Library", "Temp", "Logs", "obj"]),
+        ("_config.yml", &["_site", "public"]),
+        ("renv.lock", &["renv"]),
+        ("spago.yaml", &["output"]),
+        ("app.csproj", &["TestResults"]),
+    ];
+    // Closed by a compiled template in them.
+    let templates = [
+        format!(r"laravel\views\{hash}.php"),
+        format!(r"twig\3f\{}.php", &hash[..32]),
+        format!(r"smarty\templates_c\{hash}_0.file_index.tpl.php"),
+    ];
+    let mut paths: Vec<String> = names.iter().map(|n| format!(r"by\{n}\x.txt")).collect();
+    for (k, (file, folders)) in beside.iter().enumerate() {
+        paths.push(format!(r"p{k}\{file}"));
+        paths.extend(folders.iter().map(|f| format!(r"p{k}\{f}\x.txt")));
+    }
+    for t in &templates {
+        paths.push(t.clone());
+        paths.push(format!(r"{}\other.php", t.rsplit_once('\\').unwrap().0));
+    }
+    // The user's own folders: the same names without their evidence, and names that only look alike.
+    let own = texts(&[
+        r"mine\dist\x.txt",
+        r"mine\out\x.txt",
+        r"mine\coverage\x.txt",
+        r"mine\build\x.txt",
+        r"mine\deps\x.txt",
+        r"mine\_build\x.txt",
+        r"mine\var\x.txt",
+        r"mine\egg-info\x.txt",
+        r"mine\class\x.txt",
+        r"mine\x.o\x.txt",
+        r"mine\public\x.txt",
+        r"mine\Library\x.txt",
+        r"mine\cache\x.txt",
+        r"mine\output\x.txt",
+        r"mine\tmp\x.txt",
+        r"mine\Pods\x.txt",
+        r"insource\CMakeCache.txt",
+        r"insource\main.cpp",
+        r"cs\App.csproj",
+        r"cs\Library\Book.cs",
+        r"cpp\App.sln",
+        r"cpp\Win32\main.c",
+        r"Music\Release\song.mp3",
+        r"electron\package.json",
+        r"electron\build\icon.ico",
+        r"php\composer.json",
+        r"php\var\data.db",
+        r"php\report.php",
+        r"views\0123456789abcdef.php",
+        r"views\0123456789abcdef0123456789abcde.php",
+        r"views\0123456789abcdef0123456789abcdefg.php",
+        r"views\page_0123456789abcdef0123456789abcdef.php",
+        r"views\0123456789abcdef0123456789abcdef.txt",
+    ]);
+    paths.extend(own.clone());
+    let got = kept_of(&paths, &smart_rules(&[]));
+    for path in &own {
+        assert!(has(&got, path), "{path}: {got:?}");
+    }
+    for path in paths.iter().filter(|p| !own.contains(p)) {
+        let (folder, file) = path.rsplit_once('\\').unwrap();
+        // The evidence beside folders stays; what is in the closed ones goes.
+        let evidence = beside.iter().any(|b| b.0 == file);
+        assert_eq!(has(&got, path), evidence, "{path}");
+        assert!(has(&got, folder), "{folder} is found");
+    }
+}
+
+#[test]
+fn compiled_files_are_left_out_everywhere() {
+    let compiled = [
+        "a.pyc",
+        "a.PYO",
+        "A.class",
+        "a.rlib",
+        "a.rmeta",
+        "a.ilk",
+        "a.tlog",
+        "a.pch",
+        "a.ipch",
+        "a.gch",
+        "a.beam",
+        "a.o",
+        "a.iobj",
+        "a.gcda",
+        "a.hi",
+        "a.cmo",
+        "a.swiftmodule",
+        "a.elc",
+        "a.dcu",
+        "a.tsbuildinfo",
+    ];
+    let users = [
+        "a.obj", "a.lib", "a.pdb", "a.d", "a.a", "a.bin", "a.dat", "a.map", "a.py", "a.mod", "a.cmx",
+        "class", ".o", "o",
+    ];
+    let mut paths = Vec::new();
+    for folder in ["work", "kept"] {
+        paths.extend(compiled.iter().chain(&users).map(|f| format!(r"{folder}\{f}")));
+    }
+    paths.push("root.pyc".into());
+    let got = kept_of(&paths, &smart_rules(&[r"E:\kept"]));
+    for folder in ["work", "kept"] {
+        for f in compiled {
+            assert!(!has(&got, &format!(r"{folder}\{f}")), "{folder} {f}");
+        }
+        for f in users {
+            assert!(has(&got, &format!(r"{folder}\{f}")), "{folder} {f}");
+        }
+    }
+    assert!(!has(&got, "root.pyc"));
+    let off = Exclusions { smart: false, ..Default::default() };
+    let off = Rules::new("E:", &off, &[], &[]);
+    assert_eq!(kept_of(&paths, &off).len(), tree(&paths).len());
+
+    // Live changes: one that appears, and renames from and to such a name.
+    let dir = TempDir::new();
+    let mut st = build(&dir, 1, collect([entry(10, ROOT, "m.py", false)]), &smart_rules(&[]));
+    let mut apply = |e: OwnedEntry| {
+        st.apply(Change::Upsert(e), &mut Vec::new());
+        state_paths(&st)
+    };
+    let only = |name: &str| BTreeSet::from([format!("\\{name}")]);
+    assert_eq!(apply(entry(11, ROOT, "m.pyc", false)), only("m.py"));
+    assert_eq!(apply(entry(10, ROOT, "m.o", false)), BTreeSet::new());
+    assert_eq!(apply(entry(10, ROOT, "m.c", false)), only("m.c"));
+    assert_eq!(apply(entry(11, ROOT, "n.py", false)).len(), 2);
+}
+
+#[test]
 fn program_packages_lose_their_run_time_files_and_nothing_else() {
     let mut paths = program("tool", PACKAGE_MIN_RUNTIME);
     paths.extend(texts(&[
@@ -2331,7 +2529,7 @@ fn closed_folders_follow_live_changes() {
     let list = [
         entry(10, ROOT, "p", true),
         entry(11, 10, "target", true),
-        entry(12, 11, "x.o", false),
+        entry(12, 11, "x.obj", false),
         entry(13, 10, "data", true),
         entry(14, 13, "a.txt", false),
         entry(15, 10, "src", true),
@@ -2343,7 +2541,7 @@ fn closed_folders_follow_live_changes() {
         st.apply(Change::Upsert(e), &mut new);
         new.len()
     };
-    let open = set(&[r"\p", r"\p\data", r"\p\data\a.txt", r"\p\src", r"\p\target", r"\p\target\x.o"]);
+    let open = set(&[r"\p", r"\p\data", r"\p\data\a.txt", r"\p\src", r"\p\target", r"\p\target\x.obj"]);
     assert_eq!(state_paths(&st), open, "no evidence yet");
 
     // The evidence appears.
@@ -2415,8 +2613,23 @@ fn a_package_stays_one_through_changes_and_compaction() {
 }
 
 /// Random drives with the names that the rules care about.
-const SMART_DIRS: [&str; 9] = ["a", "b", "target", "bin", "build", "node_modules", "vendor", "kept", "env"];
-const SMART_FILES: [&str; 9] = [
+const SMART_DIRS: [&str; 14] = [
+    "a",
+    "b",
+    "target",
+    "bin",
+    "build",
+    "node_modules",
+    "vendor",
+    "kept",
+    "env",
+    "dist",
+    "out",
+    "Release",
+    "x.egg-info",
+    ".turbo",
+];
+const SMART_FILES: [&str; 17] = [
     "report.txt",
     "Cargo.toml",
     "App.csproj",
@@ -2426,6 +2639,14 @@ const SMART_FILES: [&str; 9] = [
     "CACHEDIR.TAG",
     "app.exe",
     "lib.dll",
+    "package.json",
+    "setup.py",
+    "App.sln",
+    "report.php",
+    "0123456789abcdef0123456789abcdef.php",
+    "m.pyc",
+    "x.o",
+    "A.class",
 ];
 
 fn smart_mutate(drive: &mut Drive, r: &mut Rng) {
@@ -2563,7 +2784,8 @@ fn expected(entries: &[OwnedEntry], keep: &[Vec<u8>]) -> BTreeSet<String> {
             let n = name(e);
             let full = format!("{path}\\{n}");
             if e.flags & flags::DIR == 0 {
-                if !(package && smart::is_runtime_file(n.as_bytes())) {
+                let runtime = package && smart::is_runtime_file(n.as_bytes());
+                if !(runtime || smart::is_compiled_file(n.as_bytes())) {
                     out.insert(full);
                 }
                 continue;

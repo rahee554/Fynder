@@ -6,18 +6,22 @@ use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use windows_platform::input::window;
-use windows_platform::shell::actions::{execute, Action};
+use windows_platform::shell::actions::{copy_text, execute, Action};
+use windows_platform::shell::batch;
 use windows_platform::shell::context_menu::{self, MenuOutcome};
 use windows_platform::shell::pick;
 
+use super::export::{self, Format};
+use super::names::{self, stem_end, How};
 use super::{query, Deep};
 use crate::app::{on_ui, App};
 use crate::exec::{self, Context, Open};
 use crate::item::Item;
 use crate::ticks::let_go;
-use crate::transfer::{self, targets, CHOOSE};
-use crate::{format, Modifiers, Prompt};
+use crate::transfer::{self, targets, What, CHOOSE};
+use crate::{format, Modifiers, NameRow, Prompt};
 
 /// Opening more than this asks first.
 const ASK_ABOVE: usize = 10;
@@ -26,6 +30,7 @@ const TAG_MAX: usize = 1_000;
 /// Tags in the list to choose from; the others are typed, `tag:name`.
 const TAG_ROWS: usize = 14;
 const ANY_TAG: &str = "Any tag";
+const EXPORTS: [&str; 3] = ["Save as a CSV file…", "Save the paths as text…", "Copy as a table"];
 const OPEN_MAX: usize = 100;
 const ACT_MAX: usize = 10_000;
 /// Items the Windows menu is asked for at most.
@@ -35,6 +40,8 @@ pub enum Ask {
     Open(Vec<Item>, Open),
     Delete(Vec<Item>),
     Rename(Box<Item>),
+    /// Take back the last thing done, by its number.
+    Undo(u64),
     /// Copy or move (true) to this folder.
     Transfer(Vec<Item>, bool, PathBuf),
     /// Give tags. The names are those that all of the items have now.
@@ -44,12 +51,14 @@ pub enum Ask {
     Forget(String),
 }
 
-/// `report.final.pdf` selects `report.final`; folders and dot files select everything.
-fn stem_end(name: &str, is_dir: bool) -> usize {
-    match name.rfind('.') {
-        Some(i) if i > 0 && !is_dir => i,
-        _ => name.len(),
-    }
+/// The window that renames several items.
+pub struct Names {
+    items: Vec<Item>,
+    /// The new names, in the order of `items`. Empty while they can not be used.
+    new: Vec<String>,
+    /// They are being renamed: nothing may change until that is done.
+    running: bool,
+    number: u64,
 }
 
 impl Deep {
@@ -134,13 +143,42 @@ impl Deep {
             "cut" => Action::CutFiles,
             "copy-path" => Action::CopyPath,
             "rename" => {
+                if self.rows.selection.borrow().count() > 1 {
+                    return self.start_names(row);
+                }
                 if let Some(item) = self.one(row) {
                     self.start_rename(item);
                 }
                 return;
             }
+            "hidden" => {
+                {
+                    let mut s = self.state.borrow_mut();
+                    // Hidden files are never brought to a folder.
+                    if s.gather.is_some() {
+                        return;
+                    }
+                    s.hidden = !s.hidden;
+                }
+                return self.submit(true);
+            }
+            "gather" => {
+                let folder = self.state.borrow().gather.clone();
+                return folder.into_iter().for_each(|dir| self.start_transfer(true, dir));
+            }
+            "gather-stop" => {
+                self.state.borrow_mut().gather = None;
+                self.show_gather();
+                return self.submit(false);
+            }
             "delete" => return self.start_delete(row),
             "tag" => return self.start_tags(row),
+            "undo" => return self.start_undo(),
+            "basket" => return self.change_basket(row),
+            "basket-show" => {
+                let on = self.state.borrow().basket;
+                return self.show_basket(!on);
+            }
             _ => return,
         };
         let Some(items) = self.gather(row, ACT_MAX) else { return };
@@ -193,6 +231,8 @@ impl Deep {
             let tag = self.state.borrow().tag.clone();
             let on = tag.map_or(Some(0), |tag| names.iter().position(|n| *n == tag));
             (names, on)
+        } else if id == "export" {
+            (EXPORTS.map(str::to_string).to_vec(), None)
         } else {
             let known = self.core.with_history(|h| h.destinations.clone());
             if known.is_empty() {
@@ -214,6 +254,7 @@ impl Deep {
                 self.show_tags();
                 self.submit(false);
             }
+            "export" => self.export([Format::Csv, Format::Paths, Format::Table][index.min(2)]),
             _ if entry == CHOOSE => self.choose_folder(id == "move-to"),
             _ => self.start_transfer(id == "move-to", entry.into()),
         }
@@ -299,6 +340,219 @@ impl Deep {
         self.ask(prompt, &name, end, Ask::Rename(Box::new(item)));
     }
 
+    // ---- renaming several ---------------------------------------------------------------------
+
+    fn start_names(&self, row: usize) {
+        let Some(items) = self.gather(row, names::MAX) else { return };
+        self.window.set_names_title(format!("Rename {}", transfer::title(&items)).into());
+        static NUMBER: AtomicU64 = AtomicU64::new(0);
+        let number = NUMBER.fetch_add(1, Relaxed);
+        self.state.borrow_mut().names = Some(Names { items, new: Vec::new(), running: false, number });
+        self.window.invoke_open_names();
+    }
+
+    pub(super) fn names_edited(&self, mode: i32, first: &str, second: &str, case: i32) {
+        let mut s = self.state.borrow_mut();
+        let Some(n) = s.names.as_mut().filter(|n| !n.running) else { return };
+        let start = second.trim().parse::<usize>();
+        let how = match mode {
+            0 => How::Replace { find: first.into(), with: second.into() },
+            1 => How::Number { name: first.into(), start: start.clone().unwrap_or(1) },
+            _ => How::Case(case),
+        };
+        let old: Vec<names::Old> = n
+            .items
+            .iter()
+            .map(|i| names::Old { folder: &i.detail, name: &i.name, is_dir: i.is_dir() })
+            .collect();
+        // Nothing typed yet: the names as they are.
+        let idle = matches!(&how, How::Number { name, .. } if name.trim().is_empty());
+        let how = if idle { How::Replace { find: String::new(), with: String::new() } } else { how };
+        let new = names::plan(&old, &how);
+        let rows: Vec<NameRow> = n
+            .items
+            .iter()
+            .zip(&new)
+            .map(|(old, new)| NameRow {
+                old: old.name.as_str().into(),
+                new: new.name.as_str().into(),
+                different: old.name != new.name,
+                problem: new.problem.unwrap_or_default().into(),
+            })
+            .collect();
+        let different = rows.iter().filter(|r| r.different).count();
+        let bad = new.iter().filter(|n| n.problem.is_some()).count();
+        let no_number = mode == 1 && !idle && start.is_err();
+        let summary = if no_number {
+            "Type a whole number to start with".to_string()
+        } else if bad > 0 {
+            format!("{} can not be used", format::plural(bad, "name", "names"))
+        } else if different == 0 {
+            "No name changes yet. Extensions always stay.".into()
+        } else {
+            format!("{} of {} change", format::count(different), format::count(rows.len()))
+        };
+        let ready = different > 0 && bad == 0 && !no_number;
+        n.new = if ready { new.into_iter().map(|n| n.name).collect() } else { Vec::new() };
+        drop(s);
+        self.window.set_names(ModelRc::new(VecModel::from(rows)));
+        self.window.set_names_summary(summary.into());
+        self.window.set_names_problem(bad > 0 || no_number);
+        self.window.set_names_ready(ready);
+    }
+
+    pub(super) fn names_accepted(&self) {
+        let (todo, number) = {
+            let mut s = self.state.borrow_mut();
+            let Some(n) = s.names.as_mut().filter(|n| !n.running && !n.new.is_empty()) else { return };
+            n.running = true;
+            let target = |i: &Item| i.target().unwrap_or_else(|| PathBuf::new().into());
+            (n.items.iter().map(target).zip(n.new.iter().cloned()).collect::<Vec<_>>(), n.number)
+        };
+        self.window.set_names_ready(false);
+        self.window.set_names_summary("Renaming…".into());
+        let core = self.core.clone();
+        self.core.run_user_job("rename many", move || {
+            let (result, done) = batch::rename_many(&todo);
+            let some = done.len();
+            transfer::remember(&core, What::Rename, done);
+            on_ui(move |app| {
+                // Another window for other items may be open by now.
+                let same = |d: &Rc<Deep>| d.state.borrow().names.as_ref().is_some_and(|n| n.number == number);
+                let window = app.deep_ui().filter(same);
+                match (result, window) {
+                    (Ok(()), Some(d)) => d.close_names(),
+                    (Ok(()), None) => {}
+                    // Nothing changed: stay, so that it can be corrected.
+                    (Err(e), Some(d)) if some == 0 => {
+                        if let Some(n) = &mut d.state.borrow_mut().names {
+                            n.running = false;
+                        }
+                        // With what was typed in the meantime.
+                        d.window.invoke_renew_names();
+                        d.window.set_names_summary(e.to_string().into());
+                        d.window.set_names_problem(true);
+                    }
+                    (Err(e), window) => {
+                        if let Some(d) = window {
+                            d.close_names();
+                        }
+                        let what = match some {
+                            0 => "Nothing was renamed".to_string(),
+                            n => format!(
+                                "{} renamed, then it stopped",
+                                format::plural(n, "item was", "items were")
+                            ),
+                        };
+                        app.core.tell(&what, &e.to_string());
+                    }
+                }
+                if let Some(d) = app.deep_ui() {
+                    d.index_changed();
+                }
+            });
+        });
+    }
+
+    pub(super) fn close_names(&self) {
+        self.window.invoke_close_names();
+        self.names_cancelled();
+    }
+
+    pub(super) fn names_cancelled(&self) {
+        self.state.borrow_mut().names = None;
+        self.window.set_names(Default::default());
+    }
+
+    // ---- taking back, the basket, the list as a file --------------------------------------------
+
+    fn start_undo(&self) {
+        let Some((number, title, detail)) = transfer::last_done(&self.core) else {
+            return self.warn("Nothing to take back", "Copies, moves and new names can be taken back.");
+        };
+        let prompt = Prompt {
+            title: title.into(),
+            detail: detail.into(),
+            confirm: "Undo".into(),
+            ..Default::default()
+        };
+        self.ask(prompt, "", 0, Ask::Undo(number));
+    }
+
+    /// Puts the selection in the basket, or takes it out if all of it is in there.
+    fn change_basket(&self, row: usize) {
+        let Some(items) = self.gather(row, ACT_MAX) else { return };
+        let items: Vec<_> = items.iter().filter_map(|i| Some((i.id()?, i.path()?.clone()))).collect();
+        if !self.core.change_basket(&items) {
+            return self.warn("The basket is full", "Copy, move or take out something first.");
+        }
+        let on = self.state.borrow().basket;
+        self.show_basket(on);
+    }
+
+    /// `on`: only what is in the basket.
+    pub(super) fn show_basket(&self, on: bool) {
+        let count = self.core.basket_len();
+        let changed = {
+            let mut s = self.state.borrow_mut();
+            let on = on && count > 0;
+            // What is taken out disappears from the list.
+            let changed = s.basket != on || on;
+            s.basket = on;
+            changed
+        };
+        self.window.set_basket_count(i32::try_from(count).unwrap_or(i32::MAX));
+        self.window.set_basket_on(on && count > 0);
+        if changed {
+            self.submit(false);
+        }
+    }
+
+    /// The selected rows, or all of them if nothing is selected.
+    fn export(self: &Rc<Self>, how: Format) {
+        let hits = self.rows.hits();
+        let rows: Vec<_> = {
+            let selection = self.rows.selection.borrow();
+            match selection.count() {
+                0 => hits.to_vec(),
+                _ => selection.iter().filter_map(|i| hits.get(i).copied()).collect(),
+            }
+        };
+        if how == Format::Table && rows.len() > export::TABLE_MAX {
+            let detail = format!(
+                "Up to {} rows can be copied. Save them as a file.",
+                format::count(export::TABLE_MAX)
+            );
+            return self.warn("Too many rows to copy", &detail);
+        }
+        let owner = self.hwnd();
+        let core = self.core.clone();
+        self.core.run_user_job("export", move || {
+            if how == Format::Table {
+                let (text, count) = export::text(&core, &rows, how);
+                return match copy_text(&text, 0) {
+                    Ok(()) => said(format!("{} copied", format::plural(count, "row", "rows"))),
+                    Err(e) => core.tell("Copying did not work", &e.to_string()),
+                };
+            }
+            let kind = if how == Format::Csv { ("CSV table", "csv") } else { ("Text", "txt") };
+            let path = match pick::save_file(owner, "Fynder results", kind) {
+                Ok(Some(path)) => path,
+                Ok(None) => return,
+                Err(e) => return core.tell("The file could not be chosen", &e.message()),
+            };
+            match export::write(&core, &rows, how, &path) {
+                Ok(count) => said(format!("{} saved", format::plural(count, "row", "rows"))),
+                Err(e) => core.tell("The list could not be saved", &e.to_string()),
+            }
+            on_ui(move |app| {
+                if app.deep_ui().is_some_and(|d| d.is_open()) {
+                    window::activate(owner);
+                }
+            });
+        });
+    }
+
     pub(super) fn start_save(&self) {
         let text = self.window.get_query();
         if text.trim().is_empty() {
@@ -366,6 +620,10 @@ impl Deep {
                 });
             }
             Ask::Rename(item) => self.finish_rename(item, text),
+            Ask::Undo(number) => {
+                self.window.invoke_close_prompt();
+                transfer::undo(&self.core, number);
+            }
             Ask::Transfer(items, moving, dir) => {
                 self.window.invoke_close_prompt();
                 self.transfer(items, moving, dir);
@@ -402,7 +660,7 @@ impl Deep {
         let new_name = new_name.to_string();
         let core = self.core.clone();
         self.core.run_user_job("rename", move || {
-            let result = execute(&Action::Rename { new_name }, &[target], 0).map_err(|e| e.to_string());
+            let result = transfer::rename(&core, target, new_name).map_err(|e| e.to_string());
             on_ui(move |app| {
                 // The window can be gone by now; a failure still has to be told.
                 let Some(d) = app.deep_ui() else {
@@ -413,7 +671,7 @@ impl Deep {
                 };
                 let current = d.state.borrow().ask_number == number && d.window.get_prompt_open();
                 match result {
-                    Ok(_) => {
+                    Ok(()) => {
                         if current {
                             d.window.invoke_close_prompt();
                         }
@@ -510,6 +768,15 @@ impl Deep {
             });
         });
     }
+}
+
+/// Shown at the top right of the open window until the next result list.
+fn said(text: String) {
+    on_ui(move |app| {
+        if let Some(d) = app.deep_ui() {
+            d.window.set_summary(text.into());
+        }
+    });
 }
 
 #[cfg(test)]

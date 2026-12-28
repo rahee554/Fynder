@@ -3,6 +3,7 @@
 //! Call order for the app: [`instance::acquire`] first, then [`start`]. There is no mouse gesture
 //! (double-click/middle-click menu); it is deliberately left out.
 
+pub mod glass;
 mod hook;
 pub mod hotkey;
 pub mod instance;

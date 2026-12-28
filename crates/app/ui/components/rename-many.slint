@@ -1,0 +1,264 @@
+import { Theme } from "../theme.slint";
+import { NameRow, IconName } from "../types.slint";
+import { Icon } from "icon.slint";
+import { Label, Edge, ScrollBar } from "basics.slint";
+import { Button, Segmented, TextField } from "controls.slint";
+import { Nav } from "query.slint";
+
+/// New names for several items at once, with every old and new name before anything happens. Takes all mouse
+/// and keyboard input while it is open.
+export component RenameMany inherits Rectangle {
+    /// `Rename 12 items`
+    in property <string> title;
+    in property <[NameRow]> rows;
+    /// `10 new names, 2 stay as they are`, or what is wrong.
+    in property <string> summary;
+    in property <bool> problem;
+    /// There is something to rename and nothing is wrong.
+    in property <bool> ready;
+    out property <bool> open;
+    /// 0: replace text, 1: number, 2: letter case
+    out property <int> mode;
+    /// The text to find or the new name, and what to put there or the first number.
+    callback edited(mode: int, first: string, second: string, case: int);
+    callback accepted();
+    callback cancelled();
+
+    property <int> letters;
+    property <int> top;
+    property <length> row-h: Theme.row-table;
+    property <int> page: max(1, floor(grid.height / row-h));
+    property <int> first: clamp(top, 0, max(0, rows.length - page));
+
+    public function show() {
+        find.text = "";
+        with.text = "";
+        name.text = "";
+        start.text = "1";
+        root.mode = 0;
+        root.letters = 0;
+        root.top = 0;
+        root.open = true;
+        find.focus();
+        root.changed-how();
+    }
+    public function hide() { root.open = false; }
+    /// Asks for the new names again.
+    public function renew() { root.changed-how(); }
+
+    function changed-how() {
+        root.edited(root.mode, root.mode == 0 ? find.text : name.text, root.mode == 0 ? with.text : start.text, root.letters);
+    }
+    function choose-mode(i: int) {
+        root.mode = i;
+        root.changed-how();
+    }
+    function accept-now() { if (root.ready) { root.accepted(); } }
+    /// Tab order: how, the one or two fields, the buttons.
+    function stop() -> int {
+        if (modes.has-focus) { return 0; }
+        if (find.has-focus || name.has-focus || cases.has-focus) { return 1; }
+        if (with.has-focus || start.has-focus) { return 2; }
+        if (confirm.has-focus) { return 3; }
+        4
+    }
+    function go(to: int, back: bool) {
+        if (to == 0) { modes.focus(); }
+        else if (to == 1) { if (root.mode == 0) { find.focus(); find.select(0, 1000000); } else if (root.mode == 1) { name.focus(); name.select(0, 1000000); } else { cases.focus(); } }
+        else if (to == 2) { if (root.mode == 0) { with.focus(); with.select(0, 1000000); } else if (root.mode == 1) { start.focus(); start.select(0, 1000000); } else { root.go-button(back); } }
+        else { root.go-button(false); if (to == 4 || !root.ready) { cancel.focus(); } }
+    }
+    function go-button(back: bool) {
+        if (back) { cases.focus(); } else if (root.ready) { confirm.focus(); } else { cancel.focus(); }
+    }
+    function move-focus(back: bool) {
+        if (back && root.stop() == 4 && !root.ready) { root.go(2, true); }
+        else { root.go(mod(root.stop() + (back ? 4 : 1), 5), back); }
+    }
+
+    visible: root.open;
+    background: Theme.dark ? #000000a0 : #1a1e2466;
+    accessible-role: groupbox;
+    accessible-label: root.title;
+    TouchArea { scroll-event(e) => { accept } }
+    FocusScope {
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        capture-key-pressed(e) => {
+            if (e.text == Key.Escape) { root.cancelled(); return accept; }
+            if (e.text == Key.Tab || e.text == Key.Backtab) { root.move-focus(e.text == Key.Backtab || e.modifiers.shift); return accept; }
+            if (e.text == Key.PageUp || e.text == Key.PageDown
+                || ((e.text == Key.UpArrow || e.text == Key.DownArrow) && !modes.has-focus && !cases.has-focus)) {
+                root.top = clamp(root.first + Nav.step(e, root.page), 0, max(0, rows.length - root.page));
+                return accept;
+            }
+            reject
+        }
+        // Whatever the focused control did not use must not reach the window below.
+        key-pressed(e) => {
+            if (e.text == Key.Return) { root.accept-now(); }
+            accept
+        }
+        panel := Rectangle {
+            width: min(680px * Theme.font-scale, parent.width - 24px);
+            height: min(540px * Theme.font-scale, parent.height - 16px);
+            background: Theme.raised;
+            border-radius: Theme.r-panel;
+            border-width: 1px;
+            border-color: Theme.outline;
+            property <length> pad: 16px;
+            property <length> line: 32px * Theme.font-scale;
+            Label {
+                x: panel.pad;
+                y: 12px;
+                width: parent.width - 2 * panel.pad;
+                height: 22px * Theme.font-scale;
+                text: root.title;
+                font-size: 16px * Theme.font-scale;
+                font-weight: 600;
+                overflow: elide;
+            }
+            modes := Segmented {
+                x: panel.pad;
+                y: 12px + 30px * Theme.font-scale;
+                width: self.preferred-width;
+                height: panel.line;
+                label: "How to rename";
+                options: ["Replace text", "Number", "Letter case"];
+                current: root.mode;
+                chosen(i) => { root.choose-mode(i); }
+            }
+            fields := Rectangle {
+                x: panel.pad;
+                y: modes.y + panel.line + 8px;
+                width: parent.width - 2 * panel.pad;
+                height: panel.line;
+                find := TextField {
+                    x: 0;
+                    width: (parent.width - 8px) / 2;
+                    visible: root.mode == 0;
+                    label: "Text to find";
+                    placeholder: "Text to find";
+                    edited(t) => { root.changed-how(); }
+                    accepted(t) => { root.accept-now(); }
+                }
+                with := TextField {
+                    x: find.width + 8px;
+                    width: find.width;
+                    visible: root.mode == 0;
+                    label: "Replace with";
+                    placeholder: "Replace with (empty: take it out)";
+                    edited(t) => { root.changed-how(); }
+                    accepted(t) => { root.accept-now(); }
+                }
+                name := TextField {
+                    x: 0;
+                    width: parent.width - start.width - 8px;
+                    visible: root.mode == 1;
+                    label: "New name, ### stands for 001";
+                    placeholder: "New name, ### stands for 001";
+                    edited(t) => { root.changed-how(); }
+                    accepted(t) => { root.accept-now(); }
+                }
+                start := TextField {
+                    x: parent.width - self.width;
+                    width: 110px * Theme.font-scale;
+                    visible: root.mode == 1;
+                    label: "First number";
+                    placeholder: "First number";
+                    edited(t) => { root.changed-how(); }
+                    accepted(t) => { root.accept-now(); }
+                }
+                cases := Segmented {
+                    x: 0;
+                    width: self.preferred-width;
+                    height: parent.height;
+                    visible: root.mode == 2;
+                    label: "Letter case";
+                    options: ["lower case", "UPPER CASE", "Every Word"];
+                    current: root.letters;
+                    chosen(i) => { root.letters = i; root.changed-how(); }
+                }
+            }
+            grid := Rectangle {
+                x: 0;
+                y: fields.y + panel.line + 10px;
+                width: parent.width;
+                height: max(0px, foot.y - self.y - 8px);
+                clip: true;
+                accessible-role: list;
+                accessible-label: "Old and new names";
+                Edge { y: 0; }
+                Edge { y: parent.height - 1px; }
+                TouchArea {
+                    scroll-event(e) => {
+                        if (e.delta-y != 0) {
+                            root.top = clamp(root.first + (e.delta-y < 0 ? 3 : -3), 0, max(0, rows.length - root.page));
+                        }
+                        accept
+                    }
+                }
+                for slot in min(root.rows.length, root.page): Rectangle {
+                    property <NameRow> item: root.rows[root.first + slot];
+                    property <length> half: (parent.width - 2 * panel.pad - 24px) / 2;
+                    x: 0;
+                    y: slot * root.row-h;
+                    height: root.row-h;
+                    accessible-role: list-item;
+                    accessible-label: item.problem != "" ? item.old + ": " + item.problem : item.different ? item.old + " becomes " + item.new : item.old + " stays";
+                    Label {
+                        x: panel.pad;
+                        width: half - 8px;
+                        text: item.old;
+                        color: item.different ? Theme.text : Theme.text-dim;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+                    if item.different || item.problem != "": Icon {
+                        x: panel.pad + half;
+                        name: item.problem != "" ? IconName.warning : IconName.chevron-right;
+                        size: 13px;
+                        color: item.problem != "" ? Theme.warning : Theme.text-dim;
+                    }
+                    Label {
+                        x: panel.pad + half + 24px;
+                        width: half - 8px;
+                        text: item.problem != "" ? item.problem : item.different ? item.new : "stays";
+                        color: item.problem != "" ? Theme.danger : item.different ? Theme.text : Theme.text-dim;
+                        font-weight: item.different && item.problem == "" ? 600 : 400;
+                        overflow: elide;
+                        accessible-role: none;
+                    }
+                }
+                ScrollBar {
+                    x: parent.width - self.width;
+                    y: 2px;
+                    height: parent.height - 4px;
+                    position: root.first;
+                    page: root.page;
+                    total: rows.length;
+                    moved(p) => { root.top = round(p); }
+                }
+            }
+            foot := Rectangle {
+                x: panel.pad;
+                y: parent.height - self.height - 12px;
+                width: parent.width - 2 * panel.pad;
+                height: panel.line;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label {
+                        text: root.summary;
+                        color: root.problem ? Theme.danger : Theme.text-dim;
+                        font-size: Theme.t-caption;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                        accessible-live-region: polite;
+                    }
+                    confirm := Button { text: "Rename"; primary: root.ready; enabled: root.ready; clicked => { root.accept-now(); } }
+                    cancel := Button { text: "Cancel"; clicked => { root.cancelled(); } }
+                }
+            }
+        }
+    }
+}

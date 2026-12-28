@@ -3,7 +3,7 @@
 export enum IconName {
     none, search, file, folder, app, globe, calculator, terminal, star, clock, gear, keyboard, drive,
     palette, shield, info, warning, close, check, plus, chevron-left, chevron-right, chevron-up,
-    chevron-down, copy, cut, trash, eye, open, pause, play, refresh, save, grip, tag,
+    chevron-down, copy, cut, trash, eye, eye-off, open, pause, play, refresh, save, grip, tag, basket, export,
 }
 
 /// `add`: adds a folder to the favorites.
@@ -87,6 +87,16 @@ export struct Prompt {
     input: bool,
 }
 
+/// An item in the window that renames several.
+export struct NameRow {
+    old: string,
+    new: string,
+    /// The new name is another one.
+    different: bool,
+    /// Why this can not be its name. Empty: fine.
+    problem: string,
+}
+
 // Deep search ---------------------------------------------------------------------------------------
 
 /// `none`: best match first.
@@ -152,12 +162,16 @@ export struct SettingsData {
     /// Folders such as node_modules by name only.
     index-smart: bool,
     // Appearance
-    /// 0: follow Windows, 1: light, 2: dark
+    /// 0: follow Windows, 1: light, 2: dark, 3: Liquid Glass
     theme: int,
     /// 0: the Windows accent, 1..6: `accents` of the settings window
     accent: int,
     /// 0: 90 %, 1: 100 %, 2: 115 %, 3: 130 %
     text-size: int,
+    /// Boxes in front of files before anything is selected.
+    always-checkboxes: bool,
+    /// Every action in the menu of a result, not only the main ones.
+    full-actions: bool,
     // Privacy
     remember-history: bool,
     // About

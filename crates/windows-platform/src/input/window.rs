@@ -8,12 +8,13 @@ use std::time::Duration;
 use windows::core::{w, Result, PCWSTR};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{
-    DwmExtendFrameIntoClientArea, DwmGetColorizationColor, DwmGetWindowAttribute, DwmSetWindowAttribute,
-    DWMWA_BORDER_COLOR, DWMWA_CLOAK, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    DwmExtendFrameIntoClientArea, DwmFlush, DwmGetColorizationColor, DwmGetWindowAttribute,
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CLOAK, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
     DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTONULL,
 };
 use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
 use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
@@ -36,9 +37,10 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumWindows, GetCursorPos, GetForegroundWindow, GetShellWindow, GetWindowLongPtrW,
     GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible,
-    MessageBoxW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_STYLE,
-    HWND_TOPMOST, MB_ICONERROR, MB_OK, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE,
-    WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    MessageBoxW, SetForegroundWindow, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, MB_ICONERROR, MB_OK, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SW_RESTORE, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 use super::hook;
@@ -123,6 +125,17 @@ pub fn monitor_rect_for_cursor() -> Option<Monitor> {
     }
 }
 
+/// The monitor that shows this point, `None` if there is none.
+pub fn monitor_rect_for_point(x: i32, y: i32) -> Option<Monitor> {
+    // SAFETY: plain call; a null handle is not used.
+    let handle = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL) };
+    if handle.is_invalid() {
+        None
+    } else {
+        monitor(handle)
+    }
+}
+
 pub fn monitor_rect_for_window(hwnd: RawHwnd) -> Option<Monitor> {
     // SAFETY: an invalid handle yields the nearest (primary) monitor.
     monitor(unsafe { MonitorFromWindow(raw(hwnd), MONITOR_DEFAULTTONEAREST) })
@@ -204,6 +217,19 @@ pub fn set_no_activate(hwnd: RawHwnd) {
 /// have the focus: restore it elsewhere when hiding.
 pub fn set_cloaked(hwnd: RawHwnd, cloaked: bool) {
     set_attribute(raw(hwnd), DWMWA_CLOAK, i32::from(cloaked));
+}
+
+/// Whether pictures of the screen show the window. Off only for the moment in which Fynder looks at what
+/// is behind it.
+pub fn set_captured(hwnd: RawHwnd, on: bool) {
+    // SAFETY: the window belongs to the caller; an invalid handle only makes the calls fail.
+    unsafe {
+        let _ = SetWindowDisplayAffinity(raw(hwnd), if on { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE });
+        if !on {
+            // It counts from the next picture that Windows puts together.
+            let _ = DwmFlush();
+        }
+    }
 }
 
 /// Takes the foreground for a window of this process, even from the background. Returns whether it

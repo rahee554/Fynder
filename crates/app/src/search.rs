@@ -32,14 +32,16 @@ const PER_SOURCE: usize = 8;
 const MAX_ELSEWHERE: usize = 10;
 /// Headings of what is not quite what was asked for.
 const SIMILAR: &str = "Similar names";
-const HIDDEN: &str = "Found in hidden folders";
-/// Rows of these below other results.
-const MAX_ASIDE: usize = 5;
 const ELSEWHERE: &str = "Everywhere else";
 const WEB: &str = "On the web";
 /// How long the results of this folder wait for those of the other places. Everything in one go looks
 /// calmer, but nobody waits for a sleeping disk.
 const TOGETHER: Duration = Duration::from_millis(40);
+/// How long the first results of the bar wait for Explorer to say which folder it shows. Those of the
+/// launcher do not wait at all.
+const FOLDER_WAIT: Duration = Duration::from_millis(40);
+/// A window that has not answered by then counts as one without a folder.
+const FOLDER_GIVE_UP: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
@@ -62,6 +64,8 @@ pub struct Request {
     pub folder: Option<String>,
     /// Rows that are visible at once.
     pub rows: usize,
+    /// Hidden items as well: Ctrl+H.
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -79,7 +83,14 @@ pub struct Reply {
     /// Why there is nothing, or a remark about the query.
     pub message: Message,
     pub folder: Option<String>,
+    /// False: Explorer has not answered yet, and another reply follows.
+    pub folder_known: bool,
+    /// Hidden items match as well and are not among `items`.
+    pub has_hidden: bool,
 }
+
+/// Items, a remark, and whether hidden items match as well.
+type Outcome = (Vec<Item>, Message, bool);
 
 /// The items so far, while the search goes on in other places.
 type Early<'a> = &'a dyn Fn(Vec<Item>);
@@ -88,6 +99,42 @@ type Early<'a> = &'a dyn Fn(Vec<Item>);
 struct Slot {
     next: Option<(Request, CancelToken)>,
     stop: bool,
+}
+
+/// A question to Explorer that is under way. Kept from one key to the next, so that a window that does
+/// not answer is not asked over and over.
+struct Lookup {
+    host: TypeTarget,
+    since: Instant,
+    answer: mpsc::Receiver<Option<String>>,
+}
+
+impl Lookup {
+    fn start(core: &Arc<Core>, host: TypeTarget) -> Lookup {
+        let (done, answer) = mpsc::sync_channel(1);
+        let own = core.clone();
+        core.run("folder", move || {
+            let _ = done.send(host_folder(&own, host));
+        });
+        Lookup { host, since: Instant::now(), answer }
+    }
+
+    /// The question under way if it is still good, or a new one. One that is not answered yet stays: a
+    /// window that hangs must not collect a waiting thread per key.
+    fn reuse(old: Option<Lookup>, core: &Arc<Core>, host: TypeTarget) -> Lookup {
+        old.filter(|l| l.host == host)
+            .filter(|l| l.since.elapsed() < Duration::from_millis(500) || l.wait(Duration::ZERO).is_none())
+            .unwrap_or_else(|| Lookup::start(core, host))
+    }
+
+    /// `None`: not yet.
+    fn wait(&self, patience: Duration) -> Option<Option<String>> {
+        match self.answer.recv_timeout(patience) {
+            Ok(folder) => Some(folder),
+            Err(mpsc::RecvTimeoutError::Timeout) => None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => Some(None),
+        }
+    }
 }
 
 pub struct Searcher {
@@ -99,8 +146,9 @@ impl Searcher {
     pub fn new(core: Arc<Core>, deliver: impl Fn(Reply) + Send + 'static) -> std::io::Result<Searcher> {
         let slot = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
         let inbox = slot.clone();
+        let mut lookup: Option<Lookup> = None;
         std::thread::Builder::new().name("queries".into()).spawn(move || loop {
-            let (request, cancel) = {
+            let (mut request, cancel) = {
                 let mut slot = inbox.0.lock();
                 loop {
                     if slot.stop {
@@ -117,7 +165,26 @@ impl Searcher {
                     deliver(reply);
                 }
             };
-            send(answer(&core, request, &cancel, &send));
+            if let (None, Some(host)) = (&request.folder, request.host) {
+                let asked = Lookup::reuse(lookup.take(), &core, host);
+                let patience = if request.surface == Surface::Bar { FOLDER_WAIT } else { Duration::ZERO };
+                let mut folder = asked.wait(patience);
+                if folder.is_none() {
+                    let soon = answer(&core, &request, false, &cancel, &send);
+                    send(soon.clone());
+                    while folder.is_none() && !cancel.is_cancelled() && asked.since.elapsed() < FOLDER_GIVE_UP
+                    {
+                        folder = asked.wait(Duration::from_millis(5));
+                    }
+                    if !matches!(folder, Some(Some(_))) {
+                        send(Reply { folder_known: true, ..soon });
+                        lookup = folder.is_none().then_some(asked);
+                        continue;
+                    }
+                }
+                request.folder = folder.flatten();
+            }
+            send(answer(&core, &request, true, &cancel, &send));
         })?;
         Ok(Searcher { slot, source: CancelSource::default() })
     }
@@ -157,27 +224,43 @@ pub fn apply_scope(query: &mut Query, scope: &str) {
     }
 }
 
-fn answer(core: &Core, mut request: Request, cancel: &CancelToken, send: &dyn Fn(Reply)) -> Reply {
-    if request.folder.is_none() {
-        request.folder = request.host.and_then(|h| host_folder(core, h));
-    }
-    let settings = core.settings();
+/// `folder_known`: `request.folder` is what Explorer said.
+fn answer(
+    core: &Core,
+    request: &Request,
+    folder_known: bool,
+    cancel: &CancelToken,
+    send: &dyn Fn(Reply),
+) -> Reply {
+    let settings = with_hidden(core.settings(), request.hidden);
     let favorites: HashSet<StableId> =
         core.with_history(|h| h.usage.favorites().iter().map(|e| e.id).collect());
-    let reply = |mut items: Vec<Item>, message| {
+    let reply = |(mut items, message, has_hidden): Outcome| {
         for item in items.iter_mut().filter(|i| i.section != places::FAVORITES) {
             item.favorite = item.id().is_some_and(|id| favorites.contains(&id));
         }
         let folder = request.folder.clone();
-        Reply { surface: request.surface, seq: request.seq, items, message, folder }
+        Reply { surface: request.surface, seq: request.seq, items, message, folder, folder_known, has_hidden }
     };
-    let early = |items| send(reply(items, Message::default()));
-    let (items, message) = match request.surface {
-        _ if request.places => places::list(core, &request),
-        Surface::Launcher => launcher(core, &settings, &request, cancel, &early),
-        Surface::Bar => bar(core, &settings, &request, cancel, &early),
-    };
-    reply(items, message)
+    let early = |items| send(reply((items, Message::default(), false)));
+    reply(match request.surface {
+        _ if request.places => {
+            let (items, message) = places::list(core, request);
+            (items, message, false)
+        }
+        Surface::Launcher => launcher(core, &settings, request, cancel, &early),
+        Surface::Bar => bar(core, &settings, request, cancel, &early),
+    })
+}
+
+/// The settings for a search that shows hidden items this once.
+pub fn with_hidden(settings: Arc<Settings>, hidden: bool) -> Arc<Settings> {
+    if !hidden || settings.search.show_hidden {
+        return settings;
+    }
+    let mut shown = (*settings).clone();
+    shown.search.show_hidden = true;
+    Arc::new(shown)
 }
 
 fn host_folder(core: &Core, host: TypeTarget) -> Option<String> {
@@ -224,8 +307,7 @@ pub fn options(core: &Core, settings: &Settings, query: &Query, typed: &str, lim
         boosts,
         only,
         fuzzy: settings.search.fuzzy,
-        hidden: if settings.search.show_hidden { Hidden::All } else { Hidden::Folders },
-        hidden_last: true,
+        hidden: if settings.search.show_hidden { Hidden::All } else { Hidden::None },
         // `video:` alone means the last ones.
         newest: query.terms.is_empty(),
         ..Default::default()
@@ -237,10 +319,8 @@ struct Files {
     status: ScopeStatus,
     /// Nothing matched, these names are only similar.
     similar: bool,
-    /// Only hidden items matched.
-    hidden: bool,
-    /// Hidden items with the words in their names, while `hits` are only abbreviations of them.
-    aside: Vec<Hit>,
+    /// Hidden items match as well.
+    has_hidden: bool,
 }
 
 impl Files {
@@ -248,7 +328,6 @@ impl Files {
     fn section(&self, usual: &'static str) -> &'static str {
         match self {
             Files { similar: true, .. } => SIMILAR,
-            Files { hidden: true, .. } => HIDDEN,
             _ => usual,
         }
     }
@@ -260,9 +339,7 @@ enum Reach {
     Exact,
     /// Also abbreviations.
     Loose,
-    /// If no name has the words: what is inside hidden folders.
-    Hidden,
-    /// If that finds nothing either: names with a typing error in between, or only some of the words.
+    /// If no name has the words: names with a typing error in between, or only some of the words.
     Similar,
 }
 
@@ -344,27 +421,27 @@ fn files(
             roots.retain(|r| !hits.iter().any(|h| h.id == r.id));
             hits.extend(roots);
             let known = !hits.is_empty() || core.engine.lookup(&folder).is_some();
+            let all = hits.len();
             if !settings.search.show_hidden {
-                hits.retain(|h| !is_hidden_away(h.flags));
+                hits.retain(|h| h.flags & (search_core::flags::HIDDEN | search_core::flags::SYSTEM) == 0);
             }
+            let has_hidden = hits.len() < all;
             let status = if known { ScopeStatus::Ok } else { ScopeStatus::NotIndexed };
-            return Files { hits, status, similar: false, hidden: false, aside: Vec::new() };
+            return Files { hits, status, similar: false, has_hidden };
         }
     }
     let mut options = options(core, settings, query, typed, limit);
-    options.hidden_last = matches!(reach, Reach::Hidden | Reach::Similar);
     options.loose = options.fuzzy && reach == Reach::Similar;
     options.fuzzy &= reach != Reach::Exact;
     let found = core.engine.search(query, &options, cancel);
     let mut hits = core.engine.resolve_all(&found.hits);
     let roots = folder_roots(core, query);
-    // A real match goes before similar names and hidden items.
-    let (similar, hidden) = (found.loose && roots.is_empty(), found.hidden && roots.is_empty());
-    if (found.loose || found.hidden) && !roots.is_empty() {
+    // A real match goes before similar names.
+    let more = !roots.is_empty();
+    let similar = found.loose && !more;
+    if found.loose && more {
         hits.clear();
     }
-    let more = !roots.is_empty();
-    let aside = if more { Vec::new() } else { core.engine.resolve_all(&found.aside) };
     hits.extend(roots);
     // What lies in a folder that is in use matters more than its namesakes elsewhere.
     let nearby = core.with_history(|h| h.usage.nearby(format::now()));
@@ -375,13 +452,7 @@ fn files(
         }
         hits.sort_by_key(|h| std::cmp::Reverse(h.score));
     }
-    Files { hits, status: found.scope, similar, hidden, aside }
-}
-
-/// Hidden files are left out of lists; hidden folders are there, but not those of Windows itself.
-fn is_hidden_away(flags: u8) -> bool {
-    use search_core::flags::{DIR, HIDDEN, SYSTEM};
-    flags & HIDDEN != 0 && (flags & DIR == 0 || flags & SYSTEM != 0)
+    Files { hits, status: found.scope, similar, has_hidden: found.has_hidden }
 }
 
 /// `RecordRef::slot` of what was read from the disk and is not in the index.
@@ -389,7 +460,8 @@ const FROM_DISK: u16 = u16::MAX;
 
 /// What lies directly in a folder that the index does not know, by name. The user sees these files in
 /// the window, so they are found. Only on built-in disks, and never for long.
-fn on_disk(folder: &str, query: &Query, hidden: bool) -> Vec<Hit> {
+/// `has_hidden` is set if hidden ones match.
+fn on_disk(folder: &str, query: &Query, hidden: bool, has_hidden: &mut bool) -> Vec<Hit> {
     use std::os::windows::{ffi::OsStrExt, fs::MetadataExt};
     const MOST: usize = 5_000;
     const PATIENCE: Duration = Duration::from_millis(100);
@@ -415,9 +487,11 @@ fn on_disk(folder: &str, query: &Query, hidden: bool) -> Vec<Hit> {
         // Comes with the listing: no file is opened.
         let Ok(meta) = entry.metadata() else { continue };
         let attributes = meta.file_attributes();
-        // Hidden and system; a folder that is only hidden is listed.
-        if !hidden && attributes & 0x6 != 0 && (attributes & 0x4 != 0 || !meta.is_dir()) {
-            continue;
+        if attributes & (0x2 | 0x4) != 0 {
+            *has_hidden = true;
+            if !hidden {
+                continue;
+            }
         }
         hits.push(Hit {
             record: RecordRef { generation: 0, slot: FROM_DISK, index: hits.len() as u32 },
@@ -513,16 +587,11 @@ pub fn builtin(id: CommandId, argument: Option<String>, folder: Option<&str>) ->
     Item::new(Kind::Builtin { id, argument }, name, detail)
 }
 
-fn launcher(
-    core: &Core,
-    s: &Settings,
-    r: &Request,
-    cancel: &CancelToken,
-    early: Early,
-) -> (Vec<Item>, Message) {
+fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken, early: Early) -> Outcome {
     let typed = r.text.trim();
     if typed.is_empty() && r.scope.is_none() {
-        return suggestions(core, s);
+        let (items, message) = suggestions(core, s);
+        return (items, message, false);
     }
     let mut remark = Message::default();
     let mut exact = Vec::new();
@@ -580,7 +649,7 @@ fn launcher(
                 Candidates { calc, exact, others },
                 Limits { max_total: MAX_ITEMS, per_source: PER_SOURCE },
             ));
-            return (items, Message { warning: true, ..message(sentence(&e.0), "") });
+            return (items, Message { warning: true, ..message(sentence(&e.0), "") }, false);
         }
     };
     let drive = only_a_drive(&query);
@@ -644,23 +713,17 @@ fn launcher(
     // Similar names only instead of an empty list.
     let no_other = exact.is_empty() && others.is_empty() && calc.is_none();
     let nothing_yet = no_other && beyond.is_none();
-    let mut similar = false;
-    let mut aside = Vec::new();
+    let (mut similar, mut has_hidden) = (false, false);
     if !query.filters.app && !query.is_blank() {
-        let reach = match (nothing_yet, no_other) {
-            (true, _) => Reach::Similar,
-            // Similar names here come after what has the real name elsewhere.
-            (_, true) => Reach::Hidden,
-            _ => Reach::Loose,
-        };
+        // Similar names here come after what has the real name elsewhere.
+        let reach = if nothing_yet { Reach::Similar } else { Reach::Loose };
         let found = files(core, s, &query, typed, MAX_ITEMS, reach, cancel);
-        (status, similar) = (found.status, found.similar);
+        (status, similar, has_hidden) = (found.status, found.similar, found.has_hidden);
         let section = found.section("");
         others.extend(found.hits.iter().map(|h| {
             let item = Item { section, ..Item::found(h, &query.terms, &offline) };
             source_item(Source::File, h.score, item)
         }));
-        aside = found.aside;
     }
     if plain
         && named
@@ -688,8 +751,6 @@ fn launcher(
     if let Some(letter) = drive {
         items.splice(0..0, places::drive_row(core, letter));
     }
-    let hidden_row = |h: &Hit| Item { section: HIDDEN, ..Item::found(h, &query.terms, &offline) };
-    items.extend(aside.iter().take(MAX_ASIDE).map(hidden_row));
     if let Some(query) = beyond {
         if !items.is_empty() {
             early(items.clone());
@@ -701,10 +762,14 @@ fn launcher(
         let known: HashSet<StableId> = items.iter().filter_map(Item::id).collect();
         let new = found.hits.iter().filter(|h| !known.contains(&h.id)).take(MAX_ELSEWHERE);
         items.extend(new.map(|h| Item { section, ..Item::found(h, &query.terms, &offline) }));
-        items.extend(found.aside.iter().take(MAX_ASIDE).map(hidden_row));
+        has_hidden |= found.has_hidden;
     }
     if items.is_empty() || similar {
-        let why = nothing(core, &query, status);
+        let why = if has_hidden && !s.search.show_hidden {
+            message("Only hidden items match", "Press Ctrl+H, or click the eye below.")
+        } else {
+            nothing(core, &query, status)
+        };
         if !remark.warning {
             remark = why;
         }
@@ -721,7 +786,7 @@ fn launcher(
             }
         }
     }
-    (items, remark)
+    (items, remark, has_hidden)
 }
 
 /// Parser messages start with a keyword such as `size:`; those stay as typed.
@@ -810,7 +875,7 @@ fn is_on(hit: &Hit, drive: char) -> bool {
 /// the desktop, in This PC and in Home: all drives alike.
 ///
 /// What is in the folder does not wait for the rest: `early` gets it when the others take longer.
-fn bar(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken, early: Early) -> (Vec<Item>, Message) {
+fn bar(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken, early: Early) -> Outcome {
     let typed = r.text.trim();
     let place = r.scope.as_deref().or(r.folder.as_deref());
     let mut items = Vec::new();
@@ -825,16 +890,18 @@ fn bar(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken, early: Earl
             {
                 items.push(builtin(m.id, m.argument, Some(folder)));
             }
-            Err(CommandError::BadName(why)) => return (items, Message { warning: true, ..message(why, "") }),
+            Err(CommandError::BadName(why)) => {
+                return (items, Message { warning: true, ..message(why, "") }, false)
+            }
             _ => {}
         }
     }
     let query = match parse(typed, &parse_context(s)) {
         Ok(q) => q,
-        Err(e) => return (items, Message { warning: true, ..message(sentence(&e.0), "") }),
+        Err(e) => return (items, Message { warning: true, ..message(sentence(&e.0), "") }, false),
     };
     if query.is_blank() && r.scope.is_none() {
-        return (items, Message::default());
+        return (items, Message::default(), false);
     }
     let limit = 40.max(r.rows);
     let desktop = r.host.is_some_and(|h| h.host == TypeHost::Desktop);
@@ -847,15 +914,16 @@ fn bar(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken, early: Earl
         q
     };
     let mut status = ScopeStatus::Ok;
+    let mut has_hidden = false;
     let mut here = Vec::new();
     if let Some(folder) = folder {
         // Loose matches are only worth the best places when there is nothing else.
         let found = files(core, s, &scoped(folder), typed, limit, Reach::Exact, cancel);
-        (here, status) = (found.hits, found.status);
+        (here, status, has_hidden) = (found.hits, found.status, found.has_hidden);
         // A closed folder (`node_modules`) is known, what is in it is not.
         let closed = |h: Hit| h.flags & search_core::flags::CLOSED != 0;
         if core.engine.lookup(folder).is_none_or(closed) {
-            let mut seen = on_disk(folder, &query, s.search.show_hidden);
+            let mut seen = on_disk(folder, &query, s.search.show_hidden, &mut has_hidden);
             seen.retain(|h| !here.iter().any(|k| k.path.eq_ignore_ascii_case(&h.path)));
             if !seen.is_empty() {
                 status = ScopeStatus::Ok;
@@ -872,7 +940,7 @@ fn bar(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken, early: Earl
         item
     };
     let mut special = "";
-    let (mut same_drive, mut elsewhere, mut aside) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut same_drive, mut elsewhere) = (Vec::new(), Vec::new());
     if !query.is_blank() {
         // Enough to see beyond the matches on this drive.
         const WIDE: usize = 1_000;
@@ -894,14 +962,11 @@ fn bar(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken, early: Earl
                 hits: Vec::new(),
                 status: ScopeStatus::Incomplete,
                 similar: false,
-                hidden: false,
-                aside: Vec::new(),
+                has_hidden: false,
             })
         };
         special = found.section("");
-        if here.is_empty() {
-            aside = found.aside;
-        }
+        has_hidden |= found.has_hidden;
         let complete = found.hits.len() < wide;
         if folder.is_none() {
             status = found.status;
@@ -933,9 +998,11 @@ fn bar(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken, early: Earl
         };
         items.extend(hits.iter().take(shares[i]).map(|h| row(h, title)));
     }
-    items.extend(aside.iter().take(MAX_ASIDE).map(|h| row(h, HIDDEN)));
     let remark = match query.warnings.first() {
         Some(w) => Message { warning: true, ..message(sentence(w), "") },
+        None if items.is_empty() && has_hidden && !s.search.show_hidden => {
+            message("Only hidden items match", "")
+        }
         None if items.is_empty() => nothing(core, &query, status),
         None => match (status, drive) {
             (ScopeStatus::NotIndexed, Some(d)) => {
@@ -944,7 +1011,7 @@ fn bar(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken, early: Earl
             _ => Message::default(),
         },
     };
-    (items, remark)
+    (items, remark, has_hidden)
 }
 
 #[cfg(test)]
@@ -968,7 +1035,7 @@ mod tests {
         std::fs::write(dir.join("other.txt"), "").unwrap();
         let find = |text: &str| {
             let query = parse(text, &ParseContext::default()).unwrap();
-            let hits = on_disk(dir.to_str().unwrap(), &query, false);
+            let hits = on_disk(dir.to_str().unwrap(), &query, false, &mut false);
             hits.iter().map(|h| (h.name().to_string(), h.is_dir())).collect::<Vec<_>>()
         };
         assert_eq!(find("rust projects"), [("Rust Projects".to_string(), true)]);

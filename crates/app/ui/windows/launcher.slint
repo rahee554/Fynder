@@ -1,9 +1,9 @@
 import { Theme } from "../theme.slint";
 import { ResultRow, ActionItem, Modifiers, Status, Notice, Preview, IconName, StatusKind, RowKind } from "../types.slint";
-import { Label, Edge, KeyHint, StatusText, ProgressLine, NoticeView } from "../components/basics.slint";
+import { Label, Edge, KeyHint, StatusText, ProgressLine, NoticeView, GlassSheet, GlassRim } from "../components/basics.slint";
 import { QueryField, ScopeChip, Nav } from "../components/query.slint";
 import { ResultList, ActionPanel, PreviewPane } from "../components/results.slint";
-import { IconButton } from "../components/controls.slint";
+import { IconButton, HiddenButton } from "../components/controls.slint";
 
 /// A quiet link in the footer. The keyboard has Ctrl+U for it.
 component UpdateLine inherits Rectangle {
@@ -64,8 +64,15 @@ export component LauncherWindow inherits Window {
 
     /// Number of ticked rows.
     in property <int> ticked;
-    /// Files and folders have a box.
+    /// Files and folders can be selected.
     in property <bool> boxes: true;
+    /// Their boxes are there before anything is selected.
+    in property <bool> always-boxes;
+    /// Hidden items match as well, and whether they are in the list: Ctrl+H.
+    in property <bool> hidden-found;
+    in property <bool> hidden-shown;
+    /// What is behind the window, blurred: only for the Liquid Glass theme.
+    in property <image> glass;
 
     // View state --------------------------------------------------------------------------------
     in-out property <string> query <=> field.text;
@@ -104,6 +111,8 @@ export component LauncherWindow inherits Window {
     callback scope-removed();
     callback open-settings();
     callback open-deep-search();
+    /// Ctrl+H: hidden items as well, or no longer.
+    callback toggle-hidden();
     /// Ctrl+U or a click on the line about a ready update.
     callback update-chosen();
     /// Esc with nothing left to undo. Hide the window.
@@ -116,7 +125,7 @@ export component LauncherWindow inherits Window {
     public function results-renewed(select: int) { list.renew(select); }
     /// Opens the panel with the current `actions`, first one selected, without `actions-requested`.
     public function show-actions() {
-        panel.current = 0;
+        panel.reset();
         root.preview-open = false;
         root.actions-open = true;
     }
@@ -133,8 +142,9 @@ export component LauncherWindow inherits Window {
     property <RowKind> kind: rows.length > 0 ? rows[list.selected].kind : RowKind.file;
     /// Ctrl+D does something for this row.
     property <bool> can-star: rows.length > 0 && (kind == RowKind.file || kind == RowKind.folder || kind == RowKind.app || kind == RowKind.add);
+    property <bool> can-copy: rows.length > 0 && (kind == RowKind.file || kind == RowKind.folder);
     /// The footer says what Ctrl can do while it is held.
-    property <bool> ctrl-hints: field.ctrl-held && !root.actions-open && root.ticked == 0;
+    property <bool> ctrl-hints: field.ctrl-held && !root.actions-open;
     property <length> body-h: rows.length > 0 ? list.wanted-height : notice.title != "" ? 132px * Theme.font-scale : 0px;
 
     function open-actions(index: int) {
@@ -142,7 +152,7 @@ export component LauncherWindow inherits Window {
             root.actions-requested(index);
             // Nothing can be done while the rows are about to change.
             if (root.actions.length == 0) { return; }
-            panel.current = 0;
+            panel.reset();
             root.preview-open = false;
             root.actions-open = true;
         }
@@ -245,8 +255,15 @@ export component LauncherWindow inherits Window {
             return accept;
         }
         if (e.text == Key.Backspace && field.text == "" && root.scope != "") { root.scope-removed(); return accept; }
+        if (Nav.ctrl(e, "h")) { root.toggle-hidden(); return accept; }
         if (Nav.ctrl(e, "f")) { root.open-deep-search(); return accept; }
         if (Nav.ctrl(e, ",")) { root.open-settings(); return accept; }
+        // Marked text in the field is meant first.
+        if ((Nav.ctrl(e, "c") || Nav.ctrl(e, "x")) && rows.length > 0 && !field.has-selection) {
+            if (root.ticked > 0) { root.many(list.selected, Nav.ctrl(e, "c") ? "copy" : "cut"); }
+            else { root.shortcut(list.selected, Nav.ctrl(e, "c") ? "copy" : "cut"); }
+            return accept;
+        }
         if (root.update != "" && Nav.ctrl(e, "u")) { root.update-chosen(); return accept; }
         reject
     }
@@ -254,15 +271,17 @@ export component LauncherWindow inherits Window {
     title: "Fynder";
     no-frame: true;
     always-on-top: true;
-    background: Theme.surface;
+    background: Theme.backdrop;
     default-font-family: Theme.font-family;
     default-font-size: Theme.t-body;
     width: 640px * Theme.font-scale;
     height: wanted-height;
     /// Logical px; the window follows it by itself.
     out property <length> wanted-height: Theme.query-height + 1px + Theme.footer-height + 1px
-        + (actions-open ? max(body-h, panel.wanted-height) : preview-open ? max(body-h, 340px * Theme.font-scale) : body-h);
+        + (actions-open ? max(body-h, min(panel.wanted-height + 12px, Theme.row * max-rows + 12px)) : preview-open ? max(body-h, 340px * Theme.font-scale) : body-h);
     forward-focus: field;
+
+    if Theme.glass && !Theme.high-contrast: GlassSheet { picture: root.glass; }
 
     // Everything around the text field and in the footer moves the window. Rust sees where it ends up.
     WindowMoveArea { width: root.width; height: Theme.query-height; }
@@ -315,6 +334,7 @@ export component LauncherWindow inherits Window {
         show-keys: field.ctrl-held && !root.actions-open && !root.preview-open;
         quiet: root.actions-open;
         boxes: root.boxes;
+        box-column: root.always-boxes || root.ticked > 0;
         picking: root.ticked > 0;
         tick(i, how) => { root.tick(i, how); field.focus(); }
         drag(i) => { root.drag(i); }
@@ -329,9 +349,9 @@ export component LauncherWindow inherits Window {
     }
     panel := ActionPanel {
         visible: root.actions-open;
-        x: root.width - self.width;
-        y: list.y;
-        height: list.height;
+        x: root.width - self.width - 6px;
+        y: list.y + 6px;
+        room: list.height - 12px;
         title: root.actions-title != "" ? root.actions-title : rows.length > 0 ? rows[list.selected].name : "";
         items: root.actions;
         chosen(id) => { root.actions-open = false; root.action-chosen(list.selected, id); }
@@ -358,7 +378,7 @@ export component LauncherWindow inherits Window {
             spacing: 14px;
             // The ready update takes the place of the item count, so nothing moves; news about the
             // index stays.
-            if root.ticked > 0: Label {
+            if root.ticked > 0 && !root.ctrl-hints: Label {
                 horizontal-stretch: 1;
                 text: root.ticked + " selected";
                 font-size: Theme.t-caption;
@@ -366,18 +386,28 @@ export component LauncherWindow inherits Window {
                 overflow: elide;
                 accessible-live-region: polite;
             }
-            if root.ticked > 0 && !root.actions-open: KeyHint { keys: "Alt+C"; label: "Copy to"; }
-            if root.ticked > 0 && !root.actions-open: KeyHint { keys: "Alt+M"; label: "Move to"; }
-            if root.ticked > 0 && !root.actions-open: KeyHint { keys: "→"; label: "Actions"; }
-            if root.ticked == 0 && (root.update == "" || root.status.kind != StatusKind.ready): StatusText { status: root.status; horizontal-stretch: 1; }
-            if root.update != "" && root.ticked == 0: UpdateLine {
+            if root.ticked > 0 && !root.actions-open && !root.ctrl-hints: KeyHint { keys: "Alt+C"; label: "Copy to"; }
+            if root.ticked > 0 && !root.actions-open && !root.ctrl-hints: KeyHint { keys: "Alt+M"; label: "Move to"; }
+            if root.ticked > 0 && !root.actions-open && !root.ctrl-hints: KeyHint { keys: "→"; label: "Actions"; }
+            if root.ticked == 0 && !root.ctrl-hints && (root.update == "" || root.status.kind != StatusKind.ready): StatusText { status: root.status; horizontal-stretch: 1; }
+            if root.update != "" && root.ticked == 0 && !root.ctrl-hints: UpdateLine {
                 horizontal-stretch: 1;
                 text: root.update;
                 chosen => { root.update-chosen(); field.focus(); }
             }
-            if root.ctrl-hints: KeyHint { keys: "Ctrl+B"; label: root.places-open ? "Back" : "Places"; }
-            if root.ctrl-hints && root.can-star: KeyHint { keys: "Ctrl+D"; label: "Favorite"; }
-            if root.ctrl-hints: KeyHint { keys: "Ctrl+F"; label: "Deep search"; }
+            // While Ctrl is held: what it does with another key.
+            if root.ctrl-hints && root.can-copy: KeyHint { keys: "C"; label: "Copy"; }
+            if root.ctrl-hints && root.can-copy: KeyHint { keys: "X"; label: "Cut"; }
+            if root.ctrl-hints && root.can-copy && root.boxes: KeyHint { keys: "Space"; label: "Select"; }
+            if root.ctrl-hints && root.can-star: KeyHint { keys: "D"; label: "Favorite"; }
+            if root.ctrl-hints: KeyHint { keys: "B"; label: root.places-open ? "Back" : "Places"; }
+            if root.ctrl-hints && root.hidden-found: KeyHint { keys: "H"; label: root.hidden-shown ? "Hide hidden" : "Hidden"; }
+            if root.ctrl-hints: KeyHint { keys: "F"; label: "Full window"; }
+            if root.ctrl-hints: Rectangle { horizontal-stretch: 1; }
+            if !root.ctrl-hints && !root.actions-open && root.ticked == 0 && root.hidden-found: VerticalLayout {
+                alignment: center;
+                HiddenButton { on: root.hidden-shown; clicked => { root.toggle-hidden(); field.focus(); } }
+            }
             if !root.ctrl-hints && !root.actions-open && root.ticked == 0 && rows.length > 0: KeyHint { keys: "Enter"; label: kind == RowKind.calculator ? "Copy" : kind == RowKind.add ? "Add" : root.goes-there && (kind == RowKind.folder || kind == RowKind.drive) ? "Go" : "Open"; }
             if !root.ctrl-hints && !root.actions-open && root.ticked == 0 && rows.length > 0 && (kind == RowKind.folder || kind == RowKind.drive): KeyHint { keys: "Tab"; label: "Search inside"; }
             if !root.ctrl-hints && !root.actions-open && root.ticked == 0 && rows.length > 0: KeyHint { keys: "→"; label: "Actions"; }
@@ -387,6 +417,7 @@ export component LauncherWindow inherits Window {
                 padding-top: (Theme.footer-height - 26px) / 2;
                 padding-bottom: self.padding-top;
                 IconButton { icon: IconName.save; label: root.places-open ? "Back to the search (Ctrl+B)" : "Places (Ctrl+B)"; clicked => { root.places(); field.focus(); } }
+                IconButton { icon: IconName.open; label: "Full window (Ctrl+F)"; clicked => { root.open-deep-search(); } }
                 IconButton { icon: IconName.gear; label: "Settings (Ctrl+,)"; clicked => { root.open-settings(); } }
             }
         }
@@ -409,5 +440,6 @@ export component LauncherWindow inherits Window {
         accessible-live-region: polite;
         accessible-label: root.scope != "" ? "Search in " + root.scope : "";
     }
+    if Theme.glass && !Theme.high-contrast: GlassRim { }
     if square-border: Rectangle { border-width: 1px; border-color: Theme.outline; }
 }

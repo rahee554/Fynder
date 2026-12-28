@@ -100,10 +100,8 @@ pub struct SearchResults {
     pub scope: ScopeStatus,
     /// Nothing matched; `hits` only have similar names (`SearchOptions::loose`).
     pub loose: bool,
-    /// Only hidden items matched (`SearchOptions::hidden_last`).
-    pub hidden: bool,
-    /// Hidden items with the words in their names, while `hits` are only abbreviations of them.
-    pub aside: Vec<Ranked>,
+    /// Hidden items have the words as well, but were not asked for (`Hidden::None`).
+    pub has_hidden: bool,
     /// Slots of the volumes that were read.
     pub touched: Vec<u16>,
     pub elapsed: Duration,
@@ -115,6 +113,7 @@ pub type ScanFn =
 
 enum Command {
     Rebuild,
+    Check,
     ScanWith(ScanFn),
     Pause,
     Resume,
@@ -145,8 +144,13 @@ struct Volume {
 impl Volume {
     fn send(&self, c: Command) {
         let _gate = self.gate.lock();
-        // Nothing has to stop for a resume: a scan that is running goes on.
-        let interrupts = !matches!(c, Command::Resume);
+        let interrupts = match c {
+            // Nothing has to stop for a resume: a scan that is running goes on.
+            Command::Resume => false,
+            // Nor for a check: the running scan is one.
+            Command::Check => self.status.lock().state != VolumeState::Scanning,
+            _ => true,
+        };
         let _ = self.commands.send(c);
         #[cfg(test)]
         std::thread::sleep(Duration::from_millis(self.send_stall_ms.load(Relaxed)));
@@ -253,6 +257,8 @@ impl Engine {
             outdated: false,
             full: false,
             checking: false,
+            loaded: false,
+            scanned: false,
             replacement: None,
             stopped: false,
             rescan_at: None,
@@ -310,6 +316,10 @@ impl Engine {
     }
     pub fn rebuild(&self, slot: u16) {
         self.command(slot, Command::Rebuild);
+    }
+    /// Compares the index with the drive once and takes over what is different. It stays usable.
+    pub fn check(&self, slot: u16) {
+        self.command(slot, Command::Check);
     }
     pub fn pause(&self, slot: u16) {
         self.command(slot, Command::Pause);
@@ -389,7 +399,7 @@ impl Engine {
         out.touched = targets.iter().map(|t| t.slot).collect();
         let found = self.pool.install(|| search::run(&targets, query, opts, cancel));
         (out.hits, out.total) = (found.hits, found.total);
-        (out.loose, out.hidden, out.aside) = (found.loose, found.hidden, found.aside);
+        (out.loose, out.has_hidden) = (found.loose, found.has_hidden);
         out.elapsed = started.elapsed();
         out
     }
@@ -583,6 +593,9 @@ struct Worker {
     full: bool,
     /// The running scan compares with the index.
     checking: bool,
+    /// It started with an index from the disk, and whether a scan began since.
+    loaded: bool,
+    scanned: bool,
     /// A replacement scan that has not started yet. It runs before the volume's own.
     replacement: Option<ScanFn>,
     stopped: bool,
@@ -683,6 +696,7 @@ impl Worker {
         map_names(base);
         // Without a persistent change stream nobody knows what happened since the last run.
         self.due = self.outdated || self.cursor.is_none();
+        self.loaded = true;
     }
 
     fn command(&mut self, c: Command) {
@@ -698,6 +712,8 @@ impl Worker {
             Command::Stop => self.stopped = true,
             // The last scan that was asked for wins.
             Command::Rebuild => (self.due, self.full, self.replacement) = (true, true, None),
+            // One that is new, or was compared since the start, is right already.
+            Command::Check => self.due |= self.loaded && !self.scanned,
             Command::ScanWith(f) => self.replacement = Some(f),
             Command::Rules(r) => {
                 if r.hash != self.rules.hash {
@@ -749,6 +765,7 @@ impl Worker {
         if self.stopped {
             return;
         }
+        self.scanned = true;
         let started = Instant::now();
         let volume = self.volume.clone();
         volume.scanned.store(0, Relaxed);

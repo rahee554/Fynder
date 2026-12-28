@@ -1,7 +1,8 @@
 import { Theme } from "../theme.slint";
 import { ResultRow, ActionItem, Modifiers, Status, Notice, IconName, StatusKind, RowKind } from "../types.slint";
 import { Icon } from "../components/icon.slint";
-import { Label, Edge, KeyHint, ProgressLine } from "../components/basics.slint";
+import { Label, Edge, KeyHint, ProgressLine, GlassSheet, GlassRim } from "../components/basics.slint";
+import { IconButton, HiddenButton } from "../components/controls.slint";
 import { QueryField, Nav } from "../components/query.slint";
 import { ResultList, ActionPanel } from "../components/results.slint";
 
@@ -29,15 +30,25 @@ export component ExplorerBar inherits Window {
 
     /// Number of ticked rows.
     in property <int> ticked;
-    /// Files and folders have a box.
+    /// Files and folders can be selected.
     in property <bool> boxes: true;
+    /// Their boxes are there before anything is selected.
+    in property <bool> always-boxes;
+    /// Hidden items match as well, and whether they are in the list: Ctrl+H.
+    in property <bool> hidden-found;
+    in property <bool> hidden-shown;
+    /// What is behind the window, blurred: only for the Liquid Glass theme.
+    in property <image> glass;
 
     in-out property <string> query <=> field.text;
     in-out property <int> selected <=> list.selected;
     in-out property <bool> actions-open;
     /// Logical px. Follow it with a bottom-anchored resize.
     out property <length> wanted-height: Theme.bar-height + 1px + (strip-visible ? strip-h : 0px)
-        + (actions-open ? max(body-h, panel.wanted-height) : body-h);
+        + (actions-open ? max(body-h, min(panel.wanted-height + 12px, list-full)) : body-h);
+    /// The largest it can get, with headings: the glass is made for that.
+    out property <length> full-height: Theme.bar-height + 1px + strip-h + list-full + 3 * Theme.section;
+    property <length> list-full: Theme.row-compact * max-rows + 12px;
 
     callback wanted-height-changed(height: length);
     callback query-changed(text: string);
@@ -69,6 +80,10 @@ export component ExplorerBar inherits Window {
     /// Esc (closes at once: the user typed into a file list, not into a search box) or Backspace in an
     /// empty field. Hide the window and give Explorer the focus back.
     callback dismissed();
+    callback open-settings();
+    callback open-deep-search();
+    /// Ctrl+H: hidden items as well, or no longer.
+    callback toggle-hidden();
 
     /// After every change of `rows`.
     public function results-updated(select: int) { list.reset(select); }
@@ -76,7 +91,7 @@ export component ExplorerBar inherits Window {
     public function results-renewed(select: int) { list.renew(select); }
     /// Opens the panel with the current `actions`, first one selected, without `actions-requested`.
     public function show-actions() {
-        panel.current = 0;
+        panel.reset();
         root.actions-open = true;
     }
     /// Text captured from the file list (`TypeStart`, `TypeMore`).
@@ -86,11 +101,11 @@ export component ExplorerBar inherits Window {
     changed wanted-height => { root.wanted-height-changed(self.wanted-height); }
 
     property <RowKind> kind: rows.length > 0 ? rows[list.selected].kind : RowKind.file;
-    /// Ctrl+D does something for this row.
-    property <bool> can-star: rows.length > 0 && (kind == RowKind.file || kind == RowKind.folder || kind == RowKind.app || kind == RowKind.add);
+    property <bool> can-copy: rows.length > 0 && (kind == RowKind.file || kind == RowKind.folder);
+    property <bool> ctrl-hints: field.ctrl-held && !root.actions-open;
     property <length> strip-h: 27px * Theme.font-scale;
     // Only when it has something to say.
-    property <string> strip-text: root.ticked > 0 ? root.ticked + " selected" : rows.length == 0 && field.text != "" && notice.title != "" ? notice.title
+    property <string> strip-text: rows.length == 0 && field.text != "" && notice.title != "" ? notice.title
         : root.status.kind != StatusKind.ready ? root.status.text : "";
     property <bool> strip-visible: strip-text != "";
     property <length> body-h: rows.length > 0 ? list.wanted-height : 0px;
@@ -100,7 +115,7 @@ export component ExplorerBar inherits Window {
             root.actions-requested(index);
             // Nothing can be done while the rows are about to change.
             if (root.actions.length == 0) { return; }
-            panel.current = 0;
+            panel.reset();
             root.actions-open = true;
         }
     }
@@ -170,6 +185,15 @@ export component ExplorerBar inherits Window {
             if (rows.length > 0) { root.shortcut(list.selected, "copy-path"); }
             return accept;
         }
+        if (Nav.ctrl(e, "h")) { root.toggle-hidden(); return accept; }
+        if (Nav.ctrl(e, "f")) { root.open-deep-search(); return accept; }
+        if (Nav.ctrl(e, ",")) { root.open-settings(); return accept; }
+        // Marked text in the field is meant first.
+        if ((Nav.ctrl(e, "c") || Nav.ctrl(e, "x")) && rows.length > 0 && !field.has-selection) {
+            if (root.ticked > 0) { root.many(list.selected, Nav.ctrl(e, "c") ? "copy" : "cut"); }
+            else { root.shortcut(list.selected, Nav.ctrl(e, "c") ? "copy" : "cut"); }
+            return accept;
+        }
         if (Nav.step(e, root.max-rows) != 0) {
             root.walk(e, Nav.step(e, root.max-rows));
             root.selection-changed(list.selected);
@@ -198,13 +222,15 @@ export component ExplorerBar inherits Window {
     title: "Fynder";
     no-frame: true;
     always-on-top: true;
-    background: Theme.surface;
+    background: Theme.backdrop;
     default-font-family: Theme.font-family;
     default-font-size: Theme.t-body;
     width: 440px * Theme.font-scale;
     min-height: Theme.bar-height;
     preferred-height: wanted-height;
     forward-focus: field;
+
+    if Theme.glass && !Theme.high-contrast: GlassSheet { picture: root.glass; from-bottom: true; }
 
     list := ResultList {
         y: 0;
@@ -216,6 +242,7 @@ export component ExplorerBar inherits Window {
         quiet: root.actions-open;
         compact: true;
         boxes: root.boxes;
+        box-column: root.always-boxes || root.ticked > 0;
         picking: root.ticked > 0;
         tick(i, how) => { root.tick(i, how); field.focus(); }
         drag(i) => { root.drag(i); }
@@ -224,9 +251,10 @@ export component ExplorerBar inherits Window {
     }
     panel := ActionPanel {
         visible: root.actions-open;
-        x: root.width - self.width;
-        y: list.y;
-        height: list.height;
+        x: root.width - self.width - 6px;
+        // Next to the field, from where it was opened.
+        y: list.y + list.height - self.height - 6px;
+        room: list.height - 12px;
         title: root.actions-title != "" ? root.actions-title : rows.length > 0 ? rows[list.selected].name : "";
         items: root.actions;
         chosen(id) => { root.actions-open = false; root.action-chosen(list.selected, id); }
@@ -251,21 +279,18 @@ export component ExplorerBar inherits Window {
                 overflow: elide;
                 accessible-live-region: polite;
             }
-            if root.ticked > 0 && !root.actions-open: KeyHint { keys: "Alt+C"; label: "Copy to"; }
-            if root.ticked > 0 && !root.actions-open: KeyHint { keys: "Alt+M"; label: "Move to"; }
-            if root.ticked > 0 && !root.actions-open: KeyHint { keys: "→"; label: "Actions"; }
         }
     }
     bar := Rectangle {
         y: root.height - self.height;
         height: Theme.bar-height + 1px;
-        background: Theme.surface;
+        background: Theme.sheet;
         ProgressLine { y: 0; width: parent.width; status: root.status; }
         HorizontalLayout {
             y: 1px;
             height: Theme.bar-height;
             padding-left: Theme.s4;
-            padding-right: Theme.s3;
+            padding-right: 8px;
             spacing: 12px;
             VerticalLayout {
                 alignment: center;
@@ -283,8 +308,29 @@ export component ExplorerBar inherits Window {
                 edited(t) => { root.actions-open = false; root.query-changed(t); }
                 key(e) => { root.handle(e) }
             }
-            if field.ctrl-held && !root.actions-open: KeyHint { keys: "Ctrl+B"; label: root.places-open ? "Back" : "Places"; }
-            if field.ctrl-held && !root.actions-open && root.can-star: KeyHint { keys: "Ctrl+D"; label: "Favorite"; }
+            // While Ctrl is held: what it does with another key.
+            if root.ctrl-hints && root.can-copy: KeyHint { spacing: 4px; keys: "C"; label: "Copy"; }
+            if root.ctrl-hints && root.can-copy: KeyHint { spacing: 4px; keys: "X"; label: "Cut"; }
+            if root.ctrl-hints && root.can-copy && root.boxes: KeyHint { spacing: 4px; keys: "Space"; label: "Select"; }
+            if root.ctrl-hints && root.hidden-found: KeyHint { spacing: 4px; keys: "H"; label: "Hidden"; }
+            if root.ctrl-hints && !root.can-copy: KeyHint { spacing: 4px; keys: "B"; label: root.places-open ? "Back" : "Places"; }
+            if root.ctrl-hints: KeyHint { spacing: 4px; keys: "F"; label: "Full"; }
+            if !root.ctrl-hints && root.ticked > 0: Label {
+                text: root.ticked + " selected";
+                font-size: Theme.t-caption;
+                font-weight: 600;
+                accessible-live-region: polite;
+            }
+            if !root.ctrl-hints && root.ticked == 0 && !root.actions-open && root.hidden-found: VerticalLayout {
+                alignment: center;
+                HiddenButton { on: root.hidden-shown; clicked => { root.toggle-hidden(); field.focus(); } }
+            }
+            if !root.ctrl-hints: HorizontalLayout {
+                padding-top: (Theme.bar-height - 26px) / 2;
+                padding-bottom: self.padding-top;
+                IconButton { icon: IconName.open; label: "Full window (Ctrl+F)"; clicked => { root.open-deep-search(); } }
+                IconButton { icon: IconName.gear; label: "Settings (Ctrl+,)"; clicked => { root.open-settings(); } }
+            }
         }
     }
     Rectangle {
@@ -304,5 +350,6 @@ export component ExplorerBar inherits Window {
         accessible-live-region: polite;
         accessible-label: root.places-open ? "Search in " + root.folder : "";
     }
+    if Theme.glass && !Theme.high-contrast: GlassRim { }
     if square-border: Rectangle { border-width: 1px; border-color: Theme.outline; }
 }

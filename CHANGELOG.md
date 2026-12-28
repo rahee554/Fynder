@@ -12,6 +12,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Added
+
+- **Bring files to a folder.** A folder's files are scattered over Downloads, the Desktop and other drives? Choose "Bring files here…" in the actions of the folder. Deep search opens with its name and lists what lies elsewhere. Select what belongs there and press Alt+M: after a question it moves to the folder. Hidden files and what is already in the folder are not listed, and Ctrl+Z takes it back.
+- **Liquid Glass.** A fourth choice for the theme in Settings > Appearance. The launcher and the Explorer bar look like frosted glass over what is behind them, light or dark as Windows is. Fynder follows Windows as before unless you choose it. The windows open a moment later with it.
+- **Hold Ctrl to see the keys.** As soon as you press Ctrl, the launcher and the Explorer bar show what goes with it: C copies the file, X cuts it, Space selects, H shows hidden items, F opens the full window. Let go and it is gone. If you marked text in the search field, C and X work on the text.
+- **Buttons in the Explorer bar.** The full window and the settings are in the bottom corner of the bar, and on Ctrl+F and Ctrl+comma, as in the launcher.
+- **A look at your index after an update.** After Fynder installed a new version, it compares every index with the drive once, in the background, and corrects what differs. If the new version has other rules for the index, the index is built again. You can search in the old one meanwhile.
+- **Rename many at once.** In deep search, select several files or folders and press F2. Replace text in the names, number them (`Trip ###` gives Trip 001, Trip 002), or change the letter case. You see every new name before anything happens, extensions stay, and no other file is ever overwritten.
+- **Undo.** Ctrl+Z in the list of deep search takes back the last copy, move or new name, up to ten steps, also what you did in the launcher or the Explorer bar. Fynder says what it will do and asks first. Copies go to the Recycle Bin. What replaced another file or went into a folder that was already there can not be taken back.
+- **Basket.** Collect files from several searches, then work on all of them together. Alt+B in deep search puts the selection in the basket or takes it out, and Ctrl+B shows only what is in it. The basket is empty again when Fynder closes.
+- **Export the list.** Alt+E in deep search saves the results as a table for Excel (CSV) or their paths as text, or copies them as a table. With a selection, only the selected rows.
+- **A message about taken shortcuts.** If another program already uses a shortcut that you set, Fynder says so once when it starts.
+
+### Changed
+
+- **Checkboxes only when you need them.** Lists open without boxes. They appear with the first selection (Ctrl+Space, Shift with an arrow key, or Ctrl and a click) and go with it. Settings > Appearance has the switch "Always show checkboxes".
+- **A small action menu.** The menu shows the main actions in a compact card inside the window, and the others under "More…". The window keeps its size. "All actions in the menu" in Settings > Appearance lists everything at once.
+- **Hidden items stay out until you ask.** Hidden files and what is in hidden folders no longer appear by themselves below the results, and a hidden folder is not listed by its name either. If something was left out, a small eye appears: click it or press Ctrl+H to see it, in every search window. `hidden:` still searches only there.
+- **Build output is not indexed.** The rules of "Skip clutter" know the tools of more than 30 programming languages now, among them JavaScript, Python, Rust, PHP with Laravel, Java, Kotlin, C#, C and C++, Go, Ruby, Swift and Dart, and of Unity, Unreal and Godot. Compiled files are left out too, such as `.pyc`, `.class` and `.o`. A folder called `dist` or `build` is only left out beside the project file it belongs to. The index is built again once for this.
+- **A drive that is off stays off.** If you switched a drive off or paused it, opening a folder there in Explorer no longer adds that folder to the index.
+- **Results come sooner.** In the Explorer bar the first results no longer wait for Explorer to name its folder, and Fynder stays ready longer between two searches.
+- **Ticks come along.** What you ticked in the launcher stays selected when you go on in deep search with Ctrl+F. Without a search text it goes into the basket.
+- **Deep search opens as you left it.** It keeps its place, size and columns, also after Fynder was closed. Before, it opened in the middle of the screen.
+- **Docs with pictures.** The documentation on the website is shorter, sorted by what you want to do, and shows each window. The website is plainer.
+
+### Fixed
+
+- **Empty search bar.** The Explorer bar no longer opens as a tall, empty box with the text of the last search, and it takes its new size together with the results.
+
 ## [0.4.0] - 2026-12-27
 
 ### Added

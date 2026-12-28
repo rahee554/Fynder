@@ -9,6 +9,7 @@ use parking_lot::{Mutex, RwLock};
 use search_core::matcher::{self, Needle};
 use search_core::usage::UsageEntry;
 use search_core::{pinyin, text, Hit, StableId};
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,7 @@ use windows_platform::fs;
 use windows_platform::input::{window, Controller};
 use windows_platform::ntfs::elevated::{self, Session};
 use windows_platform::shell::apps::{self, AppEntry};
+use windows_platform::shell::batch::Change;
 use windows_platform::shell::icons::{IconCache, IconKey};
 use windows_platform::shell::recent;
 use windows_platform::sys::{self, KnownFolder};
@@ -28,6 +30,7 @@ use windows_platform::sys::{self, KnownFolder};
 use crate::format;
 use crate::item::{app_id, Item};
 use crate::places;
+use crate::transfer::Done;
 use crate::update::Updates;
 use crate::volumes;
 
@@ -113,6 +116,10 @@ pub struct Core {
     stopping: AtomicBool,
     /// File operations of the user that run, see [`Core::run_user_job`].
     user_jobs: AtomicUsize,
+    /// The last copies, moves and new names, for Ctrl+Z. Only as long as Fynder runs.
+    pub done: Mutex<Vec<Done>>,
+    /// Items collected in several searches. Only as long as Fynder runs.
+    basket: Mutex<Vec<(StableId, PathBuf)>>,
 }
 
 /// Counts a job of the user for as long as it lives.
@@ -182,13 +189,29 @@ fn places() -> Option<visited::Places> {
     Some(visited::Places::new(&profile, &windows, program_files, &program_data))
 }
 
-/// Visited folders that may be indexed now. Nothing while history is off.
-fn visited_wanted(settings: &Settings) -> Vec<String> {
+/// The drives that the user switched off, and with `paused` also those that he paused. A drive that was
+/// never on, such as that of Windows, is not among them.
+fn stopped<'a>(
+    settings: &Settings,
+    drives: impl Iterator<Item = &'a VolumeInfo>,
+    paused: bool,
+) -> Vec<String> {
+    let off = |key| settings.index.volumes.iter().any(|v| v.key == key && (!v.enabled || paused && v.paused));
+    drives.filter(|d| d.is_drive() && off(d.key)).map(|d| d.root.clone()).collect()
+}
+
+/// Visited folders that may be indexed now. Nothing while history is off, and nothing on a drive that is
+/// `stopped`.
+fn visited_wanted(settings: &Settings, stopped: &[String]) -> Vec<String> {
     if !settings.index.visited_folders || !settings.privacy.history_enabled {
         return Vec::new();
     }
     match places() {
-        Some(places) => visited::allowed(&settings.index.visited, &places, &settings.index.exclusions),
+        Some(places) => {
+            let mut all = visited::allowed(&settings.index.visited, &places, &settings.index.exclusions);
+            all.retain(|v| !stopped.iter().any(|drive| visited::is_within(v, drive)));
+            all
+        }
         None => Vec::new(),
     }
 }
@@ -256,6 +279,31 @@ fn retrying<T>(mut load: impl FnMut() -> (T, LoadNote)) -> (T, LoadNote) {
     load()
 }
 
+/// The version on the first line, then the keys of the drives that it has compared.
+const CHECKED_FILE: &str = "index-checked-by.txt";
+
+/// Which indexes this version has compared with their drives.
+#[derive(Default)]
+struct Check {
+    done: Vec<u64>,
+    /// Slots that were told to, in this session.
+    asked: Vec<u16>,
+}
+
+impl Check {
+    fn of(text: &str) -> Check {
+        let mut lines = text.lines();
+        let same = lines.next() == Some(env!("CARGO_PKG_VERSION"));
+        let done = if same { lines.filter_map(|l| l.parse().ok()).collect() } else { Vec::new() };
+        Check { done, asked: Vec::new() }
+    }
+
+    fn to_text(&self) -> String {
+        let keys = self.done.iter().map(|k| format!("\n{k}"));
+        std::iter::once(env!("CARGO_PKG_VERSION").to_string()).chain(keys).collect()
+    }
+}
+
 impl Core {
     pub fn start(data: PathBuf, notify: Arc<dyn Fn(Notice) + Send + Sync>) -> io::Result<Arc<Core>> {
         std::fs::create_dir_all(&data)?;
@@ -314,6 +362,8 @@ impl Core {
             notify,
             stopping: AtomicBool::new(false),
             user_jobs: AtomicUsize::new(0),
+            done: Mutex::default(),
+            basket: Mutex::default(),
         }))
     }
 
@@ -472,6 +522,8 @@ impl Core {
         }
         let mut drives = sys::drive_mask();
         self.sync_volumes();
+        let mut check = Check::of(&std::fs::read_to_string(self.data.join(CHECKED_FILE)).unwrap_or_default());
+        self.check_after_update(&mut check);
         let mut token = apps::watch_token();
         self.reload_apps();
         let (mut saved, mut looked) = (Instant::now(), Instant::now());
@@ -480,6 +532,7 @@ impl Core {
         while !self.stopping.load(Relaxed) {
             std::thread::park_timeout(Duration::from_secs(2));
             self.updates.tick(self);
+            self.check_after_update(&mut check);
             self.note_folder(&mut visit);
             let mask = sys::drive_mask();
             let changed = mask != drives;
@@ -504,6 +557,27 @@ impl Core {
                 saved = Instant::now();
                 self.save_history();
             }
+        }
+    }
+
+    /// After an update every index is compared with its drive once, so that nothing that an earlier
+    /// version missed or got wrong stays. A drive counts once a scan of it succeeded; the others are
+    /// checked at a later start. Indexes made with other rules are built anew by the engine itself.
+    fn check_after_update(&self, check: &mut Check) {
+        let volumes = self.volumes();
+        let status = self.engine.status();
+        let before = check.done.len();
+        for m in &volumes {
+            let Some(slot) = m.slot.filter(|_| !check.done.contains(&m.info.key)) else { continue };
+            if status.iter().any(|s| s.slot == slot && s.last_scan.is_some()) {
+                check.done.push(m.info.key);
+            } else if !check.asked.contains(&slot) {
+                check.asked.push(slot);
+                self.engine.check(slot);
+            }
+        }
+        if check.done.len() != before {
+            let _ = launcher_core::write_atomic(&self.data.join(CHECKED_FILE), check.to_text().as_bytes());
         }
     }
 
@@ -537,6 +611,13 @@ impl Core {
         let Some(places) = places() else { return };
         let Ok(info) = fs::folder_root(folder) else { return };
         if info.network || info.removable {
+            return;
+        }
+        let drives = self.volumes();
+        if stopped(&settings, drives.iter().map(|m| &m.info), true)
+            .iter()
+            .any(|d| visited::is_within(folder, d))
+        {
             return;
         }
         let known = settings.index.visited.iter().any(|v| same_folder(&v.path, folder));
@@ -631,10 +712,11 @@ impl Core {
     fn missing_folders(&self) -> bool {
         let settings = self.settings();
         let mounted = self.mounted.lock();
+        let off = stopped(&settings, mounted.iter().map(|m| &m.info), false);
         let missing = |folder: &str| !mounted.iter().any(|m| same_folder(&m.info.root, folder));
         settings.index.extra_folders.iter().any(|f| missing(f))
             || personal_wanted(&settings).iter().any(|p| missing(p))
-            || visited_wanted(&settings).iter().any(|v| missing(v))
+            || visited_wanted(&settings, &off).iter().any(|v| missing(v))
             // A visited folder that was deleted is looked for: it leaves the list.
             || settings.index.visited.iter().any(|v| is_gone(&v.path))
     }
@@ -667,7 +749,7 @@ impl Core {
         // has one key, and one entry is kept.
         let mut folders = settings.index.extra_folders.clone();
         folders.extend(personal_wanted(&settings));
-        folders.extend(visited_wanted(&settings));
+        folders.extend(visited_wanted(&settings, &stopped(&settings, found.iter().map(|(v, _)| v), false)));
         for folder in &folders {
             if let Ok(info) = fs::folder_root(folder) {
                 // The two entries may differ in upper and lower case.
@@ -1002,8 +1084,7 @@ impl Core {
 
     /// Items that were saved as a new file have a new id. Their tags are found by the path.
     pub fn know_again(&self, items: impl Iterator<Item = (StableId, String)>) {
-        let at: std::collections::HashMap<String, StableId> =
-            items.map(|(id, path)| (text::fold(&path), id)).collect();
+        let at: HashMap<String, StableId> = items.map(|(id, path)| (text::fold(&path), id)).collect();
         let lost: Vec<UsageEntry> = self.with_history(|h| {
             let tagged = h.usage.entries().iter().filter(|e| !e.tags.is_empty());
             tagged.filter(|e| at.get(&text::fold(&e.path)).is_some_and(|id| *id != e.id)).cloned().collect()
@@ -1029,6 +1110,61 @@ impl Core {
         drop(h);
         self.history_dirty.store(true, Relaxed);
         true
+    }
+
+    // ---- the basket ---------------------------------------------------------------------------
+
+    pub fn basket_len(&self) -> usize {
+        self.basket.lock().len()
+    }
+
+    /// Adds these, or takes them out if all of them are in it. False: the basket is full.
+    pub fn change_basket(&self, items: &[(StableId, PathBuf)]) -> bool {
+        let mut basket = self.basket.lock();
+        let inside: HashSet<StableId> = basket.iter().map(|(id, _)| *id).collect();
+        if items.iter().all(|(id, _)| inside.contains(id)) {
+            let out: HashSet<StableId> = items.iter().map(|(id, _)| *id).collect();
+            basket.retain(|(id, _)| !out.contains(id));
+            return true;
+        }
+        let new: Vec<_> = items.iter().filter(|(id, _)| !inside.contains(id)).cloned().collect();
+        if basket.len() + new.len() > BASKET_MAX {
+            return false;
+        }
+        basket.extend(new);
+        true
+    }
+
+    /// The items in the basket, as the index knows them now. One that was saved as a new file or moved to
+    /// another drive has another id, and is found by its path.
+    pub fn basket_ids(&self) -> Vec<StableId> {
+        let mut basket = self.basket.lock().clone();
+        let mut changed = HashMap::new();
+        for (id, path) in &mut basket {
+            if self.engine.lookup_id(*id).is_none() {
+                if let Some(hit) = self.engine.lookup(&path.to_string_lossy()) {
+                    changed.insert(*id, hit.id);
+                    *id = hit.id;
+                }
+            }
+        }
+        if !changed.is_empty() {
+            for (id, _) in self.basket.lock().iter_mut() {
+                *id = changed.get(id).copied().unwrap_or(*id);
+            }
+        }
+        basket.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// Items have another path now.
+    pub fn basket_moved(&self, changes: &[Change]) {
+        let key = |p: &Path| text::fold(&p.to_string_lossy());
+        let to: HashMap<String, &PathBuf> = changes.iter().map(|c| (key(&c.from), &c.to)).collect();
+        for (_, path) in self.basket.lock().iter_mut() {
+            if let Some(new) = to.get(&key(path)) {
+                *path = (*new).clone();
+            }
+        }
     }
 
     pub fn record_destination(&self, folder: &str) {
@@ -1191,6 +1327,8 @@ fn current(e: &UsageEntry, at_path: Option<Hit>, by_id: impl FnOnce() -> Option<
 
 /// Tagged items that are looked for by their path in one search.
 const LOCATE_MAX: usize = 500;
+/// The basket is looked up item by item.
+const BASKET_MAX: usize = 5_000;
 
 /// Attributes of a folder that is never indexed as a visited folder.
 const ATTR_HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
@@ -1528,14 +1666,38 @@ mod tests {
     }
 
     #[test]
+    fn drives_checked_by_another_version_are_checked_again() {
+        let check = Check { done: vec![7, 9], asked: vec![1] };
+        assert_eq!(Check::of(&check.to_text()).done, [7, 9]);
+        for old in ["", "0.0.1", "0.0.1\n7\n9"] {
+            assert!(Check::of(old).done.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_stopped_drive_gets_no_visited_folders() {
+        let drives = [drive("C:", 1), drive("D:", 2), drive("E:", 3)];
+        let mut s = Settings::default();
+        let set = |key, enabled, paused| VolumeSetting { key, enabled, paused };
+        s.index.volumes = vec![set(2, false, false), set(3, true, true)];
+        assert_eq!(stopped(&s, drives.iter(), false), ["D:"], "C: was never on, which is another thing");
+        assert_eq!(stopped(&s, drives.iter(), true), ["D:", "E:"]);
+        s.index.visited =
+            [r"C:\Tools", r"D:\Work"].map(|path| VisitedFolder { path: path.into(), last_visit: 1 }).to_vec();
+        if places().is_some() {
+            assert_eq!(visited_wanted(&s, &["D:".into()]), [r"C:\Tools"]);
+        }
+    }
+
+    #[test]
     fn visited_folders_are_off_while_history_is_off() {
         let mut s = Settings::default();
         assert!(s.index.visited_folders);
         s.index.visited = vec![VisitedFolder { path: r"D:\Work".into(), last_visit: 1 }];
-        assert!(!visited_wanted(&s).is_empty() || places().is_none(), "on with history");
+        assert!(!visited_wanted(&s, &[]).is_empty() || places().is_none(), "on with history");
         s.privacy.history_enabled = false;
         s.validate();
         assert!(s.index.visited.is_empty(), "no visited folders while history is off");
-        assert!(visited_wanted(&s).is_empty());
+        assert!(visited_wanted(&s, &[]).is_empty());
     }
 }

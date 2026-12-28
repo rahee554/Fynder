@@ -17,8 +17,8 @@
 <meta property="og:image:alt" content="Fynder. Type a few letters. Open the file.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#1f5ae0" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1b3b9b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121419" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="preload" href="fonts/outfit-semibold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
@@ -26,9 +26,9 @@
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
-<div class="field">
+<div class="head">
   <header class="top wrap">
-    <a class="brand" href="index.html" aria-label="Fynder, home" aria-current="page"><img src="img/logo-on-blue.svg" width="153" height="40" alt=""></a>
+    <a class="brand" href="index.html" aria-label="Fynder, home" aria-current="page"><picture><source media="(prefers-color-scheme: dark)" srcset="img/logo-dark.svg"><img src="img/logo.svg" width="153" height="40" alt=""></picture></a>
     <nav aria-label="Main">
       <a href="features.html">Features</a>
       <a href="docs.html">Docs</a>
@@ -42,9 +42,9 @@
   <section class="hero wrap" aria-labelledby="title">
     <h1 id="title">Type a few letters. <span>Open the file.</span></h1>
     <div class="lede">
-      <p>Fynder searches your drives from inside File Explorer, or from anywhere with two taps of Ctrl. Free, open source, and written in Rust for Windows 10 and 11.</p>
+      <p>Search your drives from inside File Explorer, or from anywhere with two taps of Ctrl. Free and open source, for Windows 10 and 11.</p>
       <p class="cta"><a class="btn" href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe">Download for Windows</a><a class="btn quiet" href="https://github.com/rahee554/Fynder">View on GitHub</a></p>
-      <p class="state">Version 0.4, a public preview. MIT licence.</p>
+      <p class="state">Version 0.4, a public preview. No account, no telemetry.</p>
     </div>
 
     <div class="stage">
@@ -101,34 +101,46 @@
           <svg viewBox="0 0 160 100" class="screen" aria-hidden="true"><path class="s0" d="M0 0H160V100H0Z"/><path class="s1" d="M20 14H140V86H20Z"/><path class="s2" d="M20 14H140V22H20ZM28 30H60V34H28ZM28 40H72V44H28ZM28 50H54V54H28ZM28 60H66V64H28Z"/><path class="hit" d="M88 58H140V86H88Z"/></svg>
           <h3>In File Explorer</h3>
           <p class="how">Start typing</p>
-          <p>Type while a file list has the focus. Results open in the bottom-right corner of that window: this folder first, then this drive, then the others. Enter opens a file, or takes the same window to a folder.</p>
+          <p>Results open in the corner of that window: this folder first, then this drive, then the others.</p>
         </li>
         <li>
           <svg viewBox="0 0 160 100" class="screen" aria-hidden="true"><path class="s0" d="M0 0H160V100H0Z"/><path class="hit" d="M40 24H120V60H40Z"/></svg>
           <h3>Anywhere else</h3>
           <p class="how"><span class="keys"><kbd>Ctrl</kbd></span> twice</p>
-          <p>Tap Ctrl twice and the launcher opens over whatever you are doing, with files, apps, commands, web searches and sums in one list.</p>
+          <p>Files, apps, commands, web searches and sums in one list.</p>
         </li>
         <li>
           <svg viewBox="0 0 160 100" class="screen" aria-hidden="true"><path class="s0" d="M0 0H160V100H0Z"/><path class="s1" d="M34 20H126V80H34Z"/><path class="hit" d="M42 27H118V34H42Z"/><path class="s2" d="M42 42H80V46H42ZM42 52H90V56H42ZM42 62H72V66H42Z"/></svg>
           <h3>In open and save dialogs</h3>
           <p class="how"><span class="keys"><kbd>Ctrl</kbd> + <kbd>G</kbd></span></p>
-          <p>Quick Switch moves the dialog to the folder you already have open in Explorer, so you do not click your way there a second time.</p>
+          <p>The dialog goes to the folder you already have open in Explorer.</p>
         </li>
         <li>
           <svg viewBox="0 0 160 100" class="screen" aria-hidden="true"><path class="s0" d="M0 0H160V100H0Z"/><path class="hit" d="M12 10H148V90H12Z"/><path class="s3" d="M12 22H148V24H12ZM60 24H62V90H60ZM104 24H106V90H104Z"/></svg>
           <h3>For the long lists</h3>
           <p class="how"><span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span> in the launcher</p>
-          <p>Deep search is a full window: columns you can sort, filters, ticking many files to copy or move them at once, tags, a preview, and searches you can save.</p>
+          <p>A full window to sort, filter, and copy, move or rename many files at once.</p>
         </li>
     </ul>
+  </section>
+
+  <section class="band" aria-labelledby="look-h">
+    <div class="wrap">
+      <h2 id="look-h">What it looks like</h2>
+      <figure class="shot mid"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/explorer-dark.png"><img src="img/shots/explorer-light.png" width="900" height="560" alt="A file manager window. In its bottom-right corner the Fynder bar lists matches for rep, in sections from near to far." loading="lazy" decoding="async"></picture><figcaption>Typing “rep” in a folder. The window behind the bar is a drawing, and file names are made up.</figcaption></figure>
+      <div class="pair">
+        <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-dark.png"><img src="img/shots/launcher-light.png" width="640" height="454" alt="The launcher with eight results for report. The matching letters are highlighted." loading="lazy" decoding="async"></picture><figcaption>The launcher, opened with two taps of Ctrl.</figcaption></figure>
+        <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-actions-dark.png"><img src="img/shots/launcher-actions-light.png" width="640" height="341" alt="The launcher with a list of actions beside the results: open, show in folder, open with, copy, terminal, favorites, recycle bin." loading="lazy" decoding="async"></picture><figcaption>The actions of a result.</figcaption></figure>
+      </div>
+      <p class="more"><a href="features.html">All features, with pictures</a></p>
+    </div>
   </section>
 
   <section class="wrap split" id="type" aria-labelledby="type-h">
     <div class="side">
       <h2 id="type-h">What you can type</h2>
-      <p>Most of the time a few letters of the name will do. When there are too many results, add a word that says where, what kind, how big or how old.</p>
-      <p>Click any of these to run it in the demo. The <a href="docs.html#syntax">search syntax</a> page has the full list.</p>
+      <p>A few letters of the name will do. If there are too many results, say where, what kind or how big.</p>
+      <p>Click one to run it in the demo. <a href="docs.html#syntax">All of the search syntax</a></p>
     </div>
     <div>
         <h3>Part of a name</h3>
@@ -136,7 +148,6 @@
           <li><button type="button" class="q" data-in="explorer" data-q="qrep4">qrep4</button><span>Letters from the starts of words are enough.</span></li>
           <li><button type="button" class="q" data-in="explorer" data-q="work\client\note">work\client\note</button><span>Part of the path, part of the name.</span></li>
           <li><button type="button" class="q" data-in="explorer" data-q="&quot;meeting notes&quot;">&quot;meeting notes&quot;</button><span>These words exactly, in this order.</span></li>
-          <li><button type="button" class="q" data-in="explorer" data-q="report -draft">report -draft</button><span>Leaves out names with “draft”.</span></li>
         </ul>
         <h3>A place, a kind, a size, a date</h3>
         <ul class="queries">
@@ -144,54 +155,24 @@
           <li><button type="button" class="q" data-in="explorer" data-q="ext:pdf invoice">ext:pdf invoice</button><span>One extension, or several: <code>ext:rs;toml</code>.</span></li>
           <li><button type="button" class="q" data-in="explorer" data-q="doc: contract">doc: contract</button><span>Documents only. Also <code>pic:</code> <code>image:</code> <code>video:</code> <code>audio:</code>.</span></li>
           <li><button type="button" class="q" data-in="explorer" data-q="size:&gt;100mb">size:&gt;100mb</button><span>Everything larger than 100 MB.</span></li>
-          <li><button type="button" class="q" data-in="explorer" data-q="modified:7d">modified:7d</button><span>Changed in the last seven days.</span></li>
         </ul>
         <h3>Not a file at all</h3>
         <ul class="queries">
           <li><button type="button" class="q" data-in="launcher" data-q="calc">calc</button><span>Installed apps are in the same list.</span></li>
-          <li><button type="button" class="q" data-in="launcher" data-q="lock">lock</button><span>So are commands: lock, sleep, terminal, Task Manager.</span></li>
           <li><button type="button" class="q" data-in="launcher" data-q="gh slint">gh slint</button><span>A web keyword opens your browser with that search.</span></li>
           <li><button type="button" class="q" data-in="launcher" data-q="(1240 + 380) * 1.2">(1240 + 380) * 1.2</button><span>Sums, as you type them.</span></li>
-          <li><button type="button" class="q" data-in="launcher" data-q="5 ft in cm">5 ft in cm</button><span>Lengths, weights, temperatures, data sizes.</span></li>
         </ul>
     </div>
   </section>
 
-  <section class="band" aria-labelledby="look-h">
-    <div class="wrap">
-      <h2 id="look-h">What it looks like</h2>
-      <p class="intro">These are pictures of the real interface, drawn off screen by its own code. File names in the pictures are made up.</p>
-      <figure class="shot mid"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/explorer-dark.png"><img src="img/shots/explorer-light.png" width="900" height="560" alt="A file manager window. In its bottom-right corner the Fynder bar lists matches for rep, in sections from near to far." loading="lazy" decoding="async"></picture><figcaption>Typing “rep” in a folder. The window behind the bar is a drawing.</figcaption></figure>
-      <div class="pair">
-        <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-dark.png"><img src="img/shots/launcher-light.png" width="640" height="454" alt="The launcher with eight results for report. The matching letters are highlighted." loading="lazy" decoding="async"></picture><figcaption>The launcher, opened with two taps of Ctrl.</figcaption></figure>
-        <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-actions-dark.png"><img src="img/shots/launcher-actions-light.png" width="640" height="408" alt="The launcher with a list of actions beside the results: open, show in folder, open with, copy, terminal, favorites, recycle bin." loading="lazy" decoding="async"></picture><figcaption>The actions of a result.</figcaption></figure>
-      </div>
-      <p class="more"><a href="features.html">All features, with pictures</a></p>
-    </div>
-  </section>
-
-  <section id="index" aria-labelledby="index-h">
-    <div class="wrap">
-      <h2 id="index-h">How the index works</h2>
-      <p class="intro">Searching the disk on every key press would be slow. Fynder keeps a list of names for each drive and searches that.</p>
-      <figure>
-        <div class="flow">
-          <div class="n src a"><b>First scan</b><span>Reads the folders you can open</span></div>
-          <div class="n src b"><b>NTFS change journal</b><span>Windows notes every new, renamed and deleted file</span></div>
-          <div class="n c"><b>Snapshot</b><span>One file per drive, mapped into memory</span></div>
-          <div class="n d"><b>Delta</b><span>Recent changes, kept in memory</span></div>
-          <div class="n scan"><b>SIMD scan</b><span>Compares many bytes of the names at once</span></div>
-          <div class="n res"><b>Results</b><span>Only files you have access to</span></div>
-        </div>
-        <figcaption>When the delta grows, it is merged into a new snapshot in the background.</figcaption>
-      </figure>
+  <section class="wrap" id="index" aria-labelledby="index-h">
+      <h2 id="index-h">Fast and light</h2>
       <div class="facts">
-        <div><h3>Ready when Fynder starts</h3><p>The snapshot is mapped into memory, not read in full, so it can be searched right after the start. When Windows needs the memory, it can take back the parts not in use.</p></div>
-        <div><h3>Always current</h3><p>Fynder follows the journal that NTFS already keeps, so it does not crawl your drives again. After a restart it picks up where it stopped.</p></div>
-        <div><h3>No admin prompt</h3><p>The first scan and the updates work with your own rights. The optional turbo scan reads the NTFS file table instead. It asks Windows for permission once and ends with the scan.</p></div>
-        <div><h3>Drives stay apart</h3><p>Every indexed drive has its own index. Drive C: is off by default, and only your personal folders on it are in the index until you switch it on. <code>E: report</code> reads the one for E and leaves the others alone. Close matches such as abbreviations are tried only when exact text does not fill the list.</p></div>
+        <div><h3>Ready when Fynder starts</h3><p>Fynder keeps a list of names for each drive and searches that, not the disk. The list is ready right after the start.</p></div>
+        <div><h3>Always current</h3><p>It follows the change journal that Windows keeps for NTFS drives, so it does not crawl your drives again.</p></div>
+        <div><h3>No admin prompt</h3><p>Fynder installs, scans and updates with your own rights.</p></div>
+        <div><h3>Little memory</h3><p>8 to 21 MB while it waits, measured with 7.4 million files and folders. <a href="faq.html#questions">More numbers</a></p></div>
       </div>
-    </div>
   </section>
 
   <section class="wrap split" id="privacy" aria-labelledby="priv-h">
@@ -208,57 +189,23 @@
     </dl>
   </section>
 
-  <section class="band" id="project-status" aria-labelledby="status-h">
-    <div class="wrap">
-      <h2 id="status-h">Where the project stands</h2>
-      <p class="intro">Version 0.4 is a public preview. Get the <a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe">installer</a> or the <a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Portable.zip">portable zip</a>, and expect a few gaps.</p>
-      <div class="three">
-        <div><h3>In version 0.4</h3><ul class="list">
-          <li>Launcher, Explorer bar and Quick Switch</li>
-          <li>Index with live updates, search syntax, history</li>
-          <li>Deep search window, settings window, optional turbo scan</li>
-          <li>Apps, commands, web keywords, calculator</li>
-          <li>Actions, previews, favorites</li>
-          <li>Tray icon and desktop search box</li>
-          <li>Updates itself; one switch turns that off</li>
-        </ul></div>
-        <div><h3>Good to know</h3><ul class="list">
-          <li>The files are not code signed yet, so Windows may ask before the first start</li>
-          <li>Tested on Windows 11. Reports from Windows 10 are welcome</li>
-          <li>Not tested with screen readers yet</li>
-        </ul></div>
-        <div><h3>Next</h3><ul class="list">
-          <li>Tests on more machines</li>
-          <li>Code signing</li>
-          <li>ARM64</li>
-        </ul></div>
-      </div>
-      <p class="more"><a href="https://github.com/rahee554/Fynder/blob/main/docs/TASKS.md">Task list</a> <a href="https://github.com/rahee554/Fynder/releases">Releases</a></p>
-    </div>
-  </section>
-
-  <section class="wrap two" id="build" aria-labelledby="build-h">
-    <div>
-      <h2 id="build-h">Build it</h2>
-      <p>You need Windows 10 (1809 or later) or 11, <a href="https://rustup.rs">Rust</a> 1.93 or newer and the Visual Studio C++ build tools.</p>
-<pre tabindex="0" aria-label="Commands"><code>git clone https://github.com/rahee554/Fynder.git
-cd Fynder
-cargo run --release -p fynder</code></pre>
-      <p><a href="docs.html#build">Step by step</a></p>
-    </div>
-    <div>
-      <h2>Help out</h2>
-      <p>Reports from real machines help most right now: odd drives, unusual file dialogs, keyboard layouts, screen readers. Say what you typed, what you expected and what you got.</p>
-      <p>The search logic is plain Rust with tests and runs without a window, so it is a good place to start with code.</p>
-      <p><a href="contribute.html">How to contribute</a></p>
-    </div>
+  <section class="wrap" id="project-status" aria-labelledby="status-h">
+    <h2 id="status-h">Get Fynder</h2>
+    <p class="intro">Version 0.4 is a public preview, so expect a few gaps.</p>
+    <p class="cta"><a class="btn" href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe">Download for Windows</a><a class="btn quiet" href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Portable.zip">Portable zip</a></p>
+    <ul class="dots">
+      <li>The files are not code signed yet, so Windows may ask before the first start.</li>
+      <li>Tested on Windows 11. Reports from Windows 10 are welcome.</li>
+      <li>Not tested with screen readers yet.</li>
+    </ul>
+    <p class="more"><a href="docs.html#start">How to install</a> <a href="docs.html#build">Build from source</a> <a href="contribute.html">Contribute</a></p>
   </section>
 </main>
 
 <footer>
   <div class="wrap">
     <div class="foot-row">
-      <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="153" height="40" alt=""></a>
+      <a class="brand" href="index.html" aria-label="Fynder, home"><picture><source media="(prefers-color-scheme: dark)" srcset="img/logo-dark.svg"><img src="img/logo.svg" width="153" height="40" alt=""></picture></a>
       <nav aria-label="Footer">
       <a href="features.html">Features</a>
       <a href="docs.html">Docs</a>

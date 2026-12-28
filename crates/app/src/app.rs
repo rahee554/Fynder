@@ -2,10 +2,12 @@
 use crossbeam_channel::Receiver;
 use launcher_core::commands::CommandId;
 use launcher_core::settings::{EnterOnFile, Settings, Theme as ThemeChoice};
+use search_core::StableId;
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Global, PhysicalPosition, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
@@ -50,7 +52,7 @@ thread_local! {
 }
 
 /// Hidden for this long: free memory goes back to Windows, and later the big windows are closed.
-const TRIM_AFTER: Duration = Duration::from_secs(8);
+const TRIM_AFTER: Duration = Duration::from_secs(45);
 const RELEASE_AFTER: Duration = Duration::from_secs(60);
 
 /// Runs on the UI thread, soon. Dropped when the app is shutting down.
@@ -97,6 +99,8 @@ pub struct App {
 /// Looks of all windows, from the settings and Windows.
 pub struct Look {
     dark: bool,
+    /// Liquid Glass. Never with a contrast theme.
+    glass: bool,
     accent: slint::Color,
     scale: f32,
     contrast: Option<ContrastColors>,
@@ -123,8 +127,9 @@ impl Look {
             dark: match s.appearance.theme {
                 ThemeChoice::Light => false,
                 ThemeChoice::Dark => true,
-                ThemeChoice::System => window::system_dark_mode(),
+                ThemeChoice::System | ThemeChoice::Glass => window::system_dark_mode(),
             },
+            glass: s.appearance.theme == ThemeChoice::Glass && contrast.is_none(),
             accent: rgb(accent),
             scale: s.appearance.font_scale,
             contrast,
@@ -138,6 +143,7 @@ impl Look {
     {
         let theme = w.global::<Theme>();
         theme.set_dark(self.dark);
+        theme.set_glass(self.glass);
         theme.set_accent(self.accent);
         theme.set_font_scale(self.scale);
         theme.set_high_contrast(self.contrast.is_some());
@@ -209,6 +215,17 @@ macro_rules! callbacks {
         let call = with.clone();
         w.on_places(move || call(&|a| a.toggle_places(&a.$field)));
         let call = with.clone();
+        w.on_toggle_hidden(move || call(&|a| a.toggle_hidden(&a.$field)));
+        let call = with.clone();
+        w.on_open_settings(move || {
+            call(&|a| {
+                a.dismiss(&a.$field, false);
+                a.open_settings(0);
+            })
+        });
+        let call = with.clone();
+        w.on_open_deep_search(move || call(&|a| a.to_deep(&a.$field)));
+        let call = with.clone();
         w.on_favorite(move |i| call(&|a| a.favorite(&a.$field, i.max(0) as usize)));
         let call = with.clone();
         w.on_move_row(move |i, by| call(&|a| a.move_row(&a.$field, i.max(0) as usize, by)));
@@ -271,19 +288,12 @@ impl App {
         let with = callbacks!(&app, launcher);
         let l = &app.launcher.window;
         let call = with.clone();
-        l.on_open_settings(move || {
-            call(&|a| {
-                a.dismiss(&a.launcher, false);
-                a.open_settings(0);
-            })
-        });
-        let call = with.clone();
-        l.on_open_deep_search(move || call(&|a| a.launcher_to_deep()));
-        let call = with.clone();
         l.on_update_chosen(move || call(&|a| a.install_update(true)));
         l.on_preview_requested(move |i| with(&|a| a.preview_row(i.max(0) as usize)));
         let with = callbacks!(&app, bar);
-        app.bar.window.on_wanted_height_changed(move |_| with(&|a| a.place_bar()));
+        // Later: resizing the window inside a handler of Slint leaves new rows undrawn.
+        app.bar.window.on_wanted_height_changed(|_| on_ui(|a| a.place_bar()));
+        drop(with);
 
         app.restyle();
         app.refresh_summary();
@@ -340,7 +350,7 @@ impl App {
                 if !self.launcher.is_visible() {
                     self.show_launcher("", None);
                 } else if settings.hotkeys.double_ctrl_again_deep {
-                    self.launcher_to_deep();
+                    self.to_deep(&self.launcher);
                 } else {
                     self.dismiss(&self.launcher, true);
                 }
@@ -616,6 +626,38 @@ impl App {
         *self.refused.borrow_mut() = refused;
     }
 
+    /// Says once that another program holds the hotkey of the launcher or of deep search, and again only
+    /// if it is about other keys.
+    fn tell_refused(&self) {
+        let s = self.core.settings();
+        let named = [
+            (0, &s.hotkeys.launcher, "the launcher"),
+            (1, &s.hotkeys.deep_search, "deep search"),
+            (2, &s.hotkeys.search_folder, "the search in a folder"),
+        ];
+        let lost: Vec<(&str, &str)> = named
+            .iter()
+            .filter(|(row, ..)| self.hotkey_refused(*row))
+            .map(|(_, keys, what)| (keys.as_str(), *what))
+            .collect();
+        let path = self.core.data.join("hotkeys-taken.txt");
+        let now: String = lost.iter().map(|(keys, _)| format!("{keys}\n")).collect();
+        let before = std::fs::read_to_string(&path).unwrap_or_default();
+        if now == before {
+            return;
+        }
+        if let Err(e) = launcher_core::write_atomic(&path, now.as_bytes()) {
+            // Better silent than the same message at every start.
+            eprintln!("{}: {e}", path.display());
+            return;
+        }
+        if let Some((keys, what)) = lost.first() {
+            let title = format!("Another program uses {keys}");
+            self.core
+                .tell(&title, &format!("It does not open {what} now. Choose another in Settings > Hotkeys."));
+        }
+    }
+
     /// Whether another program holds the hotkey in this row of the settings page (0: launcher,
     /// 1: deep search, 2: this folder, 3: Quick Switch).
     pub fn hotkey_refused(&self, row: usize) -> bool {
@@ -628,6 +670,8 @@ impl App {
         let look = Look::current(&s);
         look.apply(&self.launcher.window);
         look.apply(&self.bar.window);
+        self.launcher.window.set_always_boxes(s.appearance.always_checkboxes);
+        self.bar.window.set_always_boxes(s.appearance.always_checkboxes);
         self.launcher.window.set_max_rows(s.general.max_rows as i32);
         self.bar.window.set_max_rows(s.explorer.max_rows as i32);
         self.bar.window.set_enter_selects(s.explorer.enter_on_file == EnterOnFile::Select);
@@ -678,6 +722,7 @@ impl App {
         if !o.is_visible() {
             window::remember_foreground();
             self.place_launcher();
+            self.glass_launcher(self.placed.get());
         }
         {
             let mut s = o.state.borrow_mut();
@@ -738,25 +783,55 @@ impl App {
             return;
         }
         let usual = window::place_center_top(monitor.work, size.0, size.1);
+        if o.window.global::<Theme>().get_glass() {
+            window::set_captured(o.hwnd(), false);
+            self.glass_launcher((at.x, at.y));
+            window::set_captured(o.hwnd(), true);
+        }
         let near = monitor.scale(24);
         let place = ((at.x - usual.0).abs() > near || (at.y - usual.1).abs() > near)
             .then(|| widget::fraction(monitor.work, size, (at.x, at.y)));
         self.core.change_settings(|s| s.general.launcher_position = place);
     }
 
+    /// What is behind the launcher becomes its background, in the Liquid Glass theme.
+    fn glass_launcher(&self, (x, y): (i32, i32)) {
+        let w = &self.launcher.window;
+        let Some(monitor) = window::monitor_rect_for_cursor().filter(|_| w.global::<Theme>().get_glass())
+        else {
+            return w.set_glass(Default::default());
+        };
+        let (width, full) = self.launcher_size(&monitor);
+        let headings = monitor.scale((w.global::<Theme>().get_section() * 5.0) as i32);
+        w.set_glass(self.glass(window::Rect {
+            left: x,
+            top: y,
+            right: x + width,
+            bottom: y + full + headings,
+        }));
+    }
+
+    fn glass(&self, area: window::Rect) -> slint::Image {
+        let dark = Look::current(&self.core.settings()).dark;
+        let Some(p) = windows_platform::input::glass::behind(area, dark) else { return Default::default() };
+        slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(&p.rgba, p.width, p.height))
+    }
+
     /// The search goes on in the big window.
-    fn launcher_to_deep(&self) {
-        let (text, scope) = {
-            let s = self.launcher.state.borrow();
+    fn to_deep<W: Panel>(&self, o: &Overlay<W>) {
+        let (text, scope, ticked) = {
+            let s = o.state.borrow();
+            let ticked: Vec<_> =
+                s.ticked_items().iter().filter_map(|i| Some((i.id()?, i.path()?.clone()))).collect();
             let text = match (&s.mode, &s.places) {
-                (Mode::Search, None) => self.launcher.window.text(),
+                (Mode::Search, None) => o.window.text(),
                 (Mode::Search, Some(before)) => before.into(),
                 (Mode::Rename { .. } | Mode::Tags { .. }, _) => Default::default(),
             };
-            (text, s.scope.clone())
+            (text, s.scope.clone(), ticked)
         };
-        self.dismiss(&self.launcher, false);
-        self.open_deep(&text, scope);
+        self.dismiss(o, false);
+        self.open_deep_with(&text, scope, ticked, None);
     }
 
     pub fn scope_changed(&self, surface: Surface) {
@@ -830,6 +905,13 @@ impl App {
         if let Some((x, y)) = window::place_bottom_right_of(target.top, w, h, monitor.scale(BAR_MARGIN)) {
             o.state.borrow_mut().anchor = (x + w, y + h);
         }
+        let (right, bottom) = o.state.borrow().anchor;
+        o.window.set_glass(if o.window.global::<Theme>().get_glass() {
+            let full = (o.window.get_full_height() * monitor.dpi as f32 / 96.0).round() as i32;
+            self.glass(window::Rect { left: right - w, top: bottom - full, right, bottom })
+        } else {
+            Default::default()
+        });
         self.place_bar();
         window::set_cloaked(o.hwnd(), false);
         if !window::activate(o.hwnd()) {
@@ -870,9 +952,16 @@ impl App {
     }
 
     /// Follows the wanted height; the bottom-right corner stays where it is.
-    fn place_bar(&self) {
+    pub fn place_bar(&self) {
+        if self.bar.is_visible() {
+            self.resize_bar();
+        }
+    }
+
+    /// Also while the bar is hidden.
+    pub fn resize_bar(&self) {
         let (right, bottom) = self.bar.state.borrow().anchor;
-        if !self.bar.is_visible() || (right, bottom) == (0, 0) {
+        if (right, bottom) == (0, 0) {
             return;
         }
         let top = self.bar.state.borrow().host.map_or(0, |h| h.top);
@@ -960,15 +1049,32 @@ impl App {
     }
 
     pub fn open_deep(&self, text: &str, scope: Option<String>) {
+        self.open_deep_with(text, scope, Vec::new(), None);
+    }
+
+    /// Everything elsewhere that has the name of this folder, to be moved into it.
+    pub fn open_gather(&self, name: &str, folder: PathBuf) {
+        self.open_deep_with(&format!("\"{}\"", name.replace('"', "")), None, Vec::new(), Some(folder));
+    }
+
+    /// `ticked`: items that are selected there. `gather`: the folder that files are brought to.
+    fn open_deep_with(
+        &self,
+        text: &str,
+        scope: Option<String>,
+        ticked: Vec<(StableId, PathBuf)>,
+        gather: Option<PathBuf>,
+    ) {
         if self.deep.borrow().is_none() {
-            match Deep::new(self.core.clone(), self.deep_view.get()) {
+            let view = self.deep_view.get().or_else(|| View::read(&self.core.data));
+            match Deep::new(self.core.clone(), view) {
                 Ok(w) => *self.deep.borrow_mut() = Some(w),
                 Err(e) => return self.core.tell("The search window could not be opened", &e.to_string()),
             }
         }
         if let Some(w) = self.deep_ui() {
             w.restyle(&Look::current(&self.core.settings()));
-            w.open(text, scope);
+            w.open(text, scope, ticked, gather);
         }
     }
 
@@ -1059,6 +1165,7 @@ async fn attach(app: Weak<App>) -> Result<(), slint::PlatformError> {
     app.bar.attach()?;
     wire(&app, &app.bar);
     app.register_hotkeys();
+    app.tell_refused();
     app.place_widget();
     app.drain();
     READY.store(true, Relaxed);
@@ -1066,7 +1173,7 @@ async fn attach(app: Weak<App>) -> Result<(), slint::PlatformError> {
     app.arguments(&args);
     if args.first().is_some_and(|a| a == "--updated") {
         let title = format!("Fynder {} is installed", env!("CARGO_PKG_VERSION"));
-        app.core.tell(&title, "It waits here, as before.");
+        app.core.tell(&title, "It waits here, as before, and checks your index in the background.");
     }
     Ok(())
 }

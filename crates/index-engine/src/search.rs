@@ -62,8 +62,6 @@ pub struct SearchOptions {
     pub only: Option<Vec<StableId>>,
     pub fuzzy: bool,
     pub hidden: Hidden,
-    /// When nothing matches, look among the hidden items that `hidden` left out.
-    pub hidden_last: bool,
     /// Without a text: the newest first. For `Relevance` only.
     pub newest: bool,
     /// When nothing matches, look for similar names: one letter off, or only some of the words.
@@ -80,7 +78,6 @@ impl Default for SearchOptions {
             only: None,
             fuzzy: true,
             hidden: Hidden::All,
-            hidden_last: false,
             newest: false,
             loose: false,
         }
@@ -92,8 +89,8 @@ impl Default for SearchOptions {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hidden {
     All,
-    /// Hidden folders by their name, but neither hidden files nor anything inside a hidden folder.
-    Folders,
+    /// Neither hidden items nor anything inside a hidden folder; `Found::has_hidden` says if any matched.
+    None,
     /// Only hidden items and what is inside hidden folders.
     Only,
 }
@@ -120,10 +117,8 @@ pub(crate) struct Found {
     pub total: usize,
     /// Nothing matched; these names are only similar.
     pub loose: bool,
-    /// Only hidden items matched, see `SearchOptions::hidden_last`.
-    pub hidden: bool,
-    /// Hidden items with the words in their names, while `hits` are only abbreviations.
-    pub aside: Vec<Ranked>,
+    /// Hidden items have the words as well, and `Hidden::None` left them out.
+    pub has_hidden: bool,
 }
 
 enum Kind {
@@ -199,7 +194,9 @@ struct Plan<'q> {
     not_exts: Vec<Vec<u8>>,
     hidden: Hidden,
     /// Something matched but was left out as hidden.
-    left_out: AtomicBool,
+    /// Whether hidden matches are looked for. Not among what the user marked: that is always shown.
+    asks: bool,
+    has_hidden: AtomicBool,
     newest: bool,
     /// Several plain or quoted terms, which may stand side by side in a name.
     run: bool,
@@ -432,7 +429,9 @@ impl<'a> Eval<'a> {
     /// Whether `Plan::hidden` lets a record through. For records that match otherwise: this looks at
     /// the folders above.
     fn visible(&mut self, node: u32) -> bool {
-        if self.plan.hidden == Hidden::All {
+        // Once one is known, showing all needs no look at the folders any more.
+        let seen = |plan: &Plan| !plan.asks || plan.has_hidden.load(AtomicOrdering::Relaxed);
+        if self.plan.hidden == Hidden::All && seen(self.plan) {
             return true;
         }
         let vol = self.vol;
@@ -442,12 +441,11 @@ impl<'a> Eval<'a> {
         if self.plan.hidden == Hidden::Only {
             return own || inside;
         }
-        let folder = flags & flags::DIR != 0 && flags & flags::SYSTEM == 0;
-        let shown = !inside && (!own || folder);
+        let shown = !inside && !own;
         if !shown {
-            self.plan.left_out.store(true, AtomicOrdering::Relaxed);
+            self.plan.has_hidden.store(true, AtomicOrdering::Relaxed);
         }
-        shown
+        shown || self.plan.hidden == Hidden::All
     }
 
     fn is_buried(&mut self, dir: u32, depth: usize) -> bool {
@@ -828,7 +826,7 @@ pub(crate) fn run(targets: &[Target], query: &Query, opts: &SearchOptions, cance
         exts.extend(kinds::APP.iter().map(|e| e.as_bytes().to_vec()));
     }
     let terms: Vec<CTerm> = query.terms.iter().take(MAX_TERMS).map(CTerm::new).collect();
-    let mut plan = Plan {
+    let plan = Plan {
         query,
         run: terms.len() > 1 && terms.iter().all(|t| t.contiguous() && !t.needle.text.is_empty()),
         newest: opts.newest && opts.sort == SortKey::Relevance,
@@ -843,34 +841,18 @@ pub(crate) fn run(targets: &[Target], query: &Query, opts: &SearchOptions, cance
             Some(_) => Hidden::All,
             None => opts.hidden,
         },
-        left_out: AtomicBool::new(false),
+        asks: opts.only.is_none(),
+        has_hidden: AtomicBool::new(false),
     };
     let volumes: Vec<Volume> = targets.iter().map(|t| Volume::new(t, &plan)).collect();
     let cap = if opts.sort == SortKey::Relevance { opts.limit } else { usize::MAX };
 
-    let (mut loose, mut hidden, mut aside) = (false, false, Vec::new());
+    let (mut loose, mut has_hidden) = (false, false);
     let best = match &opts.only {
         Some(ids) => listed(&plan, &volumes, ids, opts, cap),
         None => {
-            let mut best = everywhere(&plan, &volumes, opts, cap, cancel);
-            if opts.hidden_last
-                && plan.hidden == Hidden::Folders
-                && best.literal == 0
-                && plan.left_out.load(AtomicOrdering::Relaxed)
-                && !cancel.is_cancelled()
-            {
-                plan.hidden = Hidden::Only;
-                if best.items.is_empty() {
-                    best = everywhere(&plan, &volumes, opts, cap, cancel);
-                    hidden = !best.items.is_empty();
-                } else {
-                    // Some name can nearly always be read as an abbreviation. That does not keep a
-                    // hidden file with this very name from being found.
-                    let literal = SearchOptions { fuzzy: false, ..opts.clone() };
-                    aside = everywhere(&plan, &volumes, &literal, cap, cancel).items;
-                }
-                plan.hidden = Hidden::Folders;
-            }
+            // Only names that have the words count: nearly every word abbreviates some hidden name.
+            let mut best = everywhere(&plan, &volumes, opts, cap, cancel, &mut has_hidden);
             // A quoted phrase is meant literally.
             let may = opts.loose
                 && opts.sort == SortKey::Relevance
@@ -883,7 +865,7 @@ pub(crate) fn run(targets: &[Target], query: &Query, opts: &SearchOptions, cance
             let weak = several
                 && best.total < FUZZY_BELOW
                 && best.items.iter().all(|r| r.score < TIER_WORD / 4 + PARENT_MATCH_BASE);
-            if may && (best.literal == 0 || weak) && !hidden && aside.is_empty() && !cancel.is_cancelled() {
+            if may && (best.literal == 0 || weak) && !cancel.is_cancelled() {
                 let mut similar = scan(&plan, &volumes, &[Pass::Loose { all: true }], false, cap, cancel);
                 let abbreviated = !best.items.is_empty();
                 if abbreviated && !several {
@@ -908,9 +890,7 @@ pub(crate) fn run(targets: &[Target], query: &Query, opts: &SearchOptions, cance
     let Best { items: mut hits, total, .. } = best;
     sort(&volumes, &mut hits, opts);
     hits.truncate(opts.limit);
-    sort(&volumes, &mut aside, opts);
-    aside.truncate(opts.limit);
-    Found { hits, total, loose, hidden, aside }
+    Found { hits, total, loose, has_hidden }
 }
 
 fn everywhere(
@@ -919,6 +899,7 @@ fn everywhere(
     opts: &SearchOptions,
     cap: usize,
     cancel: &CancelToken,
+    has_hidden: &mut bool,
 ) -> Best {
     let all_contiguous = plan.terms.iter().all(CTerm::contiguous);
     let has_text = |t: &CTerm| !t.needle.text.is_empty();
@@ -939,6 +920,7 @@ fn everywhere(
     }
     let mut best = scan(plan, volumes, &passes, all_contiguous, cap, cancel);
     let literal = best.total;
+    *has_hidden = plan.has_hidden.load(AtomicOrdering::Relaxed);
 
     let too_few = best.total < FUZZY_BELOW.min(opts.limit);
     let worth_it = |t: &CTerm| matches!(t.kind, Kind::Contiguous { fuzzy: true }) && t.needle.text.len() > 1;

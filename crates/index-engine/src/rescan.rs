@@ -266,12 +266,15 @@ impl EntrySink for Compare<'_> {
         if closed {
             if !file {
                 self.inside.insert(e.id);
-            } else if name.as_deref().is_some_and(|n| smart::marker(n) != 0) {
+            } else if name.as_deref().is_some_and(|n| smart::marker(n) & smart::OWN != 0)
+                && self.markers.last().is_none_or(|m| m.1 != e.parent)
+            {
+                // What a full build needs to close the folder again; one such file says it.
                 self.markers.push((e.id, e.parent, e.name.to_vec()));
             }
             return;
         }
-        if bits & flags::PACKAGE != 0 && name.as_deref().is_some_and(smart::is_runtime_file) {
+        if name.as_deref().is_some_and(|n| self.st.rules.leaves_out(n, bits & flags::PACKAGE != 0)) {
             return;
         }
         if dir != NONE {

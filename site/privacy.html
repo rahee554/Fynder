@@ -17,17 +17,17 @@
 <meta property="og:image:alt" content="Fynder. Type a few letters. Open the file.">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#1f5ae0" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1b3b9b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121419" media="(prefers-color-scheme: dark)">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="preload" href="fonts/outfit-semibold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
-<div class="field">
+<div class="head">
   <header class="top wrap">
-    <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="153" height="40" alt=""></a>
+    <a class="brand" href="index.html" aria-label="Fynder, home"><picture><source media="(prefers-color-scheme: dark)" srcset="img/logo-dark.svg"><img src="img/logo.svg" width="153" height="40" alt=""></picture></a>
     <nav aria-label="Main">
       <a href="features.html">Features</a>
       <a href="docs.html">Docs</a>
@@ -76,7 +76,10 @@
 <li><strong>Folders you opened:</strong> a folder you stay in that is not in the index is added to it, and its path is kept in the settings (up to 16). Settings &gt; Indexing lists them and turns this off. The list is not part of an exported settings file.</li>
 <li><strong>Folders you copied or moved to</strong> with Fynder, the last six.</li>
 <li><strong>Settings, favorites, tags and saved searches.</strong> Tags are not written into your files.</li>
+<li><strong>The place and size of the deep search window.</strong></li>
 </ul>
+<p>What Undo can take back and what is in the basket is kept in memory only, and gone when Fynder closes. A list that you export is an ordinary file in the place you choose.</p>
+<p>If you choose the Liquid Glass theme, Fynder takes a picture of the part of the screen behind its window each time it opens, to blur it. It stays in memory while the window is open and is never saved or sent. With the other themes no picture is taken.</p>
 <p>Set <code>privacy.history_enabled</code> to <code>false</code> and the history and the list of folders you opened are deleted and no longer kept. Favorites and tags stay.</p>
 </section>
 <section id="network" aria-labelledby="network-h"><h2 id="network-h">What goes online</h2>
@@ -111,7 +114,7 @@
 <footer>
   <div class="wrap">
     <div class="foot-row">
-      <a class="brand" href="index.html" aria-label="Fynder, home"><img src="img/logo-on-blue.svg" width="153" height="40" alt=""></a>
+      <a class="brand" href="index.html" aria-label="Fynder, home"><picture><source media="(prefers-color-scheme: dark)" srcset="img/logo-dark.svg"><img src="img/logo.svg" width="153" height="40" alt=""></picture></a>
       <nav aria-label="Footer">
       <a href="features.html">Features</a>
       <a href="docs.html">Docs</a>

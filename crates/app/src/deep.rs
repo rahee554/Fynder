@@ -1,18 +1,21 @@
 //! Deep search: the full result table. Owner: SF-13b.
 mod actions;
+mod export;
 mod model;
+mod names;
 mod query;
 mod selection;
 
 use index_engine::SortKey;
 use search_core::cancel::CancelSource;
-use search_core::{CancelToken, RecordRef};
+use search_core::{CancelToken, RecordRef, StableId};
 use slint::winit_030::WinitWindowAccessor;
 use slint::{
     CloseRequestResponse, ComponentHandle, LogicalSize, Model, ModelRc, PhysicalPosition, Timer, TimerMode,
     VecModel,
 };
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -54,6 +57,15 @@ struct State {
     scope: Option<String>,
     /// The tag chosen under "Tag".
     tag: Option<String>,
+    /// Only what is in the basket is shown.
+    basket: bool,
+    /// Hidden items are shown until the window closes: Ctrl+H.
+    hidden: bool,
+    /// The folder that files are brought to.
+    gather: Option<PathBuf>,
+    /// Items to select in the next list, from the launcher.
+    carry: Vec<StableId>,
+    names: Option<actions::Names>,
     /// What the open list offers: tags, or folders after "Choose a folder…".
     menu: Vec<String>,
     sort: SortKey,
@@ -83,15 +95,53 @@ struct State {
     menu_open: bool,
     /// Logical size from the last time the window was open.
     size: Option<(f32, f32)>,
+    /// Where it was then, in pixels of the desktop.
+    at: Option<(i32, i32)>,
+    maximized: bool,
 }
 
 /// What a new window takes over from the one before.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct View {
     size: Option<(f32, f32)>,
+    at: Option<(i32, i32)>,
+    maximized: bool,
     preview: bool,
     /// Widths of folder, size, modified and type.
     columns: [f32; 4],
+}
+
+/// Remembers the window for the next start of Fynder.
+const VIEW_FILE: &str = "deep-search-window.txt";
+
+impl View {
+    /// One line of numbers. Anything odd is like no file: the window opens in its usual size.
+    fn parse(text: &str) -> Option<View> {
+        let n: Vec<f32> = text.split_whitespace().map(|w| w.parse().ok()).collect::<Option<_>>()?;
+        let &[width, height, x, y, maximized, preview, ref columns @ ..] = n.as_slice() else { return None };
+        let columns: [f32; 4] = columns.try_into().ok()?;
+        let sane = |v: f32| (30.0..=4_000.0).contains(&v);
+        let fits = (640.0..=20_000.0).contains(&width) && (320.0..=20_000.0).contains(&height);
+        let near = |v: f32| v.abs() <= 100_000.0;
+        (fits && near(x) && near(y) && columns.iter().all(|c| sane(*c))).then_some(View {
+            size: Some((width, height)),
+            at: Some((x as i32, y as i32)),
+            maximized: maximized != 0.0,
+            preview: preview != 0.0,
+            columns,
+        })
+    }
+
+    fn line(&self) -> Option<String> {
+        let ((width, height), (x, y)) = (self.size?, self.at?);
+        let [a, b, c, d] = self.columns;
+        let (maximized, preview) = (u8::from(self.maximized), u8::from(self.preview));
+        Some(format!("{width} {height} {x} {y} {maximized} {preview} {a} {b} {c} {d}\n"))
+    }
+
+    pub fn read(data: &std::path::Path) -> Option<View> {
+        View::parse(&std::fs::read_to_string(data.join(VIEW_FILE)).ok()?)
+    }
 }
 
 pub struct Deep {
@@ -160,7 +210,7 @@ impl Deep {
             window.set_modified_width(modified);
             window.set_type_width(kind);
         }
-        let size = view.and_then(|v| v.size);
+        let View { size, at, maximized, .. } = view.unwrap_or_default();
         let rows = Rc::new(Rows::new(core.clone()));
         let worker = Worker::new(core.clone(), |answer| {
             on_ui(move |app| {
@@ -176,7 +226,7 @@ impl Deep {
             core,
             rows,
             worker,
-            state: RefCell::new(State { size, ..Default::default() }),
+            state: RefCell::new(State { size, at, maximized, ..Default::default() }),
             refresh: Timer::default(),
             sizes: CancelSource::default(),
         });
@@ -221,6 +271,9 @@ impl Deep {
         on!(on_open_settings, |_d| on_ui(|app| app.open_settings(0)));
         on!(on_prompt_accepted, |d, text| d.prompt_accepted(&text));
         on!(on_prompt_cancelled, |d| d.prompt_cancelled());
+        on!(on_names_edited, |d, mode, first, second, case| d.names_edited(mode, &first, &second, case));
+        on!(on_names_accepted, |d| d.names_accepted());
+        on!(on_names_cancelled, |d| d.names_cancelled());
         on!(on_dismissed, |d| d.close());
         let weak = Rc::downgrade(self);
         w.window().on_close_requested(move || {
@@ -231,25 +284,48 @@ impl Deep {
         });
     }
 
-    /// Shows the window, brings it to the front and searches. `scope`: `E:` or a folder.
-    pub fn open(&self, text: &str, scope: Option<String>) {
+    /// Shows the window, brings it to the front and searches. `scope`: `E:` or a folder. `ticked`: items
+    /// that are selected in the list.
+    pub fn open(
+        &self,
+        text: &str,
+        scope: Option<String>,
+        ticked: Vec<(StableId, PathBuf)>,
+        gather: Option<PathBuf>,
+    ) {
         let was_open = self.is_open();
+        // Without a search the list is empty, so they wait in the basket.
+        let to_basket = text.trim().is_empty() && !ticked.is_empty();
+        if to_basket {
+            let basket: HashSet<StableId> = self.core.basket_ids().into_iter().collect();
+            let new: Vec<_> = ticked.iter().filter(|(id, _)| !basket.contains(id)).cloned().collect();
+            if !new.is_empty() && !self.core.change_basket(&new) {
+                self.core.tell("The basket is full", "What you ticked was not added.");
+            }
+        }
         // The hotkey for an open window only brings it back.
-        if !was_open || !text.is_empty() || scope.is_some() {
+        if !was_open || !text.is_empty() || scope.is_some() || to_basket {
             {
                 let mut s = self.state.borrow_mut();
                 s.scope = scope;
                 (s.active, s.age, s.tag) = (0, 0, None);
+                (s.basket, s.gather) = (false, gather);
+                s.hidden &= s.gather.is_none();
+                s.carry = if to_basket { Vec::new() } else { ticked.into_iter().map(|(id, _)| id).collect() };
                 (s.sort, s.descending, s.shown) = (SortKey::Relevance, false, (SortKey::Relevance, false));
             }
             self.show_scope();
+            self.show_gather();
             self.show_sort();
             self.window.set_active_filter(0);
             self.window.set_date_filter(0);
             self.show_tags();
             self.window.invoke_set_query(text.into(), false);
             self.window.set_list_active(false);
-            self.submit(false);
+            self.show_basket(to_basket);
+            if !to_basket {
+                self.submit(false);
+            }
         }
         if was_open {
             window::activate(self.hwnd());
@@ -288,6 +364,22 @@ impl Deep {
     fn place(&self, (width, height): (f32, f32)) {
         let w = self.window.window();
         w.set_size(LogicalSize::new(width, height));
+        let (at, maximized) = {
+            let s = self.state.borrow();
+            (s.at, s.maximized)
+        };
+        // Where it was closed, if the middle of its title bar is on a screen that is still there.
+        if let Some((x, y)) = at {
+            if let Some(m) =
+                window::monitor_rect_for_point(x + (width * w.scale_factor() / 2.0) as i32, y + 10)
+            {
+                let work = m.work;
+                let y = y.clamp(work.top, (work.bottom - m.scale(100)).max(work.top));
+                w.set_position(PhysicalPosition::new(x, y));
+                w.set_maximized(maximized);
+                return;
+            }
+        }
         let Some(monitor) = window::monitor_rect_for_cursor() else { return };
         let work = monitor.work;
         let x = work.left + (work.right - work.left - monitor.scale(width as i32)).max(0) / 2;
@@ -315,6 +407,8 @@ impl Deep {
         let w = &self.window;
         View {
             size: self.state.borrow().size,
+            at: self.state.borrow().at,
+            maximized: self.state.borrow().maximized,
             preview: w.get_preview_open(),
             columns: [w.get_folder_width(), w.get_size_width(), w.get_modified_width(), w.get_type_width()],
         }
@@ -322,9 +416,27 @@ impl Deep {
 
     fn remember_size(&self) {
         let w = self.window.window();
+        if w.is_minimized() {
+            return;
+        }
+        let mut s = self.state.borrow_mut();
+        s.maximized = w.is_maximized();
+        // The size it goes back to is the one from before.
+        if s.maximized {
+            // On this screen, wherever it was before.
+            if let Some(m) = window::monitor_rect_for_window(hwnd_of(w)) {
+                let (b, (x, y)) = (m.bounds, s.at.unwrap_or((i32::MIN, 0)));
+                if !(b.left..b.right).contains(&x) || !(b.top..b.bottom).contains(&y) {
+                    s.at = Some((m.work.left + m.scale(40), m.work.top + m.scale(40)));
+                }
+            }
+            s.size.get_or_insert(SIZE);
+            return;
+        }
         let size = w.size().to_logical(w.scale_factor());
         if size.width > 0.0 && size.height > 0.0 {
-            self.state.borrow_mut().size = Some((size.width, size.height));
+            let at = w.position();
+            (s.size, s.at) = (Some((size.width, size.height)), Some((at.x, at.y)));
         }
     }
 
@@ -337,22 +449,44 @@ impl Deep {
         {
             let mut s = self.state.borrow_mut();
             (s.running, s.typing, s.stale, s.menu_open) = (false, false, false, false);
-            (s.waiting, s.ask) = (None, None);
+            (s.waiting, s.ask, s.names) = (None, None, None);
+            s.carry.clear();
+            (s.hidden, s.gather) = (false, None);
             s.asked += 1;
             s.ask_number += 1;
             s.previews += 1;
         }
         self.window.invoke_close_prompt();
+        self.window.invoke_close_names();
+        self.window.set_names(Default::default());
+        self.save_view();
         self.window.set_preview(Preview::default());
         self.window.set_selection_summary(Default::default());
         self.window.set_selected_count(0);
         self.window.set_summary(Default::default());
+        self.window.set_hidden_found(false);
+        self.window.set_hidden_shown(false);
         self.rows.set_results(Arc::default(), Vec::new());
         on_ui(|app| app.after_hide());
     }
 
+    fn save_view(&self) {
+        let Some(line) = self.view().line() else { return };
+        let path = self.core.data.join(VIEW_FILE);
+        let core = self.core.clone();
+        self.core.run("save window", move || {
+            if std::fs::read_to_string(&path).is_ok_and(|old| old == line) {
+                return;
+            }
+            if let Err(e) = launcher_core::write_atomic(&path, line.as_bytes()) {
+                core.tell("The place of the search window was not saved", &e.to_string());
+            }
+        });
+    }
+
     pub fn restyle(&self, look: &Look) {
         look.apply(&self.window);
+        self.window.set_always_boxes(self.core.settings().appearance.always_checkboxes);
         self.show_chips();
         self.restyle_rows();
         // The custom filters or the search switches may have changed.
@@ -448,6 +582,13 @@ impl Deep {
         self.window.set_tag(s.tag.clone().unwrap_or_default().into());
     }
 
+    /// Which folder files are brought to, if any.
+    fn show_gather(&self) {
+        let folder = self.state.borrow().gather.as_ref().map(|p| p.to_string_lossy().into_owned());
+        let name = folder.as_deref().map(format::folder_name).unwrap_or_default();
+        self.window.set_gather(name.into());
+    }
+
     fn remove_scope(&self) {
         self.state.borrow_mut().scope = None;
         self.show_scope();
@@ -491,12 +632,21 @@ impl Deep {
 
     /// Searches for what the field, the scope and the chip say. `keep`: the same question again.
     fn submit(&self, keep: bool) {
-        let keep = keep.then(|| self.keep());
+        let carry = std::mem::take(&mut self.state.borrow_mut().carry);
+        let carried = !keep && !carry.is_empty();
+        let mut keep = keep.then(|| self.keep());
+        if carried {
+            let marks: Vec<_> = carry
+                .into_iter()
+                .filter_map(|id| Some((self.core.engine.lookup_id(id)?.record, id)))
+                .collect();
+            keep = Some(Keep { selected: marks.len(), marks, ..Keep::default() });
+        }
         let request = {
             let mut s = self.state.borrow_mut();
             s.asked += 1;
             s.running = true;
-            if keep.is_none() {
+            if keep.is_none() || carried {
                 s.typing = true;
                 s.waiting = None;
             }
@@ -512,6 +662,9 @@ impl Deep {
                 scope: s.scope.clone(),
                 chip,
                 tag: s.tag.clone(),
+                basket: s.basket,
+                hidden: s.hidden,
+                gather: s.gather.as_ref().map(|p| p.to_string_lossy().into_owned()),
                 age: s.age,
                 sort: s.sort,
                 descending: s.descending,
@@ -522,7 +675,7 @@ impl Deep {
     }
 
     fn answered(&self, answer: Answer) {
-        let waiting = {
+        let (waiting, fresh) = {
             let mut s = self.state.borrow_mut();
             if answer.seq != s.asked {
                 return;
@@ -534,15 +687,18 @@ impl Deep {
                 drop(s);
                 return self.index_changed();
             }
-            s.typing = false;
+            let fresh = std::mem::take(&mut s.typing);
             s.message = answer.message;
             s.shown = answer.order;
-            s.waiting.take()
+            (s.waiting.take(), fresh)
         };
         self.show_sort();
         let count = answer.hits.len();
         let current = self.window.get_current().max(0) as usize;
         self.rows.set_results(answer.hits, answer.terms);
+        let always = self.core.settings().search.show_hidden;
+        self.window.set_hidden_found(answer.has_hidden && !always);
+        self.window.set_hidden_shown(self.state.borrow().hidden);
         self.window.set_summary(if answer.asked {
             let ms = answer.elapsed.as_millis().max(1);
             format!("{} in {ms} ms", format::plural(count, "result", "results")).into()
@@ -550,6 +706,20 @@ impl Deep {
             Default::default()
         });
         match answer.kept {
+            // Ticked in the launcher.
+            Some(kept) if fresh => {
+                let first = kept.selected.iter().min().copied();
+                {
+                    let mut selection = self.rows.selection.borrow_mut();
+                    for &row in &kept.selected {
+                        selection.set(row, true);
+                    }
+                    selection.set_anchor(first.unwrap_or(0));
+                }
+                self.rows.redraw();
+                self.window.set_list_active(first.is_some());
+                self.window.invoke_results_updated(first.map_or(0, |i| i32::try_from(i).unwrap_or(i32::MAX)));
+            }
             Some(kept) => {
                 let now = {
                     let mut selection = self.rows.selection.borrow_mut();
@@ -746,6 +916,22 @@ mod tests {
             assert_eq!(next_sort(two, key), start);
         }
         assert_eq!(next_sort((SortKey::Name, true), SortKey::Modified), (SortKey::Modified, true));
+    }
+
+    #[test]
+    fn the_window_is_remembered() {
+        let view = View {
+            size: Some((1000.5, 640.0)),
+            at: Some((-1200, 30)),
+            maximized: true,
+            preview: false,
+            columns: [260.0, 84.0, 128.0, 116.0],
+        };
+        assert_eq!(View::parse(&view.line().expect("line")), Some(view));
+        assert!(View::default().line().is_none(), "never shown");
+        for bad in ["", "1000 640", "x", "1000 640 0 0 0 0 1 2 3 NaN", "9 9 0 0 0 0 100 100 100 100"] {
+            assert_eq!(View::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]

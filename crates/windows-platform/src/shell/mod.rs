@@ -4,6 +4,7 @@
 //! [`ComGuard`] themselves.
 pub mod actions;
 pub mod apps;
+pub mod batch;
 pub mod cmdline;
 pub mod commands;
 pub mod context_menu;
@@ -13,7 +14,7 @@ pub mod icons;
 pub mod pick;
 pub mod preview;
 pub mod recent;
-mod recycle_sink;
+mod sink;
 
 use std::ffi::{OsStr, OsString};
 use std::marker::PhantomData;
@@ -92,6 +93,19 @@ pub(crate) fn take_pwstr(p: PWSTR) -> String {
         let s = String::from_utf16_lossy(p.as_wide());
         CoTaskMemFree(Some(p.0 as *const _));
         s
+    }
+}
+
+/// The same for a path, which may have characters that are no text.
+///
+/// # Safety
+/// `p` is a NUL terminated string from the shell, owned by the caller and not used again.
+pub(crate) unsafe fn take_path(p: PWSTR) -> std::path::PathBuf {
+    // SAFETY: see above.
+    unsafe {
+        let path = OsString::from_wide(p.as_wide()).into();
+        CoTaskMemFree(Some(p.0 as *const _));
+        path
     }
 }
 
