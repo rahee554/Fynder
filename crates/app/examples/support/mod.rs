@@ -420,6 +420,7 @@ fn deep_row(n: usize, query: &str, hit: Hit, selected: bool, icons: &[Image]) ->
         modified: f.4.into(),
         r#type: kind.into(),
         selected,
+        ..Default::default()
     }
 }
 
@@ -489,10 +490,19 @@ pub fn filters() -> ModelRc<Filter> {
 }
 
 pub fn fill_settings(w: &SettingsWindow) {
+    let menu = [
+        ("Copy file", true),
+        ("Show in folder", true),
+        ("Copy path", true),
+        ("Rename", false),
+        ("Properties", false),
+    ];
+    w.set_menu(model(menu.map(|(label, on)| MenuRow { label: label.into(), on }).to_vec()));
     w.set_settings(SettingsData {
         start_with_windows: true,
         double_ctrl: true,
         double_ctrl_again_deep: true,
+        folder_menu: true,
         pause_in_fullscreen: true,
         close_on_blur: true,
         fuzzy: true,

@@ -206,6 +206,24 @@ export component ScrollBar inherits Rectangle {
     }
 }
 
+/// The light on a sheet of glass: it falls in at the top, and a faint sheen lies across.
+export component GlassLight inherits Rectangle {
+    Rectangle {
+        y: 0;
+        height: min(root.height, 90px);
+        background: @linear-gradient(180deg, (Theme.dark ? #ffffff1c : #ffffff70) 0%, transparent 100%);
+    }
+    Rectangle {
+        background: @linear-gradient(115deg, transparent 18%, (Theme.dark ? #ffffff0b : #ffffff38) 34%, transparent 52%);
+    }
+    // Where the edge is thickest it catches the light.
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: @linear-gradient(90deg, transparent 0%, (Theme.dark ? #ffffff70 : #ffffff) 28%, (Theme.dark ? #ffffff30 : #ffffffa0) 62%, transparent 100%);
+    }
+}
+
 /// The sheet of the Liquid Glass theme, below everything else in a window: the picture, a light that falls
 /// in at the top, and a bright rim.
 export component GlassSheet inherits Rectangle {
@@ -222,11 +240,7 @@ export component GlassSheet inherits Rectangle {
         image-fit: fill;
         accessible-role: none;
     }
-    Rectangle {
-        y: 0;
-        height: min(root.height, 90px);
-        background: @linear-gradient(180deg, (Theme.dark ? #ffffff1c : #ffffff70) 0%, transparent 100%);
-    }
+    GlassLight { }
 }
 
 /// The rim of a sheet of glass, above everything else.

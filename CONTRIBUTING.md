@@ -19,7 +19,9 @@ Thank you for helping. Fynder is at version 0.2, a public preview. The task list
    cargo run -p fynder
    ```
 
-3. Quit Fynder from its tray icon before you build again. Windows does not overwrite a running program.
+   If a Fynder is installed and running, it quits and yours goes on with its index, settings and history, so nothing is indexed again. Start the installed one again when you are done.
+
+3. Quit your build from its tray icon before you build again. Windows does not overwrite a running program. `scripts/debug.ps1` does both: it quits the last build, builds and starts the new one.
 
 To try things without touching your own index and history, set `FYNDER_DATA` to an empty folder first.
 

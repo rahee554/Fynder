@@ -51,6 +51,8 @@ pub struct Hit {
     /// Byte offset of the file name within `path`.
     pub name_start: usize,
     pub flags: u8,
+    /// Hidden or a system item, or in a hidden folder.
+    pub hidden: bool,
     /// `None` when the index does not know it yet.
     pub size: Option<u64>,
     /// Unix seconds.

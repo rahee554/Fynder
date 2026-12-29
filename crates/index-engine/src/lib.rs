@@ -14,7 +14,7 @@ mod state;
 mod tests;
 
 pub use engine::{
-    index_dir, Engine, EngineEvent, ScanFn, ScopeStatus, SearchResults, VolumeState, VolumeStatus,
+    index_dir, Engine, EngineEvent, Missing, ScanFn, ScopeStatus, SearchResults, VolumeState, VolumeStatus,
 };
 pub use provider::{
     Change, EngineConfig, EntrySink, Exclusions, Interrupter, OwnedEntry, PollOutcome, Provider, RawEntry,

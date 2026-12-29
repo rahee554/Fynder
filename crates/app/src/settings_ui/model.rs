@@ -1,8 +1,8 @@
 //! What the settings window shows and does with `Settings`, without any window.
 use launcher_core::commands::BUILTINS;
 use launcher_core::settings::{
-    check_filter_keyword, clean_extension, valid_chord, EnterOnFile, Rgb, Settings, Theme, UserCommand,
-    MAX_FILTERS,
+    check_filter_keyword, clean_extension, valid_chord, Dragging, EnterOnFile, Rgb, Settings, Theme,
+    UserCommand, MAX_FILTERS,
 };
 use launcher_core::web::{host, WebKeyword, QUERY_PLACEHOLDER};
 use search_core::parser::CustomFilter;
@@ -11,7 +11,8 @@ use slint::platform::Key;
 use windows_platform::input::Hotkey;
 
 use crate::app::ACCENTS;
-use crate::{HotkeyModifiers, KeywordRow, SettingsData};
+use crate::exec::MENU;
+use crate::{HotkeyModifiers, KeywordRow, MenuRow, SettingsData};
 
 const LAUNCHER_ROWS: [u32; 3] = [8, 10, 12];
 const BAR_ROWS: [u32; 3] = [6, 8, 10];
@@ -39,6 +40,7 @@ pub fn to_ui(s: &Settings) -> SettingsData {
         start_with_windows: s.general.start_with_windows,
         double_ctrl: s.hotkeys.double_ctrl,
         double_ctrl_again_deep: s.hotkeys.double_ctrl_again_deep,
+        folder_menu: s.hotkeys.folder_menu,
         pause_in_fullscreen: s.hotkeys.disable_in_fullscreen,
         close_on_blur: s.general.close_on_blur,
         show_widget: s.widget.enabled,
@@ -71,6 +73,11 @@ pub fn to_ui(s: &Settings) -> SettingsData {
         },
         always_checkboxes: s.appearance.always_checkboxes,
         full_actions: s.appearance.full_actions,
+        dragging: match s.general.dragging {
+            Dragging::Windows => 0,
+            Dragging::Copy => 1,
+            Dragging::Move => 2,
+        },
         accent: accent_index(s.appearance.accent),
         text_size: text_size(s.appearance.font_scale),
         remember_history: s.privacy.history_enabled,
@@ -84,6 +91,7 @@ pub fn from_ui(d: &SettingsData, s: &mut Settings) {
     s.general.start_with_windows = d.start_with_windows;
     s.hotkeys.double_ctrl = d.double_ctrl;
     s.hotkeys.double_ctrl_again_deep = d.double_ctrl_again_deep;
+    s.hotkeys.folder_menu = d.folder_menu;
     s.hotkeys.disable_in_fullscreen = d.pause_in_fullscreen;
     s.general.close_on_blur = d.close_on_blur;
     s.widget.enabled = d.show_widget;
@@ -109,6 +117,11 @@ pub fn from_ui(d: &SettingsData, s: &mut Settings) {
     s.updates.automatic = d.update_automatically;
     s.appearance.always_checkboxes = d.always_checkboxes;
     s.appearance.full_actions = d.full_actions;
+    s.general.dragging = match d.dragging {
+        1 => Dragging::Copy,
+        2 => Dragging::Move,
+        _ => Dragging::Windows,
+    };
     s.appearance.theme = match d.theme {
         1 => Theme::Light,
         2 => Theme::Dark,
@@ -136,6 +149,33 @@ pub fn from_ui(d: &SettingsData, s: &mut Settings) {
         } else if let Some(&(r, g, b)) = ACCENTS.get((d.accent - 1) as usize) {
             s.appearance.accent = Some(Rgb { r, g, b });
         }
+    }
+}
+
+// The short menu ---------------------------------------------------------------------------------
+
+/// Every action that the short menu can have: the ones in it first, in their order.
+fn menu(s: &Settings) -> Vec<(&'static str, &'static str, bool)> {
+    let chosen = &s.appearance.menu;
+    if chosen.is_empty() {
+        return MENU.to_vec();
+    }
+    let inside = chosen.iter().filter_map(|c| MENU.iter().find(|m| m.0 == c));
+    let rest = MENU.iter().filter(|m| !chosen.iter().any(|c| c == m.0));
+    inside.map(|m| (m.0, m.1, true)).chain(rest.map(|m| (m.0, m.1, false))).collect()
+}
+
+pub fn menu_rows(s: &Settings) -> Vec<MenuRow> {
+    menu(s).into_iter().map(|(_, label, on)| MenuRow { label: label.into(), on }).collect()
+}
+
+/// `change` gets the ids and whether they are in the menu, in the order of the rows.
+pub fn change_menu(s: &mut Settings, change: impl FnOnce(&mut Vec<(&'static str, bool)>)) {
+    let mut rows: Vec<_> = menu(s).into_iter().map(|(id, _, on)| (id, on)).collect();
+    change(&mut rows);
+    // Without any it is only "Open", which an empty list would not say.
+    if rows.iter().any(|r| r.1) {
+        s.appearance.menu = rows.into_iter().filter(|r| r.1).map(|r| r.0.to_string()).collect();
     }
 }
 
@@ -686,6 +726,7 @@ mod tests {
             start_with_windows: !d.start_with_windows,
             double_ctrl: !d.double_ctrl,
             double_ctrl_again_deep: !d.double_ctrl_again_deep,
+            folder_menu: !d.folder_menu,
             pause_in_fullscreen: !d.pause_in_fullscreen,
             close_on_blur: !d.close_on_blur,
             show_widget: !d.show_widget,
@@ -713,6 +754,7 @@ mod tests {
             theme: 3,
             always_checkboxes: !d.always_checkboxes,
             full_actions: !d.full_actions,
+            dragging: 2,
             accent: 3,
             text_size: 3,
             remember_history: !d.remember_history,
@@ -724,6 +766,23 @@ mod tests {
         s.validate();
         assert_eq!(to_ui(&s), changed);
         assert_eq!((s.general.max_rows, s.explorer.max_rows), (12, 6));
+    }
+
+    #[test]
+    fn the_short_menu_is_chosen_row_by_row() {
+        let mut s = Settings::default();
+        let on = |s: &Settings| {
+            menu_rows(s).iter().filter(|r| r.on).map(|r| r.label.to_string()).collect::<Vec<_>>()
+        };
+        let usual = on(&s);
+        assert!(usual.contains(&"Rename".to_string()) && !usual.contains(&"Properties".to_string()));
+        change_menu(&mut s, |rows| rows.swap(0, 1));
+        assert_eq!(on(&s)[..2], ["Open in VS Code", "Open in new window"]);
+        assert_eq!(menu_rows(&s).len(), MENU.len());
+        change_menu(&mut s, |rows| rows[0].1 = false);
+        assert_eq!(on(&s).len(), usual.len() - 1);
+        change_menu(&mut s, |rows| rows.iter_mut().for_each(|r| r.1 = false));
+        assert_eq!(on(&s).len(), usual.len() - 1, "one always stays");
     }
 
     fn mods(ctrl: bool, shift: bool, alt: bool, win: bool) -> HotkeyModifiers {

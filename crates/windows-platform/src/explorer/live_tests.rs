@@ -137,13 +137,93 @@ fn drive_dialog(save: bool, title: &'static str) {
     dialogs::navigate_dialog(hwnd, &sub, &start).expect("navigate");
     let folder = eventually("the folder", || dialogs::current_folder(hwnd));
     assert!(super::paths::same(&folder, &sub), "{folder}");
-    dialogs::pick_file(hwnd, &format!(r"{sub}\target.txt"), &start).expect("pick");
+    dialogs::pick_file(hwnd, &format!(r"{sub}\target.txt"), &start, soon()).expect("pick");
     dialogs::navigate_dialog(hwnd, &tree.path(), &start).expect("navigate keeps the name");
     // SAFETY: plain query.
     assert!(unsafe { IsWindow(Some(window::hwnd(hwnd))) }.as_bool(), "dialog was confirmed");
 
     drop(_close);
     thread.join().expect("dialog thread");
+}
+
+fn soon() -> Instant {
+    Instant::now() + Duration::from_secs(5)
+}
+
+/// Marks files in the list of a dialog. On a desktop of its own: nothing is seen and no key is sent.
+#[test]
+#[ignore = "shows an open dialog on a hidden desktop"]
+fn a_file_is_marked_in_the_list() {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn CreateDesktopW(
+            name: *const u16,
+            device: *const u16,
+            mode: *const u16,
+            flags: u32,
+            access: u32,
+            security: *const u16,
+        ) -> isize;
+        fn SetThreadDesktop(desktop: isize) -> i32;
+    }
+    let tree = TempTree::new("pick");
+    let sub = PathBuf::from(tree.path()).join("sub folder #1");
+    for i in 0..400 {
+        std::fs::write(sub.join(format!("file {i:03}.txt")), "x").expect("file");
+    }
+    // SAFETY: the name is NUL-terminated; the desktop goes with the process.
+    let desktop = unsafe {
+        let none = std::ptr::null();
+        CreateDesktopW(windows::core::w!("fynder-pick-test").as_ptr(), none, none, 0, 0x1000_0000, none)
+    };
+    assert!(desktop != 0, "{}", std::io::Error::last_os_error());
+    // Both threads belong to the hidden desktop.
+    let enter = move || {
+        // SAFETY: the threads have no windows yet.
+        unsafe {
+            assert!(SetThreadDesktop(desktop) != 0, "{}", std::io::Error::last_os_error());
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().expect("COM");
+        }
+    };
+    let folder = HSTRING::from(sub.as_os_str());
+    let dialog = std::thread::spawn(move || {
+        enter();
+        // SAFETY: COM is initialised for this thread.
+        unsafe {
+            let dialog: IFileDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).expect("dialog");
+            dialog.SetTitle(windows::core::w!("fynder-pick-test")).expect("title");
+            dialog
+                .SetFolder(&SHCreateItemFromParsingName::<_, _, IShellItem>(&folder, None).expect("item"))
+                .expect("folder");
+            let _ = dialog.Show(None);
+        }
+    });
+    let marks = std::thread::spawn(move || {
+        enter();
+        let hwnd = eventually("the dialog", || {
+            // SAFETY: the strings are NUL-terminated for the duration of the call.
+            let found =
+                unsafe { FindWindowW(windows::core::w!("#32770"), windows::core::w!("fynder-pick-test")) };
+            found.ok().map(window::raw).filter(|&w| dialogs::is_file_dialog(w))
+        });
+        let _close = Close(hwnd);
+        // Going to another folder takes keys, which this desktop does not get.
+        let there = eventually("the folder", || dialogs::current_folder(hwnd));
+        assert!(super::paths::same(&there, &sub.to_string_lossy()), "{there}");
+        // The first one, one far below what is on the screen, and one more.
+        for leaf in ["file 000.txt", "file 399.txt", "target.txt"] {
+            let began = Instant::now();
+            let path = sub.join(leaf);
+            dialogs::pick_file(hwnd, &path.to_string_lossy(), &Start::default(), soon()).expect("pick");
+            let (marked, name) = dialogs::state(hwnd);
+            println!("{leaf}: marked {marked:?}, name {name:?}, {:?}", began.elapsed());
+            let shown = marked.expect("marked");
+            assert!(leaf.starts_with(&shown), "{shown}");
+            assert!(leaf.starts_with(name.expect("name").trim_end_matches(".txt")));
+        }
+    });
+    marks.join().expect("marks");
+    dialog.join().expect("dialog thread");
 }
 
 #[test]

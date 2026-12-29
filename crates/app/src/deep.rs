@@ -5,6 +5,8 @@ mod model;
 mod names;
 mod query;
 mod selection;
+mod stats;
+mod tidy;
 
 use index_engine::SortKey;
 use search_core::cancel::CancelSource;
@@ -24,14 +26,14 @@ use windows_platform::input::window;
 use windows_platform::shell::icons::IconKey;
 
 use self::model::Rows;
-use self::query::{Answer, Chip, Keep, Saved, Worker};
+use self::query::{Answer, Chip, Counts, Keep, Reply, Saved, Worker};
 use crate::app::{on_ui, Look};
 use crate::core::Core;
 use crate::overlay::hwnd_of;
-use crate::search::Message;
+use crate::search::{Fix, Message};
 use crate::{
-    format, preview, Column, DeepSearchWindow, Filter, IconName, Modifiers, Notice, Preview, Status,
-    StatusKind, Theme,
+    format, preview, ChartBar, Column, DeepSearchWindow, Filter, IconName, Modifiers, Notice, Preview,
+    Status, StatusKind, Theme,
 };
 
 /// Logical size of a window that has not been resized yet.
@@ -89,15 +91,28 @@ struct State {
     stale: bool,
     indexing: bool,
     message: Message,
+    /// What the list on screen is made of, if it shows duplicates. Not that of `tidy`, which can be ahead
+    /// of the list or gone before it.
+    listed: Option<Arc<tidy::Found>>,
     previews: u64,
     ask: Option<actions::Ask>,
     ask_number: u64,
+    /// Duplicates or empty folders are looked for, or shown.
+    tidy: Option<Tidy>,
+    /// What the chart shows.
+    chart: stats::Stats,
     menu_open: bool,
     /// Logical size from the last time the window was open.
     size: Option<(f32, f32)>,
     /// Where it was then, in pixels of the desktop.
     at: Option<(i32, i32)>,
     maximized: bool,
+}
+
+struct Tidy {
+    job: tidy::Job,
+    /// `None` while they are looked for.
+    found: Option<Arc<tidy::Found>>,
 }
 
 /// What a new window takes over from the one before.
@@ -152,6 +167,8 @@ pub struct Deep {
     state: RefCell<State>,
     refresh: Timer,
     sizes: CancelSource,
+    tidying: CancelSource,
+    charts: CancelSource,
 }
 
 fn column_key(column: Column) -> SortKey {
@@ -212,10 +229,12 @@ impl Deep {
         }
         let View { size, at, maximized, .. } = view.unwrap_or_default();
         let rows = Rc::new(Rows::new(core.clone()));
-        let worker = Worker::new(core.clone(), |answer| {
+        let worker = Worker::new(core.clone(), |reply| {
             on_ui(move |app| {
-                if let Some(d) = app.deep_ui() {
-                    d.answered(answer);
+                let Some(d) = app.deep_ui() else { return };
+                match reply {
+                    Reply::Answer(answer) => d.answered(*answer),
+                    Reply::Counts(counts) => d.counted(&counts),
                 }
             })
         })
@@ -229,6 +248,8 @@ impl Deep {
             state: RefCell::new(State { size, at, maximized, ..Default::default() }),
             refresh: Timer::default(),
             sizes: CancelSource::default(),
+            tidying: CancelSource::default(),
+            charts: CancelSource::default(),
         });
         match query::read_saved(&deep.saved_path()) {
             Ok(saved) => deep.state.borrow_mut().saved = saved,
@@ -263,7 +284,10 @@ impl Deep {
         on!(on_menu_chosen, |d, id, i| d.menu_chosen(&id, row(i)));
         on!(on_activate, |d, i, mods| d.activate(row(i), mods));
         on!(on_context_menu, |d, i, x, y| d.context_menu(row(i), x, y));
-        on!(on_drag, |d, i| d.drag(row(i)));
+        on!(on_drag, |d, i, right| d.drag(row(i), right));
+        on!(on_notice_clicked, |d| d.fix());
+        on!(on_chart_toggled, |d| d.draw_chart());
+        on!(on_chart_chosen, |d, place, i| d.chart_chosen(place, row(i)));
         on!(on_command, |d, id| d.command(&id));
         on!(on_preview_requested, |d, i| d.preview(row(i)));
         on!(on_scope_removed, |d| d.remove_scope());
@@ -305,6 +329,7 @@ impl Deep {
         }
         // The hotkey for an open window only brings it back.
         if !was_open || !text.is_empty() || scope.is_some() || to_basket {
+            self.stop_tidy();
             {
                 let mut s = self.state.borrow_mut();
                 s.scope = scope;
@@ -331,6 +356,27 @@ impl Deep {
             window::activate(self.hwnd());
             return self.window.invoke_prepare();
         }
+        if self.hwnd() != 0 {
+            return self.present();
+        }
+        // The event loop makes the native window. Its frame is changed before it is seen.
+        let weak = self.window.as_weak();
+        let made = slint::spawn_local(async move {
+            let Some(w) = weak.upgrade() else { return };
+            let _ = w.window().winit_window().await;
+            on_ui(|app| {
+                if let Some(d) = app.deep_ui() {
+                    d.present();
+                }
+            });
+        });
+        if made.is_err() {
+            self.present();
+        }
+    }
+
+    fn present(&self) {
+        crate::framed::dress(&self.window, &Look::current(&self.core.settings()));
         let size = self.state.borrow().size.unwrap_or(SIZE);
         self.place(size);
         if let Err(e) = self.window.show() {
@@ -436,7 +482,8 @@ impl Deep {
         let size = w.size().to_logical(w.scale_factor());
         if size.width > 0.0 && size.height > 0.0 {
             let at = w.position();
-            (s.size, s.at) = (Some((size.width, size.height)), Some((at.x, at.y)));
+            let height = size.height - crate::framed::gained(w);
+            (s.size, s.at) = (Some((size.width, height)), Some((at.x, at.y)));
         }
     }
 
@@ -445,6 +492,8 @@ impl Deep {
         self.remember_size();
         self.worker.cancel();
         self.sizes.next();
+        self.charts.next();
+        self.stop_tidy();
         self.refresh.stop();
         {
             let mut s = self.state.borrow_mut();
@@ -466,7 +515,7 @@ impl Deep {
         self.window.set_summary(Default::default());
         self.window.set_hidden_found(false);
         self.window.set_hidden_shown(false);
-        self.rows.set_results(Arc::default(), Vec::new());
+        self.rows.set_results(Arc::default(), Vec::new(), Default::default());
         on_ui(|app| app.after_hide());
     }
 
@@ -486,6 +535,7 @@ impl Deep {
 
     pub fn restyle(&self, look: &Look) {
         look.apply(&self.window);
+        crate::framed::dress(&self.window, look);
         self.window.set_always_boxes(self.core.settings().appearance.always_checkboxes);
         self.show_chips();
         self.restyle_rows();
@@ -589,6 +639,18 @@ impl Deep {
         self.window.set_gather(name.into());
     }
 
+    /// From now on what is found is brought to this folder, and what is in it already is left out.
+    fn start_gather(&self, folder: PathBuf) {
+        self.stop_tidy();
+        {
+            let mut s = self.state.borrow_mut();
+            // Hidden files are never brought to a folder.
+            (s.gather, s.hidden) = (Some(folder), false);
+        }
+        self.show_gather();
+        self.submit(false);
+    }
+
     fn remove_scope(&self) {
         self.state.borrow_mut().scope = None;
         self.show_scope();
@@ -596,6 +658,10 @@ impl Deep {
     }
 
     fn sort_by(&self, column: Column) {
+        // Duplicates stay in their groups.
+        if self.state.borrow().tidy.as_ref().is_some_and(|t| t.found.is_some()) {
+            return;
+        }
         {
             let mut s = self.state.borrow_mut();
             s.shown = next_sort(s.shown, column_key(column));
@@ -642,7 +708,7 @@ impl Deep {
                 .collect();
             keep = Some(Keep { selected: marks.len(), marks, ..Keep::default() });
         }
-        let request = {
+        {
             let mut s = self.state.borrow_mut();
             s.asked += 1;
             s.running = true;
@@ -652,26 +718,207 @@ impl Deep {
             }
             s.selections_asked = s.selections;
             s.ran = Some(Instant::now());
-            let chip = match s.chips.get(s.active) {
-                Some((_, Chip::Token(token), _)) => Some(token.clone()),
-                _ => None,
-            };
-            query::Request {
-                seq: s.asked,
-                text: self.window.get_query().into(),
-                scope: s.scope.clone(),
-                chip,
-                tag: s.tag.clone(),
-                basket: s.basket,
-                hidden: s.hidden,
-                gather: s.gather.as_ref().map(|p| p.to_string_lossy().into_owned()),
-                age: s.age,
-                sort: s.sort,
-                descending: s.descending,
-                keep,
-            }
+        }
+        self.worker.submit(query::Request { keep, ..self.request() });
+    }
+
+    /// What the field, the scope and the chips say now.
+    fn request(&self) -> query::Request {
+        let s = self.state.borrow();
+        let keyword = |chip: &Chip| match chip {
+            Chip::All => Some(String::new()),
+            Chip::Token(token) => Some(token.clone()),
+            Chip::Saved(_) => None,
         };
-        self.worker.submit(request);
+        query::Request {
+            seq: s.asked,
+            text: self.window.get_query().into(),
+            scope: s.scope.clone(),
+            chip: s.chips.get(s.active).and_then(|(_, chip, _)| keyword(chip)).filter(|c| !c.is_empty()),
+            chips: s.chips.iter().map(|(_, chip, _)| keyword(chip)).collect(),
+            tag: s.tag.clone(),
+            basket: s.basket,
+            hidden: s.hidden,
+            gather: s.gather.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            found: s.tidy.as_ref().and_then(|t| t.found.clone()),
+            age: s.age,
+            sort: s.sort,
+            descending: s.descending,
+            keep: None,
+        }
+    }
+
+    // ---- tidying up ---------------------------------------------------------------------------
+
+    /// Looks for duplicates or empty folders among what the search on screen asks for.
+    fn start_tidy(&self, job: tidy::Job) {
+        self.stop_tidy();
+        let cancel = self.tidying.next();
+        self.state.borrow_mut().tidy = Some(Tidy { job, found: None });
+        self.show_tidy("…");
+        let request = self.request();
+        let core = self.core.clone();
+        self.core.run("tidy", move || {
+            let settings = core.settings();
+            let question = query::question(&request, request.chip.as_deref(), &settings);
+            let found = match question {
+                Ok(q) if q.possible => {
+                    let opts = query::choices(&core, &request, &settings, &q.query, usize::MAX);
+                    let (mut told, mut shown) = (Instant::now(), 0);
+                    tidy::find(&core, job, q.query, opts, &cancel, |p| {
+                        let percent = p.read * 100 / p.total.max(1);
+                        if percent != shown && told.elapsed() > Duration::from_millis(200) {
+                            (told, shown) = (Instant::now(), percent);
+                            let cancel = cancel.clone();
+                            on_ui(move |app| {
+                                if let Some(d) = app.deep_ui().filter(|_| !cancel.is_cancelled()) {
+                                    d.show_tidy(&format!("{percent}%"));
+                                }
+                            });
+                        }
+                    })
+                }
+                _ => tidy::Found::default(),
+            };
+            on_ui(move |app| {
+                let Some(d) = app.deep_ui().filter(|_| !cancel.is_cancelled()) else { return };
+                let text = match job {
+                    tidy::Job::Duplicates if found.cut => format!("over {}", format::size(found.freed())),
+                    tidy::Job::Duplicates => format::size(found.freed()),
+                    tidy::Job::EmptyFolders => format::count(found.folders.len()),
+                };
+                if let Some(t) = &mut d.state.borrow_mut().tidy {
+                    t.found = Some(Arc::new(found));
+                }
+                d.show_tidy(&text);
+                d.submit(false);
+            });
+        });
+    }
+
+    fn stop_tidy(&self) {
+        self.tidying.next();
+        self.state.borrow_mut().tidy = None;
+        self.window.set_tidy(Default::default());
+        self.window.set_tidy_ready(false);
+    }
+
+    fn show_tidy(&self, text: &str) {
+        let s = self.state.borrow();
+        let Some(tidy) = &s.tidy else { return };
+        let (title, ready) = match tidy.job {
+            tidy::Job::Duplicates => ("Duplicates", tidy.found.is_some()),
+            tidy::Job::EmptyFolders => ("Empty folders", tidy.found.is_some()),
+        };
+        drop(s);
+        self.window.set_tidy(title.into());
+        self.window.set_tidy_text(text.into());
+        self.window.set_tidy_ready(ready);
+    }
+
+    // ---- the chart ----------------------------------------------------------------------------
+
+    /// Adds up what is in the list, if the chart is open.
+    fn draw_chart(&self) {
+        let cancel = self.charts.next();
+        if !self.window.get_chart_open() {
+            return;
+        }
+        let base = self.state.borrow().scope.clone().unwrap_or_default();
+        let hits = self.rows.hits();
+        let core = self.core.clone();
+        self.core.run("chart", move || {
+            let Some(stats) = stats::of(&core, &hits, &base, &cancel) else { return };
+            on_ui(move |app| {
+                if let Some(d) = app.deep_ui().filter(|_| !cancel.is_cancelled()) {
+                    d.show_chart(stats);
+                }
+            });
+        });
+    }
+
+    pub fn open_chart(&self) {
+        self.window.set_preview_open(false);
+        self.window.set_chart_open(true);
+        self.draw_chart();
+    }
+
+    fn show_chart(&self, stats: stats::Stats) {
+        let bars = |bars: &[stats::Bar]| -> ModelRc<ChartBar> {
+            let most = bars.iter().map(|b| b.size).max().unwrap_or(0).max(1);
+            let bar = |b: &stats::Bar| ChartBar {
+                label: b.label.as_str().into(),
+                detail: format!("{}, {}", format::plural(b.count, "file", "files"), format::size(b.size))
+                    .into(),
+                share: (b.size as f64 / most as f64) as f32,
+                clickable: !b.narrow.is_empty(),
+            };
+            ModelRc::new(VecModel::from(bars.iter().map(bar).collect::<Vec<_>>()))
+        };
+        let files = format::plural(stats.files, "file", "files");
+        let title = match stats.folders {
+            0 => files,
+            n => format!("{files}, {}", format::plural(n, "folder", "folders")),
+        };
+        let w = &self.window;
+        w.set_chart_title(title.into());
+        w.set_chart_size(format::size(stats.size).into());
+        w.set_chart_types(bars(&stats.types));
+        w.set_chart_places(bars(&stats.places));
+        self.state.borrow_mut().chart = stats;
+    }
+
+    /// A bar was clicked: the search is narrowed to it.
+    fn chart_chosen(&self, place: bool, index: usize) {
+        let narrow = {
+            let s = self.state.borrow();
+            let bars = if place { &s.chart.places } else { &s.chart.types };
+            bars.get(index).map(|b| b.narrow.clone()).unwrap_or_default()
+        };
+        if narrow.is_empty() {
+            return;
+        }
+        if place {
+            self.state.borrow_mut().scope = Some(narrow);
+            self.show_scope();
+            return self.submit(false);
+        }
+        self.add_words(&narrow);
+    }
+
+    /// Adds a filter to the text, unless it is there.
+    fn add_words(&self, words: &str) {
+        let text = self.window.get_query();
+        if !text.split_whitespace().any(|w| w == words) {
+            self.window.invoke_set_query(format!("{} {words}", text.trim()).trim().into(), false);
+        }
+        self.submit(false);
+    }
+
+    /// The numbers on the filter chips.
+    fn counted(&self, counts: &Counts) {
+        {
+            let mut s = self.state.borrow_mut();
+            if counts.seq != s.asked {
+                return;
+            }
+            // So that refreshing takes them into account.
+            s.cost += counts.elapsed;
+        }
+        let text = |n: &Option<usize>| n.map(format::short).unwrap_or_default().into();
+        let texts: Vec<slint::SharedString> = counts.counts.iter().map(text).collect();
+        self.window.set_filter_counts(ModelRc::new(VecModel::from(texts)));
+    }
+
+    /// The button below "No matches".
+    fn fix(&self) {
+        let fix = self.state.borrow().message.fix.clone();
+        match fix {
+            Fix::None => {}
+            Fix::Indexing => on_ui(|app| app.open_settings(4)),
+            Fix::Read(folder) => self.read_again(&folder),
+            Fix::Empty => self.empty_basket(),
+        }
     }
 
     fn answered(&self, answer: Answer) {
@@ -689,13 +936,15 @@ impl Deep {
             }
             let fresh = std::mem::take(&mut s.typing);
             s.message = answer.message;
+            s.listed = answer.found;
             s.shown = answer.order;
             (s.waiting.take(), fresh)
         };
         self.show_sort();
         let count = answer.hits.len();
         let current = self.window.get_current().max(0) as usize;
-        self.rows.set_results(answer.hits, answer.terms);
+        self.rows.set_results(answer.hits, answer.terms, answer.firsts);
+        self.draw_chart();
         let always = self.core.settings().search.show_hidden;
         self.window.set_hidden_found(answer.has_hidden && !always);
         self.window.set_hidden_shown(self.state.borrow().hidden);
@@ -822,7 +1071,7 @@ impl Deep {
     /// A remark in the footer until the next result list.
     fn warn(&self, title: &str, detail: &str) {
         self.state.borrow_mut().message =
-            Message { title: title.into(), detail: detail.into(), warning: true };
+            Message { title: title.into(), detail: detail.into(), warning: true, ..Default::default() };
         self.refresh_status();
     }
 
@@ -841,8 +1090,15 @@ impl Deep {
             title: m.title.as_str().into(),
             detail: m.detail.as_str().into(),
         };
+        let action = match m.fix {
+            Fix::None => "",
+            Fix::Indexing => "Choose drives and folders",
+            Fix::Read(_) => "Read it again",
+            Fix::Empty => "Empty the basket",
+        };
         drop(s);
         self.window.set_notice(notice);
+        self.window.set_notice_action(action.into());
         self.window.set_status(Status { kind, text: text.into(), progress: summary.progress });
     }
 

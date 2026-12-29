@@ -1,9 +1,10 @@
 import { AboutSlint, Palette } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { SettingsData, VolumeRow, VolumeState, HotkeyRow, HotkeyModifiers, KeywordRow, IconName, Status } from "../types.slint";
+import { SettingsData, VolumeRow, VolumeState, HotkeyRow, HotkeyModifiers, KeywordRow, MenuRow, IconName, Status } from "../types.slint";
 import { Icon } from "../components/icon.slint";
-import { Label, ScrollBar, FocusRing } from "../components/basics.slint";
-import { Button, Toggle, Segmented, TextField, KeyCapture, TabRail, IconButton } from "../components/controls.slint";
+import { Label, ScrollBar, FocusRing, GlassLight } from "../components/basics.slint";
+import { Caption, WindowCaption } from "../components/caption.slint";
+import { Button, CheckBox, Toggle, Segmented, TextField, KeyCapture, TabRail, IconButton } from "../components/controls.slint";
 
 component Section inherits VerticalLayout {
     in property <string> title;
@@ -107,6 +108,26 @@ component RemoveList inherits VerticalLayout {
             IconButton { x: parent.width - 30px; icon: IconName.close; label: "Remove " + s; clicked => { root.removed(i); } }
         }
     }
+}
+
+/// An action with its box, and arrows to change the order while it is in the menu.
+component MenuLine inherits Rectangle {
+    in property <MenuRow> item;
+    in property <bool> first;
+    in property <bool> last;
+    callback toggled <=> ta.clicked;
+    callback moved(by: int);
+    height: 30px * Theme.font-scale;
+    accessible-role: checkbox;
+    accessible-label: item.label;
+    accessible-checkable: true;
+    accessible-checked: item.on;
+    accessible-action-default => { ta.clicked(); }
+    ta := TouchArea { }
+    CheckBox { x: 0; checked: item.on; pointed: ta.has-hover; }
+    Label { x: 28px * Theme.font-scale; width: parent.width - self.x - 64px; text: item.label; color: item.on ? Theme.text : Theme.text-dim; overflow: elide; accessible-role: none; }
+    if item.on && !first: IconButton { x: parent.width - 58px; icon: IconName.chevron-up; label: item.label + ": up"; clicked => { root.moved(-1); } }
+    if item.on && !last: IconButton { x: parent.width - 28px; icon: IconName.chevron-down; label: item.label + ": down"; clicked => { root.moved(1); } }
 }
 
 component VolumeView inherits Rectangle {
@@ -242,6 +263,8 @@ export component SettingsWindow inherits Window {
     in property <[string]> excluded-programs;
     in property <[HotkeyRow]> hotkeys;
     in property <[KeywordRow]> keywords;
+    /// The actions of the short menu, those in it first.
+    in property <[MenuRow]> menu;
     /// Custom filters: `keyword` without the colon, `name` the extensions (`rs;toml`), `target` what
     /// else the filter limits.
     in property <[KeywordRow]> filters;
@@ -294,6 +317,10 @@ export component SettingsWindow inherits Window {
     /// index -1: a new one.
     callback keyword-saved(index: int, keyword: string, name: string, target: string, web: bool);
     callback keyword-removed(index: int);
+    callback menu-toggled(index: int);
+    /// -1: up, 1: down
+    callback menu-moved(index: int, by: int);
+    callback menu-reset();
     callback keyword-enabled(index: int, on: bool);
     /// index -1: a new one. Returns why it was refused; empty when it is saved.
     callback filter-saved(index: int, keyword: string, extensions: string) -> string;
@@ -358,9 +385,17 @@ export component SettingsWindow inherits Window {
             x: 0;
             width: 196px * Theme.font-scale;
             background: Theme.base;
+            HorizontalLayout {
+                y: 0;
+                height: 44px;
+                padding-left: 18px;
+                spacing: 9px;
+                VerticalLayout { alignment: center; Image { width: 16px; height: 16px; source: @image-url("../assets/mark.svg"); accessible-role: none; } }
+                Label { text: "Fynder"; font-weight: 600; color: Theme.text-dim; }
+            }
             rail := TabRail {
-                y: 14px;
-                height: parent.height - 28px;
+                y: 46px;
+                height: parent.height - 56px;
                 items: [
                     { icon: IconName.gear, label: "General" },
                     { icon: IconName.search, label: "Search" },
@@ -376,9 +411,13 @@ export component SettingsWindow inherits Window {
             if Theme.high-contrast: Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
         }
 
+        WindowCaption { }
+        if Theme.glass && !Theme.high-contrast: GlassLight { }
         flick := Flickable {
             x: 196px * Theme.font-scale;
+            y: Caption.bar;
             width: parent.width - self.x;
+            height: parent.height - self.y;
             mouse-drag-pan-enabled: false;
             content-width: self.width;
             content-height: max(self.height, content.preferred-height);
@@ -390,7 +429,7 @@ export component SettingsWindow inherits Window {
                 height: self.preferred-height;
                 padding-left: 32px;
                 padding-right: 32px;
-                padding-top: 22px;
+                padding-top: 4px;
                 padding-bottom: 28px;
                 alignment: start;
 
@@ -407,6 +446,7 @@ export component SettingsWindow inherits Window {
                     SwitchRow { title: "Start with Windows"; detail: "Runs quietly in the notification area."; on <=> root.settings.start-with-windows; changed => { root.changed(); } }
                     SwitchRow { title: "Open with a double tap on Ctrl"; on <=> root.settings.double-ctrl; changed => { root.changed(); } }
                     SwitchRow { title: "Double tap again for deep search"; detail: "Moves the current search to the full result table."; on <=> root.settings.double-ctrl-again-deep; changed => { root.changed(); } }
+                    SwitchRow { title: "Folder menu with Ctrl and Shift"; detail: "Hold Ctrl and tap Shift twice: terminal, VS Code and more for the folder open in Explorer."; on <=> root.settings.folder-menu; changed => { root.changed(); } }
                     SwitchRow { title: "Pause shortcuts in full-screen apps"; detail: "Games and presentations keep every key."; on <=> root.settings.pause-in-fullscreen; changed => { root.changed(); } }
                     SwitchRow { title: "Close when clicking elsewhere"; on <=> root.settings.close-on-blur; changed => { root.changed(); } }
                     SwitchRow { title: "Desktop search box"; detail: "A small search entry that you can place anywhere."; on <=> root.settings.show-widget; changed => { root.changed(); } }
@@ -518,7 +558,7 @@ export component SettingsWindow inherits Window {
                 }
 
                 if root.page == 2: VerticalLayout {
-                    VerticalLayout { padding-bottom: 8px; Label { text: "Click a field and press the new shortcut. Delete turns it off."; color: Theme.text-dim; wrap: word-wrap; } }
+                    VerticalLayout { padding-bottom: 8px; Label { text: "Click a field and press the new shortcut. Delete turns it off. Hold Ctrl and tap Shift twice for the menu of the folder open in Explorer; its switch is on the General page."; color: Theme.text-dim; wrap: word-wrap; } }
                     for h[i] in root.hotkeys: Setting {
                         title: h.label;
                         detail: h.problem != "" ? h.problem : h.detail;
@@ -753,8 +793,30 @@ export component SettingsWindow inherits Window {
                         detail: "On top of the display scale of Windows.";
                         Segmented { label: "Text size"; options: ["90%", "100%", "115%", "130%"]; current <=> root.settings.text-size; chosen => { root.changed(); } }
                     }
+                    Setting {
+                        title: "Dragging files to a folder";
+                        detail: root.settings.dragging == 0 ? "Moves on the same drive, copies to another one. Ctrl always copies, Shift always moves." : "Ctrl always copies, Shift always moves. With the right mouse button Windows asks.";
+                        Segmented { label: "Dragging files to a folder"; options: ["As Windows", "Copy", "Move"]; current <=> root.settings.dragging; chosen => { root.changed(); } }
+                    }
                     SwitchRow { title: "Always show checkboxes"; detail: "Off: they appear with the first selection, for example with Ctrl+Space."; on <=> root.settings.always-checkboxes; changed => { root.changed(); } }
                     SwitchRow { title: "All actions in the menu"; detail: "Off: the main ones, and the others under More."; on <=> root.settings.full-actions; changed => { root.changed(); } }
+                    if !root.settings.full-actions: Section {
+                        title: "In the menu";
+                        detail: "Ticked actions are there at once, below Open, in this order. The others are under More.";
+                        VerticalLayout {
+                            for m[i] in root.menu: MenuLine {
+                                item: m;
+                                first: i == 0;
+                                last: i == root.menu.length - 1 || !root.menu[i + 1].on;
+                                toggled => { root.menu-toggled(i); }
+                                moved(by) => { root.menu-moved(i, by); }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Button { text: "Usual menu"; clicked => { root.menu-reset(); } }
+                        }
+                    }
                 }
 
                 if root.page == 7: VerticalLayout {
@@ -882,8 +944,8 @@ export component SettingsWindow inherits Window {
         }
         ScrollBar {
             x: parent.width - self.width;
-            y: 4px;
-            height: parent.height - 8px;
+            y: Caption.bar;
+            height: parent.height - self.y - 4px;
             position: -flick.content-y / 1px;
             page: flick.height / 1px;
             total: flick.content-height / 1px;

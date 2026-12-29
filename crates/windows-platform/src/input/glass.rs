@@ -23,8 +23,9 @@ pub struct GlassPicture {
 
 /// Screen pixels per pixel of the captured picture, each way.
 const SHRINK: usize = 8;
-/// Three box passes of this radius on the shrunk picture are a blur of about 36 screen pixels sigma.
-const RADIUS: usize = 4;
+/// Three box passes of this radius on the shrunk picture are a blur of about 20 screen pixels sigma:
+/// letters are gone, the shape of a window or a picture is still there.
+const RADIUS: usize = 2;
 const LARGEST_SIDE: i64 = 8192;
 const LARGEST_AREA: i64 = 16 << 20;
 

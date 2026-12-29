@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use windows_platform::events::TypeHost;
 use windows_platform::input::window;
 use windows_platform::shell::actions::{execute, Action};
+use windows_platform::shell::drag::Button;
 use windows_platform::shell::pick;
 
 use crate::app::{on_ui, App};
@@ -40,11 +41,16 @@ impl State {
     }
 
     pub fn tickable(&self, index: usize) -> bool {
-        self.has_boxes() && matches!(self.mode, Mode::Search) && self.items.get(index).is_some_and(can_tick)
+        self.has_boxes()
+            && matches!(self.mode, Mode::Search)
+            && index >= self.here
+            && self.items.get(index).is_some_and(can_tick)
     }
 
     pub fn is_ticked(&self, index: usize) -> bool {
-        !self.ticked.is_empty() && self.items.get(index).is_some_and(|i| self.ticked.contains(&i.key()))
+        !self.ticked.is_empty()
+            && index >= self.here
+            && self.items.get(index).is_some_and(|i| self.ticked.contains(&i.key()))
     }
 
     pub fn ticked_items(&self) -> Vec<Item> {
@@ -349,7 +355,7 @@ impl App {
     // ---- dragging -----------------------------------------------------------------------------
 
     /// A row is dragged: all ticked ones if it is one of them.
-    pub fn drag_row<W: Panel>(&self, o: &Overlay<W>, index: usize) {
+    pub fn drag_row<W: Panel>(&self, o: &Overlay<W>, index: usize, right: bool) {
         let items = {
             let s = o.state.borrow();
             if s.is_ticked(index) {
@@ -361,11 +367,12 @@ impl App {
         if items.is_empty() {
             return;
         }
-        let before = |app: &App| {
+        let button = if right { Button::Right } else { Button::Left };
+        let before = move |app: &App| {
             let o = W::overlay(app);
             // Losing the keyboard while something is dragged does not close the window.
             o.state.borrow_mut().hold = true;
-            let_go(o.window.window());
+            let_go(o.window.window(), button);
         };
         let after = |app: &App, dropped| {
             let o = W::overlay(app);
@@ -378,14 +385,17 @@ impl App {
                 window::activate(o.hwnd());
             }
         };
-        transfer::drag_out(&self.core, items, o.hwnd(), true, before, after);
+        transfer::drag_out(&self.core, items, o.hwnd(), true, button, before, after);
     }
 }
 
 /// Windows takes the mouse for the drag, so the window never hears that the button was released.
-pub fn let_go(w: &slint::Window) {
+pub fn let_go(w: &slint::Window, button: Button) {
     let position = LogicalPosition::new(-1.0, -1.0);
-    let button = PointerEventButton::Left;
+    let button = match button {
+        Button::Left => PointerEventButton::Left,
+        Button::Right => PointerEventButton::Right,
+    };
     w.dispatch_event(WindowEvent::PointerReleased { position, button });
     w.dispatch_event(WindowEvent::PointerExited);
 }

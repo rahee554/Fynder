@@ -28,6 +28,8 @@ pub struct Rows {
     core: Arc<Core>,
     hits: RefCell<Arc<Vec<Ranked>>>,
     terms: RefCell<Vec<Term>>,
+    /// The first row of each group of duplicates: how many there are, and the size of one.
+    firsts: RefCell<HashMap<usize, (usize, u64)>>,
     pub selection: RefCell<Selection>,
     cache: RefCell<HashMap<usize, Cached>>,
     accent: Cell<Color>,
@@ -61,6 +63,7 @@ fn row_of(hit: &Hit, terms: &[Term], accent: Color) -> DeepRow {
         size: size.unwrap_or_default().into(),
         modified: hit.modified.map(|t| format::time(t, format::now())).unwrap_or_default().into(),
         r#type: type_of(hit).into(),
+        hidden: hit.hidden,
         ..Default::default()
     }
 }
@@ -71,6 +74,7 @@ impl Rows {
             core,
             hits: RefCell::default(),
             terms: RefCell::default(),
+            firsts: RefCell::default(),
             selection: RefCell::default(),
             cache: RefCell::default(),
             accent: Cell::default(),
@@ -92,11 +96,26 @@ impl Rows {
     }
 
     /// A new result list, with nothing selected.
-    pub fn set_results(&self, hits: Arc<Vec<Ranked>>, terms: Vec<Term>) {
+    pub fn set_results(
+        &self,
+        hits: Arc<Vec<Ranked>>,
+        terms: Vec<Term>,
+        firsts: HashMap<usize, (usize, u64)>,
+    ) {
+        *self.firsts.borrow_mut() = firsts;
         self.selection.borrow_mut().reset(hits.len());
         *self.hits.borrow_mut() = hits;
         *self.terms.borrow_mut() = terms;
         self.invalidate();
+    }
+
+    /// Ticks everything but the first row of each group.
+    pub fn tick_copies(&self) {
+        let mut selection = self.selection.borrow_mut();
+        selection.all();
+        for &row in self.firsts.borrow().keys() {
+            selection.set(row, false);
+        }
     }
 
     pub fn style(&self, accent: Color, icon_size: u32) {
@@ -167,6 +186,10 @@ impl Model for Rows {
                 (key, image.unwrap_or_default())
             });
             row.icon = image.clone();
+        }
+        if let Some((copies, _)) = self.firsts.borrow().get(&index) {
+            row.note = format!("{copies} copies").into();
+            row.group = index > 0;
         }
         row.selected = self.selection.borrow().contains(index);
         Some(row)

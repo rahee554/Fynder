@@ -1,15 +1,19 @@
 import { Theme } from "../theme.slint";
-import { DeepRow, Column, Filter, Modifiers, Status, Notice, Preview, Prompt, NameRow, IconName } from "../types.slint";
+import { DeepRow, Column, Filter, Modifiers, Status, Notice, Preview, Prompt, NameRow, IconName, ChartBar } from "../types.slint";
 import { Icon } from "../components/icon.slint";
-import { Label, HitText, PathText, Edge, KeyHint, StatusText, ProgressLine, NoticeView, ScrollBar } from "../components/basics.slint";
+import { Label, HitText, PathText, Edge, KeyHint, StatusText, ProgressLine, NoticeView, ScrollBar, GlassLight } from "../components/basics.slint";
+import { Caption, WindowCaption } from "../components/caption.slint";
 import { QueryField, ScopeChip, Nav } from "../components/query.slint";
 import { RowIcon, PreviewPane } from "../components/results.slint";
+import { ChartPane } from "../components/chart.slint";
 import { PromptOverlay } from "../components/prompt.slint";
 import { RenameMany } from "../components/rename-many.slint";
 import { IconButton, CheckBox, Button, HiddenButton } from "../components/controls.slint";
 
 component FilterChip inherits Rectangle {
     in property <string> text;
+    /// How many results it has, ready for display. Empty: not known.
+    in property <string> count;
     in property <bool> on;
     callback clicked <=> ta.clicked;
     height: 28px * Theme.font-scale;
@@ -18,19 +22,26 @@ component FilterChip inherits Rectangle {
     border-width: Theme.high-contrast && !on ? 1px : 0px;
     border-color: Theme.outline;
     accessible-role: radio-button;
-    accessible-label: root.text;
+    accessible-label: root.count == "" ? root.text : root.text + ", " + root.count;
     accessible-checked: root.on;
     accessible-action-default => { ta.clicked(); }
     ta := TouchArea { }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;
+        spacing: 5px;
         Label {
             text: root.text;
             color: root.on ? Theme.selection-text : Theme.text;
             font-size: Theme.t-caption;
             font-weight: root.on ? 600 : 400;
             horizontal-alignment: center;
+            accessible-role: none;
+        }
+        if root.count != "": Label {
+            text: root.count;
+            color: root.on ? Theme.selection-text-dim : Theme.text-dim;
+            font-size: Theme.t-micro;
             accessible-role: none;
         }
     }
@@ -194,6 +205,8 @@ export component DeepSearchWindow inherits Window {
     in property <string> scope;
     in property <[Filter]> filters;
     in property <int> active-filter;
+    /// How many results each filter has. Empty strings where that is not known.
+    in property <[string]> filter-counts;
     /// The choice of "Modified", 0 for any time. The labels are matched by `AGES` in `deep/query.rs`.
     in property <int> date-filter;
     property <[string]> dates: ["Any time", "Last 24 hours", "Last 7 days", "Last 30 days", "Last year"];
@@ -205,8 +218,21 @@ export component DeepSearchWindow inherits Window {
     /// How many items are in the basket, and whether only they are shown.
     in property <int> basket-count;
     in property <bool> basket-on;
+    /// The name of the basket in use, empty for the one without a name, and whether others have one.
+    in property <string> basket-name;
+    in property <bool> has-baskets;
     /// The folder that files are brought to. Empty: an ordinary search.
     in property <string> gather;
+    /// `Duplicates` or `Empty folders` while they are looked for or shown, with `42%` or what they come to.
+    in property <string> tidy;
+    in property <string> tidy-text;
+    in property <bool> tidy-ready;
+    /// What the list is made of. Filled while `chart-open`.
+    in-out property <bool> chart-open;
+    in property <string> chart-title;
+    in property <string> chart-size;
+    in property <[ChartBar]> chart-types;
+    in property <[ChartBar]> chart-places;
     /// Boxes before anything is selected.
     in property <bool> always-boxes;
     /// The window that renames several items.
@@ -218,7 +244,7 @@ export component DeepSearchWindow inherits Window {
     out property <bool> names-open <=> renamer.open;
     /// The entries of the list that `open-menu` opens.
     in property <[string]> menu-items;
-    /// `tags`, `export`, `copy-to` or `move-to`. Empty: closed.
+    /// `tags`, `baskets`, `export`, `copy-to`, `move-to` or `bring`. Empty: closed.
     out property <string> menu;
     property <int> menu-cursor;
     property <int> menu-on;
@@ -235,6 +261,8 @@ export component DeepSearchWindow inherits Window {
     in property <int> selected-count;
     in property <Status> status;
     in property <Notice> notice;
+    /// A button below the notice. Empty: none.
+    in property <string> notice-action;
     in property <Preview> preview;
     /// Set before `open-prompt`.
     in property <Prompt> prompt;
@@ -265,8 +293,14 @@ export component DeepSearchWindow inherits Window {
     callback select-all();
     callback select-none();
     /// The selection is dragged with the mouse.
-    callback drag(index: int);
-    /// `tags`, `export`, `copy-to` or `move-to` was asked for. Answer with `open-menu`, or do it at once.
+    /// `right`: with the right button.
+    callback drag(index: int, right: bool);
+    callback chart-toggled();
+    /// `place`: a folder, otherwise a type.
+    callback chart-chosen(place: bool, index: int);
+    /// The button below the notice.
+    callback notice-clicked();
+    /// `tags`, `baskets`, `export`, `copy-to`, `move-to` or `bring` was asked for. Answer with `open-menu`, or do it at once.
     callback menu-wanted(id: string);
     callback menu-chosen(id: string, index: int);
     /// Enter or double click. Acts on the whole selection.
@@ -274,7 +308,7 @@ export component DeepSearchWindow inherits Window {
     /// Right click (window coordinates) or Ctrl+O and the menu key: native shell menu.
     callback context-menu(index: int, x: length, y: length);
     /// `copy`, `cut`, `copy-path` (Ctrl+Shift+C), `delete` (recycle bin), `rename` (F2), `tag` (Alt+T),
-    /// `undo` (Ctrl+Z), `basket` (Alt+B: put in or take out), `basket-show` (Ctrl+B)
+    /// `undo` (Ctrl+Z), `basket` (Alt+B: put in or take out), `basket-show` (Ctrl+B), `read-again` (F5)
     callback command(id: string);
     callback preview-requested(index: int);
     callback scope-removed();
@@ -310,8 +344,12 @@ export component DeepSearchWindow inherits Window {
     }
     public function prepare() { root.menu = ""; root.date-open = false; field.focus(); field.select-all(); }
 
-    /// The four buttons at the end of the query row, with the gap before them.
-    property <length> buttons: 142px;
+    /// There is room for the numbers on the filters.
+    property <bool> counts-fit: root.width > (160px + root.filters.length * 96px) * Theme.font-scale;
+    /// The six buttons at the end of the query row, with the gap before them.
+    property <length> buttons: 210px;
+    /// The first row begins a little inside the bar of the window, whose lower part is empty.
+    property <length> head: Caption.bar - 4px;
     /// First visible row.
     in-out property <int> top;
     property <length> row-h: Theme.row-table;
@@ -325,7 +363,7 @@ export component DeepSearchWindow inherits Window {
     property <length> others: folder-w + size-width + modified-width + type-w;
     /// The boxes in front of the names, part of `name-width`.
     property <length> box-w: boxes-on ? 26px * Theme.font-scale : 0px;
-    property <bool> boxes-on: root.always-boxes || root.gather != "" || root.selected-count > 1 || (root.picking && root.selected-count > 0);
+    property <bool> boxes-on: root.always-boxes || root.gather != "" || root.tidy-ready || root.selected-count > 1 || (root.picking && root.selected-count > 0);
     /// A selection was begun with Ctrl or Shift.
     property <bool> picking;
     property <length> name-width: max(160px + box-w, grid.width - 16px - others - 12px);
@@ -346,9 +384,16 @@ export component DeepSearchWindow inherits Window {
             if (root.preview-open) { root.preview-requested(root.current); }
         }
     }
+    function toggle-chart() {
+        root.chart-open = !root.chart-open;
+        root.preview-open = false;
+        root.chart-toggled();
+    }
     function toggle-preview() {
         root.preview-open = !root.preview-open;
-        if (root.preview-open && rows.length > 0) { root.preview-requested(root.current); }
+        root.chart-open = false;
+        // Also without a row: then nothing is shown, not what was there before.
+        if (root.preview-open) { root.preview-requested(root.current); }
     }
     function toggle-dates() {
         root.menu = "";
@@ -364,6 +409,12 @@ export component DeepSearchWindow inherits Window {
     function want-menu(id: string) {
         if (root.menu == id) { root.menu = ""; }
         else { root.menu = ""; root.menu-wanted(id); }
+        field.focus();
+    }
+    function tick-copies() {
+        root.list-active = true;
+        root.picking = true;
+        root.command("tidy-tick");
         field.focus();
     }
     function want-move() {
@@ -402,7 +453,9 @@ export component DeepSearchWindow inherits Window {
         if (Nav.ctrl(e, "m")) { root.toggle-dates(); return accept; }
         if (e.text == Key.Escape) {
             if (root.preview-open) { root.preview-open = false; }
+            else if (root.chart-open) { root.toggle-chart(); }
             else if (field.text != "") { root.list-active = false; field.clear(); }
+            else if (root.tidy != "") { root.command("tidy-stop"); }
             else if (root.basket-on) { root.command("basket-show"); }
             else if (root.gather != "") { root.command("gather-stop"); }
             else { root.dismissed(); }
@@ -432,18 +485,24 @@ export component DeepSearchWindow inherits Window {
         }
         if (e.modifiers.alt && !e.modifiers.control) {
             if (e.text.to-lowercase() == "p") { toggle-preview(); return accept; }
+            if (e.text.to-lowercase() == "i") { toggle-chart(); return accept; }
+            if (e.text.to-lowercase() == "o") { root.want-menu("tidy"); return accept; }
+            if (e.text.to-lowercase() == "a" && root.tidy-ready && rows.length > 0) { root.tick-copies(); return accept; }
             if (e.text.to-lowercase() == "c" && rows.length > 0) { root.want-menu("copy-to"); return accept; }
             if (e.text.to-lowercase() == "m" && rows.length > 0) { root.want-move(); return accept; }
             if (e.text.to-lowercase() == "t" && rows.length > 0) { root.command("tag"); return accept; }
             if (e.text.to-lowercase() == "b" && rows.length > 0) { root.command("basket"); return accept; }
             if (e.text.to-lowercase() == "e" && rows.length > 0) { root.want-menu("export"); return accept; }
+            if (e.text.to-lowercase() == "f" && rows.length > 0) { root.want-menu("bring"); return accept; }
             if (e.text.to-lowercase() == "g" && root.has-tags) { root.want-menu("tags"); return accept; }
         }
         if (e.modifiers.control && e.modifiers.shift && e.text.to-lowercase() == "c") { root.command("copy-path"); return accept; }
+        if (e.modifiers.control && e.modifiers.shift && e.text.to-lowercase() == "b") { root.want-menu("baskets"); return accept; }
         if (Nav.ctrl(e, "s")) { root.save-search(); return accept; }
         if (Nav.ctrl(e, "b")) { root.command("basket-show"); return accept; }
         if (Nav.ctrl(e, "h")) { root.command("hidden"); return accept; }
         if (Nav.ctrl(e, ",")) { root.open-settings(); return accept; }
+        if (e.text == Key.F5) { root.command("read-again"); return accept; }
         if (e.text == Key.F2) { root.command("rename"); return accept; }
         if (e.text == Key.Tab || e.text == Key.Backtab) { return accept; }
         if (e.text == Key.Backspace && field.text == "" && root.scope != "") { root.scope-removed(); return accept; }
@@ -478,10 +537,13 @@ export component DeepSearchWindow inherits Window {
     min-height: 320px;
     forward-focus: field;
 
+    WindowCaption { }
+    if Theme.glass && !Theme.high-contrast: GlassLight { }
+
     // Query
     HorizontalLayout {
         x: 0;
-        y: 0;
+        y: root.head;
         width: root.width;
         height: 52px * Theme.font-scale;
         padding-left: Theme.s4;
@@ -500,6 +562,17 @@ export component DeepSearchWindow inherits Window {
             edited(t) => { root.list-active = false; root.query-changed(t); }
             key(e) => { root.handle(e) }
         }
+        if root.tidy != "": VerticalLayout {
+            alignment: center;
+            DateChip {
+                title: root.tidy;
+                keys: "Esc ends it";
+                text: root.tidy-text;
+                on: true;
+                list: false;
+                clicked => { root.command("tidy-stop"); field.focus(); }
+            }
+        }
         if root.gather != "": VerticalLayout {
             alignment: center;
             DateChip {
@@ -511,15 +584,22 @@ export component DeepSearchWindow inherits Window {
                 clicked => { root.command("gather-stop"); field.focus(); }
             }
         }
-        if root.basket-count > 0: VerticalLayout {
+        if root.basket-count > 0 || root.has-baskets: VerticalLayout {
             alignment: center;
-            DateChip {
-                title: "Basket";
-                keys: "Ctrl+B";
-                text: root.basket-count;
-                on: root.basket-on;
-                list: false;
-                clicked => { root.command("basket-show"); field.focus(); }
+            horizontal-stretch: 0;
+            HorizontalLayout {
+                horizontal-stretch: 0;
+                alignment: end;
+                spacing: 1px;
+                DateChip {
+                    title: root.basket-name == "" ? "Basket" : root.basket-name;
+                    keys: "Ctrl+B";
+                    text: root.basket-count;
+                    on: root.basket-on;
+                    list: false;
+                    clicked => { root.command("basket-show"); field.focus(); }
+                }
+                IconButton { size: 28px * Theme.font-scale; icon: IconName.chevron-down; label: "All baskets (Ctrl+Shift+B)"; clicked => { root.want-menu("baskets"); } }
             }
         }
         if root.has-tags: VerticalLayout {
@@ -546,6 +626,8 @@ export component DeepSearchWindow inherits Window {
             alignment: center;
             HorizontalLayout {
                 spacing: 2px;
+                IconButton { size: 32px; icon: IconName.tidy; label: "Tidy up (Alt+O)"; clicked => { root.want-menu("tidy"); } }
+                IconButton { size: 32px; icon: IconName.chart; label: "What is in here (Alt+I)"; clicked => { root.toggle-chart(); field.focus(); } }
                 IconButton { size: 32px; icon: IconName.export; label: "Export the list (Alt+E)"; clicked => { if (rows.length > 0) { root.want-menu("export"); } } }
                 IconButton { size: 32px; icon: IconName.save; label: "Save or remove this search (Ctrl+S)"; clicked => { root.save-search(); } }
                 IconButton { size: 32px; icon: IconName.eye; label: "Preview (Alt+P)"; clicked => { root.toggle-preview(); } }
@@ -553,12 +635,12 @@ export component DeepSearchWindow inherits Window {
             }
         }
     }
-    ProgressLine { y: 52px * Theme.font-scale; status: root.status; }
+    ProgressLine { y: root.head + 52px * Theme.font-scale; status: root.status; }
 
     // Filters
     HorizontalLayout {
         x: 0;
-        y: 53px * Theme.font-scale;
+        y: root.head + 53px * Theme.font-scale;
         width: root.width;
         height: 44px * Theme.font-scale;
         padding: 8px * Theme.font-scale;
@@ -567,7 +649,7 @@ export component DeepSearchWindow inherits Window {
         spacing: 2px;
         for f[i] in root.filters: HorizontalLayout {
             padding-left: f.custom && !root.filters[i - 1].custom ? 12px : 0px;
-            FilterChip { text: f.label; on: i == root.active-filter; clicked => { root.filter-chosen(i); field.focus(); } }
+            FilterChip { text: f.label; count: root.counts-fit && i < root.filter-counts.length ? root.filter-counts[i] : ""; on: i == root.active-filter; clicked => { root.filter-chosen(i); field.focus(); } }
         }
         if root.hidden-found: VerticalLayout {
             padding-left: 8px;
@@ -587,7 +669,7 @@ export component DeepSearchWindow inherits Window {
 
     // Table
     header := Rectangle {
-        y: 97px * Theme.font-scale;
+        y: root.head + 97px * Theme.font-scale;
         x: 0;
         width: grid.width;
         height: 28px * Theme.font-scale;
@@ -663,7 +745,7 @@ export component DeepSearchWindow inherits Window {
     grid := Rectangle {
         x: 0;
         y: header.y + header.height;
-        width: root.width - (root.preview-open ? pane.width : 0px);
+        width: root.width - (root.preview-open || root.chart-open ? pane.width : 0px);
         height: max(0px, footer.y - self.y);
         clip: true;
         accessible-role: table;
@@ -689,7 +771,7 @@ export component DeepSearchWindow inherits Window {
                 visible: self.i < root.rows.length;
                 accessible-role: list-item;
                 accessible-label: item.name;
-                accessible-description: item.folder-head + item.folder-tail + ", " + item.size + ", " + item.modified;
+                accessible-description: item.folder-head + item.folder-tail + ", " + item.size + ", " + item.modified + (item.hidden ? ", hidden" : "");
                 accessible-item-selectable: true;
                 accessible-item-selected: item.selected;
                 accessible-item-index: self.i;
@@ -710,14 +792,27 @@ export component DeepSearchWindow inherits Window {
                     background: Theme.high-contrast && item.selected ? Theme.selection-text : Theme.fill;
                 }
                 if root.boxes-on: CheckBox { x: 14px; checked: item.selected; ink: dim; pointed: tick.has-hover; }
-                RowIcon { x: 16px + root.box-w; size: 16px * Theme.font-scale; source: item.icon; kind: item.kind; ink: dim; }
-                HitText {
+                RowIcon { x: 16px + root.box-w; size: 16px * Theme.font-scale; source: item.icon; kind: item.kind; ink: dim; opacity: item.hidden && !Theme.high-contrast ? 0.5 : 1.0; }
+                title := HitText {
                     x: 24px + root.box-w + 16px * Theme.font-scale;
-                    width: 16px + root.name-width - self.x - 14px;
+                    width: 16px + root.name-width - self.x - 14px - (item.hidden ? 20px * Theme.font-scale : 0px) - (item.note != "" ? 76px * Theme.font-scale : 0px);
                     text: item.title;
                     size: Theme.t-body;
-                    ink: fg;
+                    ink: item.hidden ? dim : fg;
                     behind: back;
+                }
+                if item.group: Rectangle { x: 16px; y: 0; width: parent.width - 32px; height: 1px; background: Theme.line; }
+                if item.note != "": Label {
+                    x: 16px + root.name-width - 14px - self.preferred-width;
+                    text: item.note;
+                    color: item.selected ? Theme.selection-text : Theme.text-accent;
+                    font-size: Theme.t-caption;
+                }
+                if item.hidden: Icon {
+                    x: title.x + min(title.preferred-width, title.width) + 6px;
+                    name: IconName.eye-off;
+                    size: 14px * Theme.font-scale;
+                    color: dim;
                 }
                 PathText { x: 16px + root.name-width; width: root.folder-w - 14px; head: item.folder-head; tail: item.folder-tail; ink: dim; }
                 Label { x: 16px + root.name-width + root.folder-w; width: root.size-width - 12px; text: item.size; color: dim; font-size: Theme.t-caption; horizontal-alignment: right; overflow: elide; }
@@ -729,16 +824,23 @@ export component DeepSearchWindow inherits Window {
                     /// then mean copy or move. So it changes the selection only when the button is released.
                     property <bool> later;
                     property <bool> dragging;
+                    // `pressed-x` is only known for the left button.
+                    property <bool> right;
+                    property <length> from-x;
+                    property <length> from-y;
                     moved => {
-                        if (!self.dragging && (abs((self.mouse-x - self.pressed-x) / 1px) > 6 || abs((self.mouse-y - self.pressed-y) / 1px) > 6)) {
+                        if (!self.dragging && (abs((self.mouse-x - self.from-x) / 1px) > 6 || abs((self.mouse-y - self.from-y) / 1px) > 6)) {
                             self.dragging = true;
                             self.later = false;
-                            root.drag(i);
+                            root.drag(i, self.right);
                         }
                     }
                     pointer-event(e) => {
                         if (e.kind == PointerEventKind.down) {
                             self.dragging = false;
+                            self.right = e.button == PointerEventButton.right;
+                            self.from-x = self.mouse-x;
+                            self.from-y = self.mouse-y;
                             self.later = e.button == PointerEventButton.left && item.selected;
                             field.focus();
                             root.list-active = true;
@@ -753,7 +855,7 @@ export component DeepSearchWindow inherits Window {
                             if (root.selected-count > 1 || e.modifiers.control || e.modifiers.shift) {
                                 root.select(i, e.modifiers.control, e.modifiers.shift);
                             }
-                        } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+                        } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right && !self.dragging) {
                             root.context-menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                         }
                     }
@@ -785,7 +887,14 @@ export component DeepSearchWindow inherits Window {
             total: rows.length;
             moved(p) => { root.top = round(p); }
         }
-        if rows.length == 0 && notice.title != "": NoticeView { notice: root.notice; }
+        if rows.length == 0 && notice.title != "": VerticalLayout {
+            alignment: center;
+            NoticeView { notice: root.notice; }
+            if root.notice-action != "": HorizontalLayout {
+                alignment: center;
+                Button { text: root.notice-action; clicked => { root.notice-clicked(); field.focus(); } }
+            }
+        }
     }
     pane := PreviewPane {
         visible: root.preview-open;
@@ -794,6 +903,18 @@ export component DeepSearchWindow inherits Window {
         width: min(300px * Theme.font-scale, root.width * 0.4);
         height: footer.y - self.y;
         preview: root.preview;
+        Edge { y: 0; }
+    }
+    if root.chart-open: ChartPane {
+        x: pane.x;
+        y: pane.y;
+        width: pane.width;
+        height: pane.height;
+        title: root.chart-title;
+        size: root.chart-size;
+        types: root.chart-types;
+        places: root.chart-places;
+        chosen(place, i) => { root.chart-chosen(place, i); field.focus(); }
         Edge { y: 0; }
     }
     footer := Rectangle {
@@ -810,6 +931,11 @@ export component DeepSearchWindow inherits Window {
                 font-size: Theme.t-caption;
                 overflow: elide;
             }
+            if root.selected-count == 0 && root.tidy-ready && rows.length > 0: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                FootButton { text: root.tidy == "Duplicates" ? "Tick all but one" : "Tick all"; keys: "Alt+A"; icon: IconName.check; clicked => { root.tick-copies(); } }
+            }
             if root.selected-count == 0 && root.gather == "": StatusText { status: root.status; horizontal-stretch: 0; }
             Label {
                 text: root.selection-summary;
@@ -823,12 +949,18 @@ export component DeepSearchWindow inherits Window {
                 HorizontalLayout {
                     spacing: 6px;
                     if root.gather != "": FootButton { text: "Move to " + root.gather; keys: "Alt+M"; icon: IconName.folder; on: true; clicked => { root.command("gather"); } }
-                    if root.gather == "": FootButton { text: "Copy to…"; keys: "Alt+C"; icon: IconName.copy; on: root.menu == "copy-to"; clicked => { root.want-menu("copy-to"); } }
+                    if root.tidy-ready: FootButton { text: "To the Recycle Bin"; keys: "Delete"; icon: IconName.trash; clicked => { root.command("delete"); } }
+                    if root.gather == "" && !root.tidy-ready: FootButton { text: "Copy to…"; keys: "Alt+C"; icon: IconName.copy; on: root.menu == "copy-to"; clicked => { root.want-menu("copy-to"); } }
                     if root.gather == "": FootButton { text: "Move to…"; keys: "Alt+M"; icon: IconName.folder; on: root.menu == "move-to"; clicked => { root.want-menu("move-to"); } }
-                    FootButton { text: root.basket-on ? "Take out" : "Basket"; keys: "Alt+B"; icon: IconName.basket; clicked => { root.command("basket"); field.focus(); } }
+                    FootButton { text: root.basket-on ? "Take out" : root.basket-name == "" ? "Basket" : root.basket-name; keys: "Alt+B"; icon: IconName.basket; clicked => { root.command("basket"); field.focus(); } }
                     FootButton { text: "Tags…"; keys: "Alt+T"; icon: IconName.tag; clicked => { root.command("tag"); } }
                     IconButton { size: 30px * Theme.font-scale; icon: IconName.close; label: "Select nothing"; clicked => { root.select-none(); field.focus(); } }
                 }
+            }
+            if root.selected-count == 0 && root.gather == "" && root.tidy == "" && rows.length > 0 && root.width > 780px * Theme.font-scale: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                FootButton { text: "Bring to one folder…"; keys: "Alt+F"; icon: IconName.folder; on: root.menu == "bring"; clicked => { root.want-menu("bring"); } }
             }
             if root.selected-count == 0 && rows.length > 0: KeyHint { keys: "Enter"; label: "Open"; }
             if root.selected-count == 0 && rows.length > 0: KeyHint { keys: "Ctrl+O"; label: "Actions"; }
@@ -849,7 +981,7 @@ export component DeepSearchWindow inherits Window {
     if date-open: Rectangle {
         // Under the chip, which ends left of the buttons.
         x: root.width - 10px - root.buttons - self.width;
-        y: 44px * Theme.font-scale;
+        y: root.head + 44px * Theme.font-scale;
         width: 172px * Theme.font-scale;
         height: list.preferred-height;
         background: Theme.raised;
@@ -874,21 +1006,24 @@ export component DeepSearchWindow inherits Window {
     }
     if menu != "": Rectangle {
         property <bool> export: root.menu == "export";
-        property <bool> below: root.menu == "tags" || export;
-        x: export ? root.width - 10px - root.buttons + 8px + 32px - min(self.width, 160px) : below ? root.width - 10px - root.buttons - 180px * Theme.font-scale - self.width : root.width - 12px - self.width;
-        y: below ? 44px * Theme.font-scale : footer.y - self.height - 4px;
-        width: min(root.width - 24px, (export ? 240px : below ? 200px : 360px) * Theme.font-scale);
+        property <bool> baskets: root.menu == "baskets";
+        property <bool> tidy: root.menu == "tidy";
+        property <bool> below: root.menu == "tags" || export || baskets || tidy;
+        x: export || tidy ? root.width - 12px - self.width : below ? max(12px, root.width - 10px - root.buttons - (baskets && root.has-tags ? 260px : 180px) * Theme.font-scale - self.width) : root.width - 12px - self.width;
+        y: below ? root.head + 44px * Theme.font-scale : footer.y - self.height - 4px;
+        width: min(root.width - 24px, (export || baskets || tidy ? 240px : below ? 200px : 360px) * Theme.font-scale);
         height: entries.preferred-height;
         background: Theme.raised;
         border-radius: Theme.r-panel;
         border-width: 1px;
         border-color: Theme.high-contrast ? Theme.text : Theme.line;
         accessible-role: list;
-        accessible-label: export ? "Export" : below ? "Tag" : root.menu == "copy-to" ? "Copy to" : "Move to";
+        accessible-label: export ? "Export" : tidy ? "Tidy up" : baskets ? "Baskets" : below ? "Tag" : self.title;
+        property <string> title: root.menu == "copy-to" ? "Copy to" : root.menu == "bring" ? "Bring everything found to" : "Move to";
         entries := VerticalLayout {
             padding: 4px;
             if !below: Label {
-                text: root.menu == "copy-to" ? "  Copy to" : "  Move to";
+                text: "  " + (root.menu == "copy-to" ? "Copy to" : root.menu == "bring" ? "Bring everything found to" : "Move to");
                 height: 26px * Theme.font-scale;
                 color: Theme.text-dim;
                 font-size: Theme.t-caption;

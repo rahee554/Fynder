@@ -65,6 +65,8 @@ pub struct OwnedEntry {
 /// pushed. Entries whose parent never shows up are dropped by the builder.
 pub trait EntrySink {
     fn push(&mut self, e: RawEntry<'_>);
+    /// This folder could not be read, or not to the end. Said only by [`Provider::scan_folder`].
+    fn unread(&mut self, _folder: FileId) {}
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -148,7 +150,8 @@ pub trait Provider: Send {
     ) -> io::Result<PollOutcome>;
 
     /// Pushes everything below one folder (absolute path, its id), for folders that were moved in
-    /// from a place that is not indexed. Optional.
+    /// from a place that is not indexed, and to compare a folder with the disk. An error if it was not
+    /// read as far as possible. Optional.
     fn scan_folder(
         &mut self,
         _path: &[u16],
@@ -156,7 +159,7 @@ pub trait Provider: Send {
         _sink: &mut dyn EntrySink,
         _cancel: &CancelToken,
     ) -> io::Result<()> {
-        Ok(())
+        Err(io::ErrorKind::Unsupported.into())
     }
 }
 

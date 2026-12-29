@@ -1,0 +1,50 @@
+import { Theme } from "../theme.slint";
+
+/// The state of the window's own buttons. Windows says where the pointer is, because it handles them
+/// itself: moving, double click and the snap layouts work like in every other window.
+export global Caption {
+    /// Height of the bar and width of a button. The same numbers are in `input/frame.rs`.
+    out property <length> bar: 32px;
+    out property <length> button: 46px;
+    /// 0: minimize, 1: maximize, 2: close. -1: none.
+    in property <int> over: -1;
+    in property <bool> down;
+    in property <bool> active: true;
+    in property <bool> maximized;
+    /// Only for programs that read the screen: Windows handles the clicks.
+    callback press(int);
+}
+
+component CaptionButton inherits Rectangle {
+    in property <int> index;
+    in property <string> glyph;
+    in property <string> label;
+    property <bool> over: Caption.over == root.index;
+    property <bool> close: root.index == 2;
+    width: Caption.button;
+    background: !over ? transparent
+        : Theme.high-contrast ? Theme.contrast.highlight
+        : close ? (Caption.down ? #c42b1ccc : #c42b1c)
+        : Caption.down ? Theme.control : Theme.control-hover;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { Caption.press(root.index); }
+    Text {
+        text: root.glyph;
+        font-family: "Segoe MDL2 Assets";
+        font-size: 10px;
+        color: root.over ? (Theme.high-contrast ? Theme.contrast.highlight-text : root.close ? #ffffff : Theme.text)
+            : Caption.active ? Theme.text : Theme.text-dim;
+        accessible-role: none;
+    }
+}
+
+/// The top of a big window: no strip, only the three buttons on whatever lies below. It takes no clicks.
+export component WindowCaption inherits HorizontalLayout {
+    y: 0;
+    height: Caption.bar;
+    alignment: end;
+    CaptionButton { index: 0; glyph: "\u{e921}"; label: "Minimize"; }
+    CaptionButton { index: 1; glyph: Caption.maximized ? "\u{e923}" : "\u{e922}"; label: Caption.maximized ? "Restore" : "Maximize"; }
+    CaptionButton { index: 2; glyph: "\u{e8bb}"; label: "Close"; }
+}

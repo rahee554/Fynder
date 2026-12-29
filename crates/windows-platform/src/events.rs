@@ -41,6 +41,8 @@ pub enum TrayCommand {
 pub enum PlatformEvent {
     /// Two clean Ctrl taps.
     DoubleCtrl,
+    /// Ctrl held and Shift tapped twice.
+    FolderMenu,
     /// A registered hotkey; the id is the one passed at registration.
     Hotkey(u32),
     /// Printable text typed into a file list. The key press was swallowed. Until

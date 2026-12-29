@@ -4,6 +4,7 @@
 //! Persistence never overwrites a file it can not read: unusable files are moved aside as
 //! `<name>.corrupt-<n>.json`, and saves are atomic (temporary file in the same folder, then rename).
 
+pub mod baskets;
 pub mod calc;
 pub mod commands;
 pub mod compose;

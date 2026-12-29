@@ -10,7 +10,7 @@ use crate::provider::{Change, OwnedEntry, VolumeInfo};
 use crate::rules::{self, PathRule, Rules};
 use crate::smart;
 use search_core::{flags, matcher, text};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -429,6 +429,24 @@ impl State {
         }
     }
 
+    /// Removes what is below a folder and not among `seen`, the ids that the disk has there. What is in
+    /// `unread` folders stays.
+    pub(crate) fn forget_below(&mut self, dir: u32, seen: &HashSet<u64>, unread: &HashSet<u64>) {
+        let base = self.base.clone();
+        let v = base.view();
+        let mut folders = vec![dir];
+        while let Some(dir) = folders.pop() {
+            for child in self.children(&v, dir) {
+                let id = self.id(&v, child);
+                if !seen.contains(&id) {
+                    self.kill(child);
+                } else if self.is_dir(&v, child) && !unread.contains(&id) {
+                    folders.push(self.original(child));
+                }
+            }
+        }
+    }
+
     pub fn apply(&mut self, change: Change, new_dirs: &mut NewDirs) {
         let base = self.base.clone();
         let v = base.view();
@@ -767,7 +785,11 @@ impl State {
 
     /// `flags` as a source gives them: the engine's own bits stay as they are.
     fn set_meta(&mut self, v: &View, node: u32, (size, modified, flags): (u32, u32, u8)) {
-        let flags = flags | self.meta(v, node).flags & flags::ENGINE;
+        let now = self.meta(v, node);
+        let flags = flags | now.flags & flags::ENGINE;
+        if (now.size, now.modified, now.flags) == (size, modified, flags) {
+            return;
+        }
         match self.slot_index(node) {
             Some(s) => {
                 let s = &mut self.slots[s];

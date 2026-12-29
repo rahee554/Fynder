@@ -149,6 +149,8 @@ struct Shared<'a> {
     queue: Mutex<Queue>,
     wake: Condvar,
     skipped: AtomicU64,
+    /// Which ones, if only a folder is walked.
+    unread: Option<Mutex<Vec<FileId>>>,
     /// The volume itself errored somewhere.
     failed: AtomicBool,
     filter: Filter,
@@ -202,12 +204,15 @@ impl Shared<'_> {
         next
     }
 
-    fn fail(&self, status: i32) {
+    fn fail(&self, folder: FileId, status: i32) {
         if nt::is_device_gone(status) {
             self.failed.store(true, Relaxed);
         }
         if !nt::is_vanished(status) {
             self.skipped.fetch_add(1, Relaxed);
+            if let Some(unread) = &self.unread {
+                unread.lock().push(folder);
+            }
         }
     }
 
@@ -321,7 +326,7 @@ impl Shared<'_> {
             }
         }
         if let Err(status) = result {
-            self.fail(status);
+            self.fail(job.id, status);
         }
     }
 
@@ -359,7 +364,7 @@ impl Shared<'_> {
                 Ok(dir) => {
                     self.list(Arc::new(dir), &job, &mut class, &mut buf, &mut batch, &out, &mut children)
                 }
-                Err(status) => self.fail(status),
+                Err(status) => self.fail(job.id, status),
             }
             next = self.done(&mut children);
         }
@@ -539,6 +544,7 @@ fn run_from(
         queue: Mutex::new(Queue { outstanding: 1, ..Default::default() }),
         wake: Condvar::new(),
         skipped: AtomicU64::new(0),
+        unread: start.map(|_| Mutex::default()),
         failed: AtomicBool::new(false),
         filter,
         closed,
@@ -596,6 +602,9 @@ fn run_from(
         Ok(())
     })?;
     progress(count);
+    for folder in shared.unread.iter().flat_map(|u| std::mem::take(&mut *u.lock())) {
+        sink.unread(folder);
+    }
     #[cfg(test)]
     super::tests::PEAK_QUEUE.fetch_max(shared.queue.lock().peak, Relaxed);
     // A drive pulled mid-walk shows up as countless unreadable folders, not as one error.

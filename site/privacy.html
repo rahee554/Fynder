@@ -76,10 +76,12 @@
 <li><strong>Folders you opened:</strong> a folder you stay in that is not in the index is added to it, and its path is kept in the settings (up to 16). Settings &gt; Indexing lists them and turns this off. The list is not part of an exported settings file.</li>
 <li><strong>Folders you copied or moved to</strong> with Fynder, the last six.</li>
 <li><strong>Settings, favorites, tags and saved searches.</strong> Tags are not written into your files.</li>
+<li><strong>Baskets with a name:</strong> the paths of the files in them, in <code>baskets.json</code>. The files are not copied.</li>
 <li><strong>The place and size of the deep search window.</strong></li>
 </ul>
-<p>What Undo can take back and what is in the basket is kept in memory only, and gone when Fynder closes. A list that you export is an ordinary file in the place you choose.</p>
-<p>If you choose the Liquid Glass theme, Fynder takes a picture of the part of the screen behind its window each time it opens, to blur it. It stays in memory while the window is open and is never saved or sent. With the other themes no picture is taken.</p>
+<p>What Undo can take back and what is in the basket without a name is kept in memory only, and gone when Fynder closes. A list that you export is an ordinary file in the place you choose.</p>
+<p>If you choose the Liquid Glass theme, Fynder takes a picture of the part of the screen behind the launcher and the Explorer bar each time they open, to blur it. It stays in memory while the window is open and is never saved or sent. In deep search and the settings, Windows itself does the blurring and Fynder takes no picture. With the other themes no picture is taken.</p>
+<p>When you look for <a href="docs.html#tidy">duplicate files</a>, Fynder reads the files to compare them. It keeps nothing of what is in them.</p>
 <p>Set <code>privacy.history_enabled</code> to <code>false</code> and the history and the list of folders you opened are deleted and no longer kept. Favorites and tags stay.</p>
 </section>
 <section id="network" aria-labelledby="network-h"><h2 id="network-h">What goes online</h2>
@@ -97,6 +99,8 @@
 <section id="actions" aria-labelledby="actions-h"><h2 id="actions-h">What it can do to your files</h2>
 <ul class="dots">
 <li>Delete moves to the Recycle Bin, after a question.</li>
+<li>“Tidy up” only reads until you delete, and never takes the last copy of a file.</li>
+<li>In open and save dialogs, Fynder fills in the name and marks the file. It never presses Open or Save.</li>
 <li>“Copy to” and “Move to” are done by Windows, which asks before it replaces a file.</li>
 <li>Shut down, restart and sign out ask first.</li>
 <li>Your own commands get the file as a separate argument. It is not pasted into a command line that a shell would read.</li>

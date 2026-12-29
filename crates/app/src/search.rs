@@ -1,6 +1,6 @@
 //! What the launcher and the Explorer bar show for a text: files from the index, apps, commands, web
 //! keywords and the calculator. Runs on one worker thread; a new request cancels the previous one.
-use index_engine::{Hidden, ScopeStatus, SearchOptions, NEAR_BONUS};
+use index_engine::{Hidden, Missing, ScopeStatus, SearchOptions, NEAR_BONUS};
 use launcher_core::commands::{self, CommandError, CommandId, CommandScope, BUILTINS};
 use launcher_core::compose::{compose, compose_blank, Candidates, LauncherItem, Limits, Source};
 use launcher_core::settings::Settings;
@@ -73,6 +73,20 @@ pub struct Message {
     pub title: String,
     pub detail: String,
     pub warning: bool,
+    /// What a button below it does.
+    pub fix: Fix,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Fix {
+    #[default]
+    None,
+    /// The page of the settings where drives and folders are chosen.
+    Indexing,
+    /// Read this folder from the disk again.
+    Read(String),
+    /// Empty the basket, after a question.
+    Empty,
 }
 
 #[derive(Clone, Debug)]
@@ -263,7 +277,7 @@ pub fn with_hidden(settings: Arc<Settings>, hidden: bool) -> Arc<Settings> {
     Arc::new(shown)
 }
 
-fn host_folder(core: &Core, host: TypeTarget) -> Option<String> {
+pub fn host_folder(core: &Core, host: TypeTarget) -> Option<String> {
     match host.host {
         TypeHost::Explorer => core.explorer.active_folder(host.top).ok().flatten(),
         TypeHost::Desktop => sys::desktop_folder(),
@@ -272,7 +286,7 @@ fn host_folder(core: &Core, host: TypeTarget) -> Option<String> {
 }
 
 fn message(title: impl Into<String>, detail: impl Into<String>) -> Message {
-    Message { title: title.into(), detail: detail.into(), warning: false }
+    Message { title: title.into(), detail: detail.into(), ..Default::default() }
 }
 
 /// The entries that `recent:`, `fav:` and `tag:` leave over. `None`: all.
@@ -385,6 +399,7 @@ fn folder_roots(core: &Core, query: &Query) -> Vec<Hit> {
         let (name_start, path_wide) = (parent.len() + 1, path.encode_utf16().collect());
         Some(Hit {
             flags: known.flags | search_core::flags::DIR,
+            hidden: false,
             path,
             path_wide,
             name_start,
@@ -500,6 +515,7 @@ fn on_disk(folder: &str, query: &Query, hidden: bool, has_hidden: &mut bool) -> 
             path_wide: root.encode_utf16().chain(name.encode_wide()).collect(),
             name_start: root.len(),
             flags: if meta.is_dir() { search_core::flags::DIR } else { 0 },
+            hidden: false,
             size: None,
             modified: None,
             score,
@@ -525,18 +541,79 @@ fn works_in_folder(id: CommandId) -> bool {
     matches!(id, ParentFolder | Mkdir | Touch | Cmd | CmdAdmin | PowerShell | PowerShellAdmin | Terminal)
 }
 
-pub(crate) fn nothing(core: &Core, query: &Query, status: ScopeStatus) -> Message {
+/// Why an item that is there is not in the results. `None`: it is indexed.
+fn why_missing(core: &Core, path: &str) -> Option<Message> {
+    let folder = |p: &str| format!("“{}”", format::folder_name(p));
+    let settings = |m: Message| Message { fix: Fix::Indexing, ..m };
+    Some(match core.engine.missing(path)? {
+        Missing::Drive => {
+            let drive = path.get(..2).unwrap_or(path);
+            settings(message(
+                format!("{drive} is not searched here"),
+                format!("“{path}” is there, but its drive or folder is not chosen for the index."),
+            ))
+        }
+        Missing::NotYet => message("Nothing yet", "The index of this drive is still being built."),
+        Missing::LeftOut(p) => settings(message(
+            format!("{} is left out", folder(&p)),
+            format!("{p} is among the folders that are not indexed."),
+        )),
+        Missing::Closed(p) => settings(message(
+            format!("Only the name of {} is indexed", folder(&p)),
+            format!(
+                "What is in {p} belongs to a program or was made by one. Turn off “Skip clutter” to list it."
+            ),
+        )),
+        Missing::Unread => {
+            let parent = path.trim_end_matches('\\').rsplit_once('\\').map_or(path, |p| p.0);
+            // Up to a folder that the index knows.
+            let mut known = parent;
+            while core.engine.missing(known).is_some() {
+                match known.rsplit_once('\\') {
+                    Some((above, _)) => known = above,
+                    None => break,
+                }
+            }
+            Message {
+                fix: Fix::Read(known.to_string()),
+                ..message("It is there, but not in the index yet", format!("{known} has to be read again."))
+            }
+        }
+    })
+}
+
+/// A path on a drive that exists. Looks at the disk.
+fn existing(text: &str) -> Option<String> {
+    let path = text.trim().trim_matches('"').trim_end_matches('\\').replace('/', "\\");
+    let on_a_drive = matches!(path.as_bytes(), [d, b':', b'\\', _, ..] if d.is_ascii_alphabetic());
+    // A network drive that does not answer would hold up the next search.
+    let near = on_a_drive && !windows_platform::shell::is_remote(std::path::Path::new(&path));
+    (near && std::fs::symlink_metadata(&path).is_ok()).then_some(path)
+}
+
+/// `typed`: the whole text, which may be the path of one file.
+pub(crate) fn nothing(core: &Core, query: &Query, typed: &str, status: ScopeStatus) -> Message {
     let scanning = core.summary().busy;
+    let place = match (&query.scope, status) {
+        (Scope::Dir(dir), ScopeStatus::NotIndexed) => existing(dir),
+        _ => None,
+    };
+    if let Some(why) = existing(typed).or(place).and_then(|p| why_missing(core, &p)) {
+        return why;
+    }
     let place = match &query.scope {
         Scope::Drive(letter) => format!("{letter}:"),
         Scope::Dir(dir) => dir.clone(),
         Scope::Global => "This place".into(),
     };
     match status {
-        ScopeStatus::NotIndexed => message(
-            format!("{place} is not in the index"),
-            "Drives and folders are on the Indexing page of the settings.",
-        ),
+        ScopeStatus::NotIndexed => Message {
+            fix: Fix::Indexing,
+            ..message(
+                format!("{place} is not in the index"),
+                "Drives and folders are on the Indexing page of the settings.",
+            )
+        },
         _ if scanning || status == ScopeStatus::Incomplete => message(
             "Nothing yet",
             "The index is still being built. Results appear as soon as they are known.",
@@ -546,10 +623,13 @@ pub(crate) fn nothing(core: &Core, query: &Query, status: ScopeStatus) -> Messag
             message("No matches", "Nothing found has this tag. Alt+T gives a file or folder its tags.")
         }
         _ => match core.unsearched() {
-            Some(drives) if query.scope == Scope::Global => message(
-                "No matches",
-                format!("{drives} is not searched. Turn it on in the settings, under Indexing."),
-            ),
+            Some(drives) if query.scope == Scope::Global => Message {
+                fix: Fix::Indexing,
+                ..message(
+                    "No matches",
+                    format!("{drives} is not searched. Turn it on in the settings, under Indexing."),
+                )
+            },
             _ => message("No matches", "Try fewer letters, or check the spelling."),
         },
     }
@@ -768,7 +848,7 @@ fn launcher(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken, early:
         let why = if has_hidden && !s.search.show_hidden {
             message("Only hidden items match", "Press Ctrl+H, or click the eye below.")
         } else {
-            nothing(core, &query, status)
+            nothing(core, &query, typed, status)
         };
         if !remark.warning {
             remark = why;
@@ -1003,7 +1083,7 @@ fn bar(core: &Core, s: &Settings, r: &Request, cancel: &CancelToken, early: Earl
         None if items.is_empty() && has_hidden && !s.search.show_hidden => {
             message("Only hidden items match", "")
         }
-        None if items.is_empty() => nothing(core, &query, status),
+        None if items.is_empty() => nothing(core, &query, typed, status),
         None => match (status, drive) {
             (ScopeStatus::NotIndexed, Some(d)) => {
                 message(format!("{d}: is not in the index"), "Turn it on in the settings, under Indexing.")

@@ -92,7 +92,10 @@ export component QueryField inherits Rectangle {
             if (e.text == Key.Control || e.text == Key.ControlR) { root.ctrl-held = !e.modifiers.alt; }
             // AltGr arrives as Ctrl and then Alt.
             else if (!e.modifiers.control || e.text == Key.Alt || e.text == Key.AltGr) { root.release-ctrl(); }
-            root.key(e)
+            if (root.key(e) == accept) { return accept; }
+            // Alt with a letter that means nothing here is no text either.
+            if (e.modifiers.alt && !e.modifiers.control && e.text.to-uppercase() != e.text.to-lowercase()) { return accept; }
+            reject
         }
         key-released(e) => {
             if (e.text == Key.Control || e.text == Key.ControlR) { root.release-ctrl(); }

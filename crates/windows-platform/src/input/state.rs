@@ -11,9 +11,12 @@ const ALTGR_FAKE_CTRL_SCAN: u16 = 0x21D;
 
 const VK_BACK: u16 = 0x08;
 const VK_RETURN: u16 = 0x0D;
+const VK_SHIFT: u16 = 0x10;
 const VK_CONTROL: u16 = 0x11;
 const VK_ESCAPE: u16 = 0x1B;
 const VK_SPACE: u16 = 0x20;
+const VK_LSHIFT: u16 = 0xA0;
+const VK_RSHIFT: u16 = 0xA1;
 const VK_LCONTROL: u16 = 0xA2;
 const VK_RCONTROL: u16 = 0xA3;
 
@@ -115,6 +118,88 @@ impl DoubleCtrl {
     }
 
     /// A sequence is under way.
+    pub fn pending(&self) -> bool {
+        !matches!(self.tap, Tap::Idle)
+    }
+}
+
+/// Ctrl held alone while the same Shift key is tapped twice. Only observes, as `DoubleCtrl` does.
+///
+/// Any other key or a click ends it until Ctrl is pressed anew, so neither `Ctrl+Shift+T` nor selecting
+/// with `Ctrl+Shift+Arrow` can become one.
+#[derive(Debug)]
+pub struct CtrlDoubleShift {
+    pub gap_ms: u32,
+    /// The Ctrl key that is down with nothing else pressed since. 0: none.
+    ctrl: u16,
+    tap: Tap,
+}
+
+impl CtrlDoubleShift {
+    pub fn new(gap_ms: u32) -> Self {
+        Self { gap_ms, ctrl: 0, tap: Tap::Idle }
+    }
+
+    /// True on the release of Shift that completes the second tap.
+    pub fn key(&mut self, e: &KeyEvent) -> bool {
+        let foreign = e.injected || e.scan == ALTGR_FAKE_CTRL_SCAN || e.mods.alt || e.mods.win;
+        match e.vk {
+            _ if foreign => self.cancel(),
+            VK_CONTROL | VK_LCONTROL | VK_RCONTROL => {
+                // The modifiers are those from before this event, so a repeat has Ctrl set.
+                let repeat = e.down && e.vk == self.ctrl && e.mods.ctrl;
+                if !repeat {
+                    self.cancel();
+                    if e.down && !e.mods.ctrl && !e.mods.shift {
+                        self.ctrl = e.vk;
+                    }
+                }
+            }
+            VK_SHIFT | VK_LSHIFT | VK_RSHIFT if self.ctrl != 0 && e.mods.ctrl => return self.shift(e),
+            _ => self.cancel(),
+        }
+        false
+    }
+
+    fn shift(&mut self, e: &KeyEvent) -> bool {
+        let now = e.time_ms;
+        let short = |at: u32| now.wrapping_sub(at) < MAX_TAP_MS;
+        self.tap = match (self.tap, e.down) {
+            (tap @ (Tap::FirstDown { vk, .. } | Tap::SecondDown { vk, .. }), true) => {
+                // Auto-repeat, or both Shift keys.
+                if vk != e.vk {
+                    self.cancel();
+                    return false;
+                }
+                tap
+            }
+            (Tap::FirstUp { vk, at }, true) if vk == e.vk && now.wrapping_sub(at) <= self.gap_ms => {
+                Tap::SecondDown { vk, at: now }
+            }
+            (_, true) => Tap::FirstDown { vk: e.vk, at: now },
+            (Tap::FirstDown { vk, at }, false) if vk == e.vk && short(at) => Tap::FirstUp { vk, at: now },
+            (Tap::SecondDown { vk, at }, false) if vk == e.vk && short(at) => {
+                // Once for each time Ctrl is held.
+                self.cancel();
+                return true;
+            }
+            (_, false) => Tap::Idle,
+        };
+        false
+    }
+
+    /// Another key or a click: nothing until Ctrl is pressed anew.
+    pub fn cancel(&mut self) {
+        self.ctrl = 0;
+        self.tap = Tap::Idle;
+    }
+
+    /// The taps so far are too old. Ctrl may still be held for new ones.
+    pub fn expire(&mut self) {
+        self.tap = Tap::Idle;
+    }
+
+    /// Shift was tapped or is down.
     pub fn pending(&self) -> bool {
         !matches!(self.tap, Tap::Idle)
     }
@@ -374,6 +459,162 @@ mod tests {
         assert!(d.pending());
         d.cancel();
         assert!(!taps(L, 100).iter().any(|e| d.key(e)));
+    }
+
+    const S: u16 = VK_LSHIFT;
+
+    /// Feeds keys to both machines with the modifiers as Windows would report them: those from before
+    /// each event. Gives how often each one fired.
+    #[derive(Default)]
+    struct Keys {
+        down: Vec<u16>,
+        now: u32,
+        events: Vec<KeyEvent>,
+    }
+
+    impl Keys {
+        fn at(mut self, now: u32) -> Self {
+            self.now = now;
+            self
+        }
+        fn key(mut self, vk: u16, down: bool) -> Self {
+            let held = |keys: &[u16]| self.down.iter().any(|k| keys.contains(k));
+            let mods = Modifiers {
+                ctrl: held(&[L, R]),
+                shift: held(&[S, VK_RSHIFT]),
+                alt: held(&[0xA4, 0xA5]),
+                win: held(&[0x5B]),
+                altgr: false,
+            };
+            self.events.push(KeyEvent { mods, ..ev(vk, down, self.now) });
+            self.down.retain(|k| *k != vk);
+            if down {
+                self.down.push(vk);
+            }
+            self.now = self.now.wrapping_add(40);
+            self
+        }
+        fn press(self, vk: u16) -> Self {
+            self.key(vk, true)
+        }
+        fn release(self, vk: u16) -> Self {
+            self.key(vk, false)
+        }
+        fn tap(self, vk: u16) -> Self {
+            self.press(vk).release(vk)
+        }
+        /// (folder menu, double Ctrl)
+        fn fired(&self) -> (usize, usize) {
+            let (mut shift, mut ctrl) = (CtrlDoubleShift::new(350), DoubleCtrl::new(350));
+            let mut fired = (0, 0);
+            for e in &self.events {
+                fired.0 += usize::from(shift.key(e));
+                fired.1 += usize::from(ctrl.key(e));
+            }
+            fired
+        }
+    }
+
+    fn keys() -> Keys {
+        Keys::default()
+    }
+
+    #[test]
+    fn ctrl_held_and_shift_tapped_twice() {
+        assert_eq!(keys().press(L).tap(S).tap(S).release(L).fired(), (1, 0));
+        assert_eq!(keys().press(R).tap(VK_RSHIFT).tap(VK_RSHIFT).release(R).fired(), (1, 0));
+        // On the release of the second tap, with Ctrl still down.
+        let held = keys().press(L).tap(S).press(S);
+        assert_eq!(held.fired(), (0, 0));
+        assert_eq!(held.release(S).fired(), (1, 0));
+        // Once, however often it goes on.
+        assert_eq!(keys().press(L).tap(S).tap(S).tap(S).tap(S).release(L).fired(), (1, 0));
+        assert_eq!(keys().press(L).tap(S).tap(S).release(L).press(L).tap(S).tap(S).fired(), (2, 0));
+        // Ctrl held for long before, with its repeats.
+        let mut held = keys().press(L);
+        for _ in 0..20 {
+            held = held.press(L);
+        }
+        assert_eq!(held.tap(S).press(L).tap(S).fired(), (1, 0));
+        assert_eq!(keys().at(u32::MAX - 60).press(L).tap(S).tap(S).fired(), (1, 0));
+    }
+
+    #[test]
+    fn shift_taps_have_the_same_limits_as_ctrl_taps() {
+        let gap = |ms| {
+            let first = keys().press(L).tap(S);
+            let up = first.now - 40;
+            first.at(up + ms).tap(S).fired().0
+        };
+        assert_eq!((gap(350), gap(351)), (1, 0));
+        let long = |ms| {
+            let first = keys().press(L).press(S);
+            let down = first.now - 40;
+            first.at(down + ms).release(S).tap(S).fired().0
+        };
+        assert_eq!((long(299), long(300)), (1, 0));
+        // Repeats of Shift do not shorten it.
+        assert_eq!(keys().press(L).press(S).press(S).at(500).press(S).release(S).tap(S).fired().0, 0);
+        // Left and right are not one double tap, and both at once are none.
+        assert_eq!(keys().press(L).tap(S).tap(VK_RSHIFT).fired().0, 0);
+        assert_eq!(
+            keys().press(L).press(S).press(VK_RSHIFT).release(S).release(VK_RSHIFT).tap(S).fired().0,
+            0
+        );
+    }
+
+    #[test]
+    fn shortcuts_and_selecting_are_no_folder_menu() {
+        const LEFT: u16 = 0x25;
+        let none = |k: Keys, what: &str| assert_eq!(k.fired(), (0, 0), "{what}");
+        none(keys().press(L).press(S).tap(A).release(S).release(L), "Ctrl+Shift+A");
+        none(keys().press(L).press(S).tap(A).release(S).tap(S).tap(S), "and Shift goes on");
+        none(keys().press(L).press(S).tap(LEFT).release(S).press(S).tap(LEFT).release(S), "selecting words");
+        none(keys().press(L).tap(A).tap(S).tap(S), "after Ctrl+A");
+        none(keys().press(L).tap(S).tap(A).tap(S), "a letter in between");
+        none(keys().tap(S).tap(S), "Shift alone");
+        none(keys().press(S).press(L).release(S).tap(S), "Shift first");
+        none(keys().press(L).tap(S).release(L).tap(S), "Ctrl let go in between");
+        none(keys().press(L).tap(S).release(L).press(L).tap(S), "and pressed again");
+        none(keys().press(L).press(R).tap(S).tap(S), "both Ctrl keys");
+        none(keys().press(0xA4).press(L).tap(S).tap(S), "with Alt");
+        none(keys().press(L).tap(0xA4).tap(S).tap(S), "Alt before");
+        none(keys().press(0x5B).press(L).tap(S).tap(S), "with the Windows key");
+        none(keys().press(A).press(L).release(A).tap(S).tap(S), "a letter was still down");
+        // The keyboard hook missed that Ctrl was released, for example in a window of an administrator.
+        let mut missed = keys().press(L);
+        missed.down.clear();
+        none(missed.tap(S).tap(S), "Ctrl is not down any more");
+
+        let change = |f: fn(&mut KeyEvent)| {
+            let mut k = keys().press(L).tap(S).tap(S);
+            k.events.iter_mut().for_each(f);
+            k
+        };
+        none(change(|e| e.injected = true), "keys from a program");
+        none(change(|e| e.scan = if e.vk == L { ALTGR_FAKE_CTRL_SCAN } else { e.scan }), "AltGr");
+    }
+
+    #[test]
+    fn a_click_ends_the_shift_taps_and_time_only_the_ones_so_far() {
+        let first = keys().press(L).tap(S);
+        let all = keys().press(L).tap(S).tap(S).tap(S);
+        let run = |stop: fn(&mut CtrlDoubleShift)| {
+            let mut d = CtrlDoubleShift::new(350);
+            assert!(!first.events.iter().any(|e| d.key(e)) && d.pending());
+            stop(&mut d);
+            assert!(!d.pending());
+            all.events[first.events.len()..].iter().filter(|e| d.key(e)).count()
+        };
+        assert_eq!((run(CtrlDoubleShift::cancel), run(CtrlDoubleShift::expire)), (0, 1));
+    }
+
+    #[test]
+    fn a_double_ctrl_is_no_folder_menu() {
+        let shift_between = keys().tap(L).press(L).tap(S).tap(S).release(L);
+        assert_eq!(shift_between.fired(), (1, 0), "the two Ctrl presses are no double tap");
+        assert_eq!(keys().tap(L).tap(L).fired(), (0, 1));
+        assert_eq!(keys().press(L).tap(S).tap(S).release(L).tap(L).fired(), (1, 0));
     }
 
     const TARGET: TypeTarget = TypeTarget { host: TypeHost::Explorer, top: 10, list: 11 };

@@ -44,7 +44,7 @@
 | **Type in Explorer** | Click into a folder and type. Results open in the corner of that window: this folder first, then this drive, then the others. |
 | **Launcher anywhere** | Tap <kbd>Ctrl</kbd> twice. Files, folders, apps, commands, web searches and sums share one list. |
 | **Quick Switch** | <kbd>Ctrl</kbd>+<kbd>G</kbd> moves an open or save dialog to the folder you have open in Explorer. |
-| **Deep search** | A full window with columns, filters, a preview and saved searches. Rename many files at once, collect them in a basket, export the list, and undo with Ctrl+Z. |
+| **Deep search** | A full window with columns, filters, a preview and saved searches. Rename many files at once, keep named baskets, find duplicates and empty folders, see what takes the space, export the list, and undo with Ctrl+Z. |
 | **Work on many at once** | Tick files from any drive in any list, with the mouse or as in Explorer with <kbd>Shift</kbd> and <kbd>Ctrl</kbd>. Copy, move or tag them, or drag them into another program. |
 | **Remembers for you** | Files you opened and folders you visited rise to the top. One switch turns that off. |
 | **Updates itself** | Looks every few hours, says when a new version is ready, installs by itself, and one switch turns that off. |
@@ -129,6 +129,8 @@ Prefer not to install? Unpack [Fynder-Portable.zip](https://github.com/rahee554/
 | <kbd>Ctrl</kbd>+<kbd>1</kbd> to <kbd>9</kbd> | Open that result |
 | <kbd>→</kbd> or <kbd>Ctrl</kbd>+<kbd>O</kbd> | Actions: copy path, rename, terminal, recycle and more |
 | <kbd>Tab</kbd> | Go into a folder, or complete the text |
+| <kbd>↑</kbd> on the first row | Actions for the folder you are in |
+| <kbd>Ctrl</kbd> held, <kbd>Shift</kbd> twice, in Explorer | Menu of the open folder |
 | <kbd>Alt</kbd>+<kbd>P</kbd> / <kbd>Ctrl</kbd>+<kbd>F</kbd> / <kbd>Ctrl</kbd>+<kbd>,</kbd> | Preview / deep search / settings |
 | <kbd>Ctrl</kbd>+<kbd>G</kbd>, in a file dialog | Go to the folder that is open in Explorer |
 

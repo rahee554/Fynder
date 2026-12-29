@@ -111,8 +111,10 @@ impl<W: ComponentHandle> Stage<W> {
         self.window.dispatch_event(WindowEvent::KeyReleased { text: modifier.into() });
     }
     fn drag(&self, from: (f32, f32), to: (f32, f32)) {
+        self.drag_with(from, to, slint::platform::PointerEventButton::Left);
+    }
+    fn drag_with(&self, from: (f32, f32), to: (f32, f32), button: slint::platform::PointerEventButton) {
         let at = |(x, y): (f32, f32)| slint::LogicalPosition::new(x, y);
-        let button = slint::platform::PointerEventButton::Left;
         self.window.dispatch_event(WindowEvent::PointerMoved { position: at(from) });
         self.window.dispatch_event(WindowEvent::PointerPressed { position: at(from), button });
         self.window.dispatch_event(WindowEvent::PointerMoved { position: at(to) });
@@ -385,6 +387,118 @@ fn bar_rows(hit: Hit) -> Vec<ResultRow> {
         r.path_tail = Default::default();
     }
     sectioned(rows, &[("This folder", 3), ("This drive", 3), ("Other drives", 2)])
+}
+
+/// Rows about the folder on screen, as `here.rs` makes them.
+fn here_row(name: &str, glyph: IconName, place: &str) -> ResultRow {
+    let kind = if glyph == IconName::None { RowKind::Folder } else { RowKind::Command };
+    let icon = if glyph == IconName::None { icon(kind, name, 32.0) } else { Default::default() };
+    ResultRow {
+        glyph,
+        icon,
+        badge: "This folder".into(),
+        tickable: false,
+        ..row(kind, name, place, "", None)
+    }
+}
+fn here_actions(place: &str) -> Vec<ResultRow> {
+    vec![
+        here_row("Open in Sublime Text", IconName::Terminal, place),
+        here_row("Copy path", IconName::Copy, place),
+        here_row("Open in VS Code", IconName::App, place),
+    ]
+}
+fn here_menu() -> Vec<ActionItem> {
+    let a = |id: &str, label: &str, icon| ActionItem {
+        id: id.into(),
+        label: label.into(),
+        icon,
+        ..Default::default()
+    };
+    vec![
+        a("new-window", "Open in new window", IconName::Plus),
+        a("vs-code", "Open in VS Code", IconName::App),
+        a("terminal", "Open terminal here", IconName::Terminal),
+        a("gather", "Bring files here…", IconName::Basket),
+        ActionItem { divider: true, ..a("copy-path", "Copy path", IconName::Copy) },
+        a("custom:0", "Open in Sublime Text", IconName::Terminal),
+        a("properties", "Properties", IconName::Info),
+        ActionItem { divider: true, ..a("more", "More…", IconName::ChevronRight) },
+    ]
+}
+
+/// Arrow up: the folder on screen, and what can be done with it.
+fn here_states(dir: &Path) {
+    let place = r"D:\Clients\Northwind";
+    let above = |rows: &[ResultRow], hit| {
+        let mut all = rows.to_vec();
+        let files = vec![
+            row(RowKind::Folder, "Contracts", place, "co", hit),
+            row(RowKind::File, "Color guide.pdf", r"D:\Clients\Northwind\Reports", "co", hit),
+            row(RowKind::File, "contacts.xlsx", r"C:\Users\sam\Documents", "co", hit),
+        ];
+        all.extend(sectioned(files, &[("This folder", 2), ("Other drives", 1)]));
+        all
+    };
+    for (look, name) in [(0, "light"), (1, "dark"), (2, "contrast"), (3, "large")] {
+        let dress = |t: Theme| {
+            t.set_high_contrast(look == 2);
+            t.set_font_scale(if look == 3 { 1.3 } else { 1.0 });
+        };
+        let mut s = bar(look == 1, 1.0, "co", |h| above(&[], h));
+        dress(s.ui.global::<Theme>());
+        s.ui.set_here_hint("VS Code here".into());
+        s.ui.set_hidden_found(true);
+        fit_bar(&mut s);
+        s.save(dir, &format!("bar-here-hint-{name}"));
+        s.ui.set_rows(model(compact_here(above(&here_actions(place), hit_color(&s.ui)))));
+        s.ui.set_here(3);
+        s.ui.invoke_results_updated(2);
+        fit_bar(&mut s);
+        s.save(dir, &format!("bar-here-actions-{name}"));
+
+        // Ctrl held and Shift tapped twice.
+        let mut s = bar(look == 1, 1.0, "", |_| vec![]);
+        dress(s.ui.global::<Theme>());
+        s.ui.set_rows(model(compact_here(vec![here_row("Northwind", IconName::None, r"D:\Clients")])));
+        s.ui.set_here(1);
+        s.ui.invoke_results_updated(0);
+        s.ui.set_actions(model(here_menu()));
+        s.chord(Key::Control, "o");
+        assert!(s.ui.get_actions_open());
+        fit_bar(&mut s);
+        s.save(dir, &format!("bar-here-menu-{name}"));
+
+        let mut s = launcher(look == 1, 1.0, "co");
+        dress(s.ui.global::<Theme>());
+        s.ui.set_here_hint("VS Code here".into());
+        set_rows(&mut s, above(&[], None));
+        s.save(dir, &format!("launcher-here-hint-{name}"));
+        s.ui.set_here(3);
+        let rows = above(&here_actions(place), hit_color(&s.ui));
+        set_rows(&mut s, rows);
+        s.ui.invoke_results_updated(2);
+        fit(&mut s);
+        s.save(dir, &format!("launcher-here-actions-{name}"));
+    }
+    // The root of a drive, and a hint that is too long for the bar.
+    let mut s = bar(false, 1.0, "archive of the year 2024", |h| files("archive", h, 2));
+    s.ui.set_folder("Local Disk (E:)".into());
+    s.ui.set_here_hint("Archive with my own long named tool".into());
+    s.save(dir, "bar-here-hint-long");
+    s.ui.set_rows(model(compact_here(vec![here_row("Local Disk (E:)", IconName::None, "")])));
+    s.ui.set_here(1);
+    s.ui.invoke_results_updated(0);
+    fit_bar(&mut s);
+    s.save(dir, "bar-here-drive");
+}
+/// `compact` draws an icon for every row; those with a glyph have none.
+fn compact_here(rows: Vec<ResultRow>) -> Vec<ResultRow> {
+    let mut small = compact(rows);
+    for r in small.iter_mut().filter(|r| r.glyph != IconName::None) {
+        r.icon = Default::default();
+    }
+    small
 }
 
 /// What lies behind a window, as `windows_platform::input::glass` would make it.
@@ -679,6 +793,210 @@ fn selection_states(dir: &Path) {
     s.save(dir, "deep-move-to-text-130@2");
 }
 
+/// Numbers on the filters, a basket with a name, hidden rows, duplicates and the chart.
+fn tidy_states(dir: &Path) {
+    let texts = |list: &[&str]| -> slint::ModelRc<SharedString> {
+        list.iter().map(|t| SharedString::from(*t)).collect::<Vec<_>>().as_slice().into()
+    };
+    for (dark, name) in [(false, "light"), (true, "dark")] {
+        for width in [1000.0, 700.0] {
+            let (mut s, rows) = deep(dark, 1.0, 412, &[]);
+            let mut list: Vec<DeepRow> = (0..24).filter_map(|i| rows.row_data(i)).collect();
+            s.ui.set_filter_counts(texts(&["412", "38", "374", "120", "1.2k", "0", "2", "14"]));
+            s.ui.set_basket_name("For the printer".into());
+            s.ui.set_has_baskets(true);
+            s.ui.set_basket_count(12);
+            s.ui.set_hidden_found(true);
+            s.ui.set_hidden_shown(true);
+            for i in [1, 4] {
+                list[i].hidden = true;
+            }
+            s.ui.set_rows(list.as_slice().into());
+            s.resize(width, 500.0);
+            s.save(dir, &format!("deep-counts-{name}-{width}"));
+            if width > 900.0 {
+                s.ui.set_menu_items(texts(&[
+                    "Without a name (0)",
+                    "For the printer (12)",
+                    "New basket…",
+                    "Rename this basket…",
+                    "Delete this basket…",
+                ]));
+                s.ui.invoke_open_menu("baskets".into(), 1);
+                s.save(dir, &format!("deep-baskets-{name}"));
+                s.ui.set_menu_items(texts(&["Duplicate files", "Empty folders", "Large files, over 100 MB"]));
+                s.ui.invoke_open_menu("tidy".into(), -1);
+                s.save(dir, &format!("deep-tidy-menu-{name}"));
+                s.ui.invoke_prepare();
+            }
+            s.ui.set_basket_count(0);
+            s.ui.set_has_baskets(false);
+            s.ui.set_hidden_found(false);
+            s.ui.set_filter_counts(texts(&[]));
+            for (i, row) in list.iter_mut().enumerate() {
+                row.hidden = false;
+                row.selected = !i.is_multiple_of(3);
+                if i.is_multiple_of(3) {
+                    (row.note, row.group) = ("3 copies".into(), i > 0);
+                }
+            }
+            s.ui.set_rows(list.as_slice().into());
+            s.ui.set_tidy("Duplicates".into());
+            s.ui.set_tidy_text("1.4 GB".into());
+            s.ui.set_tidy_ready(true);
+            s.save(dir, &format!("deep-duplicates-{name}-{width}"));
+            s.ui.set_selected_count(16);
+            s.ui.set_selection_summary("16 selected, 940 MB".into());
+            s.save(dir, &format!("deep-duplicates-ticked-{name}-{width}"));
+            s.ui.set_tidy(Default::default());
+            s.ui.set_tidy_ready(false);
+            s.ui.set_selected_count(0);
+            s.ui.set_selection_summary(Default::default());
+            let bar = |label: &str, detail: &str, share, clickable| ChartBar {
+                label: label.into(),
+                detail: detail.into(),
+                share,
+                clickable,
+            };
+            for row in &mut list {
+                (row.selected, row.note, row.group) = (false, Default::default(), false);
+            }
+            s.ui.set_rows(list.as_slice().into());
+            s.ui.set_chart_title("5,120 files, 212 folders".into());
+            s.ui.set_chart_size("18.4 GB".into());
+            s.ui.set_chart_types(
+                [
+                    bar("CDR", "1,204 files, 9.1 GB", 1.0, true),
+                    bar("PDF", "2,410 files, 4.6 GB", 0.5, true),
+                    bar("No extension", "12 files, 1.1 GB", 0.12, false),
+                    bar("31 more", "890 files, 3.6 GB", 0.4, false),
+                ]
+                .as_slice()
+                .into(),
+            );
+            s.ui.set_chart_places(
+                [
+                    bar("Clients", "4,000 files, 15 GB", 1.0, true),
+                    bar("Not in a folder", "9 files, 2 KB", 0.0, false),
+                ]
+                .as_slice()
+                .into(),
+            );
+            s.ui.set_chart_open(true);
+            s.save(dir, &format!("deep-chart-{name}-{width}"));
+        }
+        copies(dir, dark, name);
+        let (mut s, _) = deep(dark, 1.0, 0, &[]);
+        s.ui.invoke_set_query(r"D:\Work\node_modules".into(), false);
+        s.ui.set_summary("No results".into());
+        s.ui.set_notice(Notice {
+            icon: IconName::Search,
+            title: "“node_modules” is left out".into(),
+            detail: r"D:\Work\node_modules is among the folders that are not indexed.".into(),
+        });
+        s.ui.set_notice_action("Choose drives and folders".into());
+        s.save(dir, &format!("deep-why-{name}"));
+        let mut s = launcher(dark, 1.0, "rep");
+        let mut rows = vec![
+            row(RowKind::File, "report.pdf", r"D:\Work", "rep", hit_color(&s.ui)),
+            row(RowKind::File, "report old.pdf", r"D:\Work\.archive", "rep", hit_color(&s.ui)),
+        ];
+        rows[1].hidden = true;
+        set_rows(&mut s, rows);
+        s.save(dir, &format!("launcher-marked-{name}"));
+    }
+}
+
+/// Duplicates as they look in earnest: the same file in several places, all but one ticked.
+fn copies(dir: &Path, dark: bool, theme: &str) {
+    let (mut s, rows) = deep(dark, 1.0, 12, &[]);
+    let hit = hit_color(&s.ui);
+    // The sample file it is a copy of, its name and its folder.
+    let files = [
+        (8, "Weather report intro.mp4", r"E:\Media\Footage\2024\Studio", "3 copies"),
+        (8, "Weather report intro (1).mp4", r"C:\Users\sam\Downloads", ""),
+        (8, "Weather report intro.mp4", r"D:\Archive\2024", ""),
+        (11, "old reports.zip", r"D:\Archive", "2 copies"),
+        (11, "old reports.zip", r"C:\Users\sam\Downloads", ""),
+        (3, "Annual report 2025 (final).pdf", r"D:\Archive\2025\Finance\Published", "3 copies"),
+        (3, "Annual report 2025 (final) (1).pdf", r"C:\Users\sam\Downloads", ""),
+        (3, "Annual report 2025 (final) - Copy.pdf", r"C:\Users\sam\Desktop", ""),
+        (10, "photo report cover.png", r"E:\Media\Design\Covers", "2 copies"),
+        (10, "cover report new.png", r"D:\Clients\Northwind", ""),
+    ];
+    let list: Vec<DeepRow> = files
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (of, title, folder, note))| {
+            let (head, tail) = split_path(folder);
+            Some(DeepRow {
+                title: highlight(title, &find(title, "report"), hit),
+                name: (*title).into(),
+                folder_head: head.into(),
+                folder_tail: tail.into(),
+                note: (*note).into(),
+                group: i > 0 && !note.is_empty(),
+                selected: note.is_empty(),
+                ..rows.row_data(*of)?
+            })
+        })
+        .collect();
+    s.ui.set_rows(list.as_slice().into());
+    s.ui.set_tidy("Duplicates".into());
+    s.ui.set_tidy_text("740 MB".into());
+    s.ui.set_tidy_ready(true);
+    s.ui.set_summary("10 results".into());
+    s.ui.set_selected_count(6);
+    s.ui.set_selection_summary("6 selected, 740 MB".into());
+    s.resize(960.0, 480.0);
+    s.save(dir, &format!("deep-copies-{theme}"));
+}
+
+fn tidy_checks() {
+    let (mut s, _) = deep(false, 1.0, 100, &[]);
+    let events: Log = Default::default();
+    let take = || std::mem::take(&mut *events.borrow_mut()).join(" ");
+    let e = events.clone();
+    s.ui.on_command(move |id| e.borrow_mut().push(id.to_string()));
+    let e = events.clone();
+    s.ui.on_menu_wanted(move |id| e.borrow_mut().push(format!("menu:{id}")));
+    let e = events.clone();
+    s.ui.on_chart_toggled(move || e.borrow_mut().push("chart".into()));
+    let e = events.clone();
+    s.ui.on_chart_chosen(move |place, i| e.borrow_mut().push(format!("bar:{}:{i}", place as u8)));
+    s.draw_all();
+    s.key(Key::F5);
+    s.chord(Key::Alt, "o");
+    s.chord(Key::Alt, "f");
+    s.hold(Key::Control, |s| s.chord(Key::Shift, "B"));
+    assert_eq!(take(), "read-again menu:tidy menu:bring menu:baskets");
+    let before = s.ui.get_query();
+    s.chord(Key::Alt, "a");
+    assert_eq!(take(), "", "only among duplicates");
+    assert_eq!(s.ui.get_query(), before, "and it is no text");
+    s.ui.set_tidy("Duplicates".into());
+    s.ui.set_tidy_ready(true);
+    s.chord(Key::Alt, "a");
+    s.key(Key::Delete);
+    assert_eq!(take(), "tidy-tick delete", "the ticked rows, not the text");
+    s.ui.invoke_set_query("".into(), false);
+    s.key(Key::Escape);
+    assert_eq!(take(), "tidy-stop");
+    s.ui.set_tidy("".into());
+    s.chord(Key::Alt, "i");
+    assert!(s.ui.get_chart_open());
+    let bar = ChartBar { label: "PDF".into(), detail: "2".into(), share: 1.0, clickable: true };
+    s.ui.set_chart_types([bar.clone()].as_slice().into());
+    s.ui.set_chart_places([bar.clone(), bar].as_slice().into());
+    s.draw_all();
+    // Below the size of all: 16 px, 20 px of text and the heading of 34 px.
+    s.click(800.0, 125.0 + 16.0 + 18.0 + 34.0 + 20.0);
+    assert_eq!(take(), "chart bar:0:0");
+    s.key(Key::Escape);
+    assert!(!s.ui.get_chart_open());
+    println!("tidy: all checks passed");
+}
+
 fn new_names() -> Vec<NameRow> {
     let row = |old: &str, new: &str, problem: &str| NameRow {
         old: old.into(),
@@ -755,7 +1073,7 @@ fn tick_checks() {
             let e = log();
             s.ui.on_activate_ticked(move |m| e(format!("ticked:{}", m.shift as u8)));
             let e = log();
-            s.ui.on_drag(move |i| e(format!("drag:{i}")));
+            s.ui.on_drag(move |i, right| e(format!("{}drag:{i}", if right { "right-" } else { "" })));
             let e = log();
             s.ui.on_dismissed(move || e("dismissed".into()));
             let e = log();
@@ -838,10 +1156,14 @@ fn tick_checks() {
     let e = events.clone();
     s.ui.on_select(move |i, c, h| e.borrow_mut().push(format!("select:{i}:{}{}", c as u8, h as u8)));
     let e = events.clone();
-    s.ui.on_drag(move |i| e.borrow_mut().push(format!("drag:{i}")));
+    s.ui.on_drag(move |i, right| {
+        e.borrow_mut().push(format!("{}drag:{i}", if right { "right-" } else { "" }));
+    });
+    let e = events.clone();
+    s.ui.on_context_menu(move |i, _, _| e.borrow_mut().push(format!("menu:{i}")));
     s.ui.set_selected_count(3);
     s.draw_all();
-    let y = |i: f32| 125.0 + 30.0 * (i + 0.5);
+    let y = |i: f32| 153.0 + 30.0 * (i + 0.5);
     s.drag((200.0, y(2.0)), (260.0, y(4.0)));
     assert_eq!(take(), "drag:2", "the selection stays for the drag");
     s.click(200.0, y(2.0));
@@ -853,7 +1175,140 @@ fn tick_checks() {
     assert_eq!(take(), "select:2:10");
     s.drag((200.0, y(5.0)), (260.0, y(6.0)));
     assert_eq!(take(), "select:5:00 drag:5");
+    let right = slint::platform::PointerEventButton::Right;
+    s.drag_with((200.0, y(2.0)), (260.0, y(4.0)), right);
+    assert_eq!(take(), "right-drag:2", "no menu after a drag with the right button");
+    s.right_click(200.0, y(2.0));
+    assert_eq!(take(), "menu:2");
     println!("ticks and drags: all checks passed");
+}
+
+/// Arrow up on the first row, and the way back.
+fn here_checks() {
+    macro_rules! check {
+        ($stage:expr, $fit:ident, $hint:expr) => {{
+            let mut s = $stage;
+            let events: Log = Default::default();
+            let log = || {
+                let events = events.clone();
+                move |s: String| events.borrow_mut().push(s)
+            };
+            let take = || std::mem::take(&mut *events.borrow_mut()).join(" ");
+            let folder = Rc::new(Cell::new(false));
+            let (e, there) = (log(), folder.clone());
+            s.ui.on_here_wanted(move || {
+                e("up".into());
+                there.get()
+            });
+            let e = log();
+            s.ui.on_here_left(move || e("left".into()));
+            let e = log();
+            s.ui.on_selection_changed(move |i| e(format!("row:{i}")));
+            let e = log();
+            s.ui.on_query_changed(move |t| e(format!("query:{t}")));
+            let e = log();
+            s.ui.on_activate(move |i, _| e(format!("activate:{i}")));
+            let e = log();
+            s.ui.on_dismissed(move || e("dismissed".into()));
+            s.ui.set_rows(model(files("", None, 4)));
+            s.ui.invoke_results_updated(0);
+            $fit(&mut s);
+            s.draw_all();
+            s.key(Key::UpArrow);
+            assert_eq!(take(), "up row:3", "no folder: the last row, as ever");
+            folder.set(true);
+            s.key(Key::UpArrow);
+            assert_eq!(take(), "row:2", "only from the first row");
+            s.ui.invoke_results_updated(0);
+            s.key(Key::UpArrow);
+            assert_eq!(take(), "up", "Rust shows the rows");
+            // Two actions above the four results, the best one selected.
+            let mut rows = here_actions("D:");
+            rows.truncate(2);
+            rows.extend(files("", None, 4));
+            s.ui.set_rows(model(rows));
+            s.ui.set_here(2);
+            s.ui.invoke_results_updated(1);
+            $fit(&mut s);
+            s.key(Key::UpArrow);
+            s.key(Key::UpArrow);
+            s.key(Key::Return);
+            assert_eq!(take(), "row:0 row:0 activate:0", "it stays at the top one");
+            s.key(Key::DownArrow);
+            assert_eq!(take(), "row:1");
+            s.key(Key::DownArrow);
+            assert_eq!(take(), "left", "back to the results");
+            s.key(Key::Escape);
+            assert_eq!(take(), "left", "Esc too, and the text and the window stay");
+            s.key("x");
+            assert!(take().starts_with("query:"), "typing goes on in the field");
+            // The menu closes first.
+            s.ui.set_actions(model(here_menu()));
+            s.key(Key::RightArrow);
+            assert!(s.ui.get_actions_open());
+            s.key(Key::Escape);
+            assert!(!s.ui.get_actions_open());
+            assert_eq!(take(), "");
+            // As before: ticks, and the text of a prompt.
+            s.ui.set_here(0);
+            s.ui.set_rows(model(files("", None, 4)));
+            s.ui.invoke_results_updated(0);
+            s.chord(Key::Shift, Key::UpArrow);
+            assert!(!take().contains("up"), "Shift selects");
+            s.ui.invoke_results_updated(0);
+            s.chord(Key::Control, Key::UpArrow);
+            assert!(!take().contains("up"), "Ctrl moves without a change");
+            s.ui.invoke_results_updated(0);
+            s.ui.set_ticked(2);
+            s.key(Key::UpArrow);
+            assert!(!take().contains("up"), "not with selected rows");
+            s.ui.set_ticked(0);
+            // The hint is there on the first row only.
+            s.ui.invoke_results_updated(0);
+            $fit(&mut s);
+            let without = s.picture();
+            s.ui.set_here_hint("Terminal here".into());
+            assert!(s.picture() != without);
+            let (x, y): (f32, f32) = $hint(&s);
+            s.click(x, y);
+            assert_eq!(take(), "up", "a click does the same");
+            s.key("y");
+            assert!(take().starts_with("query:"), "and the field keeps the keys");
+            s.ui.set_ticked(1);
+            s.draw_all();
+            s.click(x, y);
+            s.ui.set_ticked(0);
+            s.key(Key::DownArrow);
+            s.draw_all();
+            take();
+            s.click(x, y);
+            assert_eq!(take(), "", "no hint further down");
+            // Nothing was found.
+            s.ui.set_here_hint("".into());
+            s.ui.set_rows(model(vec![]));
+            s.ui.invoke_results_updated(0);
+            $fit(&mut s);
+            s.key(Key::UpArrow);
+            assert_eq!(take(), "up", "also without results");
+        }};
+    }
+    check!(launcher(false, 1.0, "rep"), fit, |_: &Stage<LauncherWindow>| (580.0, 28.0));
+    check!(bar(false, 1.0, "rep", |_| vec![]), fit_bar, |s: &Stage<ExplorerBar>| {
+        (330.0, s.ui.get_wanted_height() - 22.0)
+    });
+
+    // In the bar without a text there is nothing to go back to.
+    let mut s = bar(false, 1.0, "", |_| vec![]);
+    let events: Log = Default::default();
+    let e = events.clone();
+    s.ui.on_dismissed(move || e.borrow_mut().push("dismissed".into()));
+    s.ui.set_rows(model(vec![here_row("Northwind", IconName::None, "D:")]));
+    s.ui.set_here(1);
+    s.ui.invoke_results_updated(0);
+    fit_bar(&mut s);
+    s.key(Key::Escape);
+    assert_eq!(*events.borrow(), ["dismissed"]);
+    println!("this folder: all checks passed");
 }
 
 fn folders() -> Vec<SharedString> {
@@ -956,7 +1411,7 @@ fn filter_states(dir: &Path) {
             s.resize(820.0, 600.0);
             s.draw_all();
             // "Add filter", under the two filters.
-            s.click(281.0, 523.0);
+            s.click(281.0, 537.0);
             s.key("doc");
             s.key(Key::Return);
             s.save(dir, &format!("settings-filter-editor-{name}@{scale}"));
@@ -969,7 +1424,7 @@ fn filter_states(dir: &Path) {
         slint::platform::update_timers_and_animations();
         s.resize(820.0, 600.0);
         s.draw_all();
-        s.click(747.0, 432.0);
+        s.click(747.0, 446.0);
         s.save(dir, &format!("settings-filter-edit-{name}"));
         // No filters yet, then a new one saved without extensions.
         let mut s = Stage::new(SettingsWindow::new(), 1.0);
@@ -981,7 +1436,7 @@ fn filter_states(dir: &Path) {
         slint::platform::update_timers_and_animations();
         s.resize(820.0, 600.0);
         s.save(dir, &format!("settings-filters-empty-{name}"));
-        s.click(281.0, 455.0);
+        s.click(281.0, 469.0);
         s.key("src");
         s.key(Key::Return);
         s.save(dir, &format!("settings-filters-empty-editor-{name}"));
@@ -1183,11 +1638,11 @@ fn keyboard_checks() {
     let reads = rows.reads.get();
     assert_eq!(take(), "select:0:00");
     s.draw();
-    s.click(100.0, 171.0);
+    s.click(100.0, 199.0);
     assert_eq!(take(), "select:1:00", "a click on the highlighted name selects the row");
     s.ui.set_always_boxes(true);
     s.draw_all();
-    s.click(20.0, 171.0);
+    s.click(20.0, 199.0);
     assert_eq!(take(), "select:1:10", "a click on the box ticks the row beside the others");
     // As in Explorer: Ctrl walks without selecting, Ctrl+Space ticks, Shift extends.
     s.chord(Key::Control, Key::DownArrow);
@@ -1201,10 +1656,10 @@ fn keyboard_checks() {
     let e = log();
     s.ui.on_select_none(move || e("none".into()));
     s.draw_all();
-    s.click(20.0, 111.0);
+    s.click(20.0, 139.0);
     s.ui.set_selected_count(12_408);
     s.draw_all();
-    s.click(20.0, 111.0);
+    s.click(20.0, 139.0);
     assert_eq!(take(), "all none", "the box above the names");
     let e = log();
     s.ui.on_menu_wanted(move |id| e(format!("menu:{id}")));
@@ -1720,6 +2175,10 @@ fn main() {
         selection_states(&dir);
         tick_states(&dir);
         tick_checks();
+        tidy_states(&dir);
+        tidy_checks();
+        here_states(&dir);
+        here_checks();
         update_message_states(&dir);
         settings_states(&dir);
         contrast_checks();

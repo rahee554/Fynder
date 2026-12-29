@@ -45,6 +45,8 @@
 <div class="wrap doc">
 <nav class="toc" aria-labelledby="toc-h"><h2 id="toc-h">On this page</h2><ul>
 <li><a href="#unreleased">Unreleased</a></li>
+<li><a href="#v0.5.5">0.5.5, 2026-12-29</a>
+<ul><li><a href="#v0.5.5-added">Added</a></li><li><a href="#v0.5.5-changed">Changed</a></li><li><a href="#v0.5.5-fixed">Fixed</a></li></ul></li>
 <li><a href="#v0.5.1">0.5.1, 2026-12-28</a>
 <ul><li><a href="#v0.5.1-added">Added</a></li><li><a href="#v0.5.1-changed">Changed</a></li><li><a href="#v0.5.1-fixed">Fixed</a></li></ul></li>
 <li><a href="#v0.4.0">0.4.0, 2026-12-27</a>
@@ -57,7 +59,47 @@
 <div class="log">
 <section class="release next" id="unreleased" aria-labelledby="unreleased-h">
 <div class="rel"><h2 id="unreleased-h">Unreleased</h2> <span class="tag">Not in a download yet</span></div>
-<p class="sum">Nothing yet. Changes that are made but not in a release are listed here. <a href="https://github.com/rahee554/Fynder/compare/v0.5.1...HEAD">See the newest work on GitHub</a>.</p>
+<p class="sum">Nothing yet. Changes that are made but not in a release are listed here. <a href="https://github.com/rahee554/Fynder/compare/v0.5.5...HEAD">See the newest work on GitHub</a>.</p>
+</section>
+
+<section class="release" id="v0.5.5" aria-labelledby="v0.5.5-h">
+<div class="rel"><h2 id="v0.5.5-h">0.5.5</h2> <time class="date" datetime="2026-12-29">2026-12-29</time></div>
+<p class="sum">Tidy up the PC: find duplicates, name your baskets, see what fills a folder. And windows that look like your theme up to the edge.</p>
+<div class="group added" id="v0.5.5-added">
+<h3>Added</h3>
+<ul>
+<li><h4>Actions for the folder you are in</h4><p>Press arrow up in the Explorer bar, or in the launcher when it was opened over a folder. Type <code>terminal</code>, <code>code</code> or <code>copy path</code> first and arrow up offers just that, with the badge "This folder". A small hint beside the search field says when it fits. Names of your own actions work too.</p></li>
+<li><h4>Ctrl and twice Shift: the menu of the open folder</h4><p>Hold Ctrl and tap Shift twice in Explorer or on the desktop. The actions of the open folder appear at once: terminal, VS Code if it is installed, copy path and the others. A switch in Settings &gt; General turns it off.</p></li>
+<li><h4>Baskets with names</h4><p>Name a basket and Fynder keeps it, also after it was closed: one for each project or trip. Up to 20 of them are in the list beside the basket button (Ctrl+Shift+B). The basket without a name works as before.</p></li>
+<li><h4>Find duplicate files</h4><p>"Tidy up" in deep search (Alt+O) compares what you searched and lists files with the same content together. Without a search it takes all files from 1 MB on, except those of Windows and programs. Alt+A ticks all but one of each. They go to the Recycle Bin, and Fynder never takes the last copy. The same list finds empty folders, files over 100 MB and what has not changed for two years.</p></li>
+<li><h4>What is in a folder</h4><p>Alt+I in deep search shows a chart beside the list: how much space each type takes, such as PDF or MP4, and which folders are the largest. Click a bar to see only those files. In the actions of a folder it is called "What is in here".</p></li>
+<li><h4>Bring what you found to one folder</h4><p>Search for something, press Alt+F and choose the folder where it belongs. What is already in that folder disappears from the list, so only the files that are still elsewhere remain. Select them and press Alt+M to move them there.</p></li>
+<li><h4>Search inside a folder by its name</h4><p><code>lms app.css</code> finds <code>app.css</code> in the folder <code>lms</code> and below it. <code>lms video:</code> lists all videos in there. Write <code>lms\app.css</code> to look nowhere else.</p></li>
+<li><h4>Why is a file not found?</h4><p>Type or paste its path. If the file is there but not in the results, Fynder says why: its drive is off, its folder is left out, or it has not been read yet. A button takes you to the setting or reads the folder again.</p></li>
+<li><h4>F5 reads the folder again</h4><p>In deep search, F5 compares the folder or drive you are searching with the disk and corrects the index. If you search everywhere, it does that for the folder of the selected file.</p></li>
+<li><h4>Numbers on the filter buttons</h4><p>Deep search shows how many results are pictures, documents, videos and so on before you click.</p></li>
+<li><h4>Choose what is in the menu</h4><p>Settings &gt; Appearance lists all actions. Tick the ones you want to see at once and put them in your order. The others stay under "More…".</p></li>
+<li><h4>Move or copy by dragging</h4><p>A small label below the pointer says what will happen and which key changes it: "Copy, Hold Shift to move" or "Move, Hold Ctrl to copy". Settings &gt; Appearance has the usual one: as Windows does it, always copy, or always move. Drag with the right button and Windows asks.</p></li>
+</ul>
+</div>
+<div class="group changed" id="v0.5.5-changed">
+<h3>Changed</h3>
+<ul>
+<li><h4>No title bar any more</h4><p>Deep search and the settings reach up to the edge of the window, in the colours of your theme. The buttons to minimize, maximize and close are part of it. Drag the top to move the window; double click, right click and the snap layouts of Windows work as before.</p></li>
+<li><h4>More glass</h4><p>With Liquid Glass, deep search and the settings let a little of what is behind them through, live and blurred (Windows 11 22H2 or newer). In the launcher and the Explorer bar shapes behind the window are a little clearer, and light falls on the edge. Text stays as readable as before.</p></li>
+<li><h4>Hidden items are marked</h4><p>When you show hidden items, they are paler and have a small crossed-out eye, so you see which ones they are.</p></li>
+<li><h4>More in the menu of a drive</h4><p>It has "Open in VS Code" too, if that is installed, and your own actions for folders.</p></li>
+</ul>
+</div>
+<div class="group fixed" id="v0.5.5-fixed">
+<h3>Fixed</h3>
+<ul>
+<li><h4>Files are selected in open and save dialogs</h4><p>Enter on a result went to its folder, but the file was not selected there and sometimes its name was gone. Now the file is marked in the list and its name is filled in. Press Enter once more to open it.</p></li>
+<li><h4>Old preview</h4><p>The preview in deep search no longer shows the last file when the list is empty.</p></li>
+<li><h4>Basket that says 1 and shows nothing</h4><p>If a file from the basket was deleted or its drive is gone, deep search says so instead of showing an empty list.</p></li>
+<li><h4>Alt and a letter</h4><p>If a key with Alt has nothing to do at that moment, its letter no longer ends up in the search field.</p></li>
+</ul>
+</div>
 </section>
 
 <section class="release" id="v0.5.1" aria-labelledby="v0.5.1-h">

@@ -95,9 +95,14 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
         Kind::Path { .. } if item.is_drive() => {
             out.push(entry("open", open, I::Open, "Enter"));
             out.push(entry("scope", "Search in this drive", I::Search, "Tab"));
+            out.push(entry("inside", "What is in here", I::Chart, ""));
             out.push(entry("new-window", "Open in new window", I::Plus, "Ctrl+Enter"));
+            if editor::vs_code().is_some() {
+                out.push(entry("vs-code", "Open in VS Code", I::App, ""));
+            }
             out.push(entry("terminal", "Open terminal here", I::Terminal, "Ctrl+T"));
             out.push(ActionItem { divider: true, ..entry("copy-path", "Copy path", I::Copy, "") });
+            own_actions(core, true, &mut out);
             out.push(entry("properties", "Properties", I::Info, ""));
             out.push(entry("menu", "Windows menu", I::Plus, ""));
         }
@@ -114,6 +119,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
             if *is_dir {
                 out.push(entry("scope", "Search in this folder", I::Search, "Tab"));
                 out.push(entry("gather", "Bring files here…", I::Basket, ""));
+                out.push(entry("inside", "What is in here", I::Chart, ""));
             } else {
                 out.push(entry("open-with", "Open with", I::App, ""));
             }
@@ -127,16 +133,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
             out.push(entry("copy", if *is_dir { "Copy folder" } else { "Copy file" }, I::Copy, "Ctrl+C"));
             out.push(entry("cut", if *is_dir { "Cut folder" } else { "Cut file" }, I::Cut, "Ctrl+X"));
             favorite(&mut out, true);
-            for (i, a) in core.settings().actions.iter().enumerate() {
-                let fits = match a.scope {
-                    ActionScope::Any => true,
-                    ActionScope::Files => !is_dir,
-                    ActionScope::Folders => *is_dir,
-                };
-                if a.enabled && fits {
-                    out.push(entry(&format!("custom:{i}"), &a.title, I::Terminal, ""));
-                }
-            }
+            own_actions(core, *is_dir, &mut out);
             out.push(entry("properties", "Properties", I::Info, ""));
             out.push(entry("menu", "Windows menu", I::Plus, ""));
             let mut rename = entry("rename", "Rename", I::Grip, "F2");
@@ -161,16 +158,79 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
         Kind::Calc { .. } => out.push(entry("open", "Copy result", I::Copy, "Enter")),
         Kind::Builtin { .. } | Kind::User { .. } => out.push(entry("open", "Run", I::Terminal, "Enter")),
         Kind::Add(_) => out.push(entry("open", star, I::Star, "Enter")),
+        Kind::Act { folder, .. } => return choices(core, folder, context),
         Kind::Prompt => {}
     }
     out
 }
 
-/// The actions that are needed most, and "More…" for the rest.
-pub fn main_ones(all: Vec<ActionItem>, is_dir: bool) -> Vec<ActionItem> {
+/// Those made by the user.
+fn own_actions(core: &Core, is_dir: bool, out: &mut Vec<ActionItem>) {
+    for (i, a) in core.settings().actions.iter().enumerate() {
+        let fits = match a.scope {
+            ActionScope::Any => true,
+            ActionScope::Files => !is_dir,
+            ActionScope::Folders => is_dir,
+        };
+        if a.enabled && fits {
+            out.push(entry(&format!("custom:{i}"), &a.title, IconName::Terminal, ""));
+        }
+    }
+}
+
+/// What the short menu of a file or folder can have beside "Open", with the names on the settings page,
+/// and whether it is there without a choice of the user.
+pub const MENU: [(&str, &str, bool); 19] = [
+    ("new-window", "Open in new window", true),
+    ("vs-code", "Open in VS Code", true),
+    ("terminal", "Open terminal here", true),
+    ("reveal", "Show in folder", true),
+    ("scope", "Search in this folder", false),
+    ("gather", "Bring files here…", true),
+    ("inside", "What is in here", true),
+    ("open-with", "Open with", true),
+    ("admin", "Run as administrator", true),
+    ("copy-path", "Copy path", true),
+    ("copy-name", "Copy name", false),
+    ("copy", "Copy", true),
+    ("cut", "Cut", true),
+    ("favorite", "Add to favorites", false),
+    ("custom", "Your own actions", true),
+    ("properties", "Properties", false),
+    ("menu", "Windows menu", false),
+    ("rename", "Rename", true),
+    ("recycle", "Move to Recycle Bin", true),
+];
+
+/// The ones that the user chose, in their order, after "Open". "More…" has the rest.
+fn chosen_ones(all: Vec<ActionItem>, chosen: &[String]) -> Vec<ActionItem> {
+    let place = |a: &ActionItem| {
+        let id = a.id.as_str();
+        let id = if id.starts_with("custom:") { "custom" } else { id };
+        if id == "open" {
+            Some(0)
+        } else {
+            chosen.iter().position(|c| c == id).map(|i| i + 1)
+        }
+    };
+    let count = all.len();
+    let mut out: Vec<ActionItem> =
+        all.into_iter().filter(|a| place(a).is_some()).map(|a| ActionItem { divider: false, ..a }).collect();
+    out.sort_by_key(place);
+    if out.len() < count {
+        out.push(ActionItem { divider: true, ..entry("more", "More…", IconName::ChevronRight, "") });
+    }
+    out
+}
+
+/// The actions that are needed most, or those that the user `chosen`, and "More…" for the rest.
+pub fn main_ones(all: Vec<ActionItem>, is_dir: bool, chosen: &[String]) -> Vec<ActionItem> {
+    if !chosen.is_empty() {
+        return chosen_ones(all, chosen);
+    }
     let main = |id: &str| match id {
         "open" | "vs-code" | "copy" | "cut" | "rename" | "recycle" => true,
-        "new-window" | "terminal" | "gather" => is_dir,
+        "new-window" | "terminal" | "gather" | "inside" => is_dir,
         "reveal" | "open-with" | "admin" | "copy-path" => !is_dir,
         // Made by the user.
         _ => id.starts_with("custom:"),
@@ -178,6 +238,20 @@ pub fn main_ones(all: Vec<ActionItem>, is_dir: bool) -> Vec<ActionItem> {
     if all.iter().filter(|a| !main(&a.id)).count() < 3 {
         return all;
     }
+    short(all, main, is_dir)
+}
+
+/// The same for the folder the user is in: opening it, searching in it or deleting it is not what it is
+/// asked for.
+pub fn here_ones(all: Vec<ActionItem>) -> Vec<ActionItem> {
+    let main = |id: &str| match id {
+        "new-window" | "vs-code" | "terminal" | "gather" | "copy-path" | "properties" => true,
+        _ => id.starts_with("custom:"),
+    };
+    short(all, main, false)
+}
+
+fn short(all: Vec<ActionItem>, main: impl Fn(&str) -> bool, is_dir: bool) -> Vec<ActionItem> {
     let mut out: Vec<ActionItem> = all.into_iter().filter(|a| main(&a.id)).collect();
     // The first of its group, now that "Copy path" is not there.
     if let Some(copy) = out.iter_mut().find(|a| is_dir && a.id == "copy") {
@@ -237,7 +311,7 @@ pub fn open(core: &Core, item: &Item, context: &Context, how: Open) -> Result {
         }
         Kind::Builtin { id, argument } => builtin(core, *id, argument.as_deref(), context),
         // The app does these itself.
-        Kind::Add(_) | Kind::Prompt => Ok(()),
+        Kind::Add(_) | Kind::Act { .. } | Kind::Prompt => Ok(()),
     }
 }
 
@@ -425,7 +499,7 @@ mod tests {
     fn the_short_menu_has_the_main_actions_and_the_way_to_the_rest() {
         let menu = |ids: &[&str], is_dir| {
             let all = ids.iter().map(|id| entry(id, id, IconName::None, "")).collect();
-            main_ones(all, is_dir).iter().map(|a| a.id.to_string()).collect::<Vec<_>>().join(" ")
+            main_ones(all, is_dir, &[]).iter().map(|a| a.id.to_string()).collect::<Vec<_>>().join(" ")
         };
         let folder =
             ["open", "terminal", "reveal", "scope", "gather", "copy-name", "copy", "custom:0", "menu"];
@@ -436,6 +510,25 @@ mod tests {
             "open admin favorite",
             "nothing worth a second step"
         );
+        let ids = "open new-window vs-code terminal reveal scope gather copy-path copy cut favorite custom:0 properties menu rename recycle";
+        let all = ids.split(' ').map(|id| entry(id, id, IconName::None, "")).collect();
+        let here = here_ones(all).iter().map(|a| a.id.to_string()).collect::<Vec<_>>().join(" ");
+        assert_eq!(here, "new-window vs-code terminal gather copy-path custom:0 properties more");
+    }
+
+    #[test]
+    fn the_short_menu_can_be_chosen() {
+        let menu = |ids: &[&str], chosen: &[&str]| {
+            let all = ids.iter().map(|id| entry(id, id, IconName::None, "")).collect();
+            let chosen: Vec<String> = chosen.iter().map(|c| c.to_string()).collect();
+            main_ones(all, false, &chosen).iter().map(|a| a.id.to_string()).collect::<Vec<_>>().join(" ")
+        };
+        let file = ["open", "terminal", "copy", "custom:0", "custom:1", "recycle"];
+        assert_eq!(menu(&file, &["recycle", "custom", "gone"]), "open recycle custom:0 custom:1 more");
+        assert_eq!(menu(&["open", "copy"], &["copy"]), "open copy", "nothing is left for More");
+        for (id, _, _) in MENU {
+            assert_ne!(id, "open");
+        }
     }
 
     #[test]

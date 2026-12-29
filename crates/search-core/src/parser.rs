@@ -279,7 +279,10 @@ fn word<'a>(
             "hidden" if hidden => q.filters.hidden = true,
             "fav" => q.filters.favorite = true,
             name => match (kinds::builtin(name), custom) {
-                (Some(exts), _) => add_exts(&mut q.filters.exts, exts.iter().copied()),
+                (Some(exts), _) => {
+                    add_exts(&mut q.filters.exts, exts.iter().copied());
+                    q.filters.inside = true;
+                }
                 (None, Some(f)) => custom_filter(q, f)?,
                 (None, None) => {}
             },
@@ -306,6 +309,7 @@ fn name_term(q: &mut Query, neg: bool, text: &str) {
     if let Some(ext) = text.strip_prefix("*.") {
         let simple = !ext.split('.').any(str::is_empty) && !ext.contains(['*', '?', ':', '\\', '/']);
         if simple && !neg {
+            q.filters.inside = true;
             return add_exts(&mut q.filters.exts, [ext]);
         }
     }
@@ -338,6 +342,7 @@ fn add_exts<'a>(list: &mut Vec<String>, exts: impl IntoIterator<Item = &'a str>)
 
 fn custom_filter(q: &mut Query, f: &CustomFilter) -> Result<(), ParseError> {
     add_exts(&mut q.filters.exts, f.exts.iter().map(String::as_str));
+    q.filters.inside |= !f.exts.is_empty();
     q.filters.dirs = f.dirs.or(q.filters.dirs);
     for folder in &f.folders {
         let path = folder.replace('/', r"\");
@@ -762,17 +767,17 @@ mod tests {
             ("fav:", Filters { favorite: true, ..d() }),
             ("tag:", Filters { tags: Some(vec![]), ..d() }),
             ("tag:Work tag:\"Client A\"", Filters { tags: Some(exts(&["work", "client a"])), ..d() }),
-            ("doc:", Filters { exts: exts(kinds::DOC), ..d() }),
-            ("pic:", Filters { exts: exts(kinds::PIC), ..d() }),
-            ("video:", Filters { exts: exts(kinds::VIDEO), ..d() }),
-            ("audio:", Filters { exts: exts(kinds::AUDIO), ..d() }),
+            ("doc:", Filters { exts: exts(kinds::DOC), inside: true, ..d() }),
+            ("pic:", Filters { exts: exts(kinds::PIC), inside: true, ..d() }),
+            ("video:", Filters { exts: exts(kinds::VIDEO), inside: true, ..d() }),
+            ("audio:", Filters { exts: exts(kinds::AUDIO), inside: true, ..d() }),
             ("ext:rs;toml,.MD;;rs", Filters { exts: exts(&["rs", "toml", "md"]), ..d() }),
             ("ext:\"tar.gz\"", Filters { exts: exts(&["tar.gz"]), ..d() }),
             ("ext:", d()),
             ("size:", d()),
             ("-ext:tmp;log", Filters { not_exts: exts(&["tmp", "log"]), ..d() }),
-            ("*.PDF *.tar.gz", Filters { exts: exts(&["pdf", "tar.gz"]), ..d() }),
-            ("src:", Filters { exts: exts(&["rs", "toml"]), dirs: Some(false), ..d() }),
+            ("*.PDF *.tar.gz", Filters { exts: exts(&["pdf", "tar.gz"]), inside: true, ..d() }),
+            ("src:", Filters { exts: exts(&["rs", "toml"]), inside: true, dirs: Some(false), ..d() }),
         ];
         for (input, want) in cases {
             assert_eq!(f(input), want, "{input:?}");

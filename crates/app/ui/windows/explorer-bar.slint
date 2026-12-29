@@ -2,7 +2,7 @@ import { Theme } from "../theme.slint";
 import { ResultRow, ActionItem, Modifiers, Status, Notice, IconName, StatusKind, RowKind } from "../types.slint";
 import { Icon } from "../components/icon.slint";
 import { Label, Edge, KeyHint, ProgressLine, GlassSheet, GlassRim } from "../components/basics.slint";
-import { IconButton, HiddenButton } from "../components/controls.slint";
+import { IconButton, HiddenButton, HereHint } from "../components/controls.slint";
 import { QueryField, Nav } from "../components/query.slint";
 import { ResultList, ActionPanel } from "../components/results.slint";
 
@@ -37,6 +37,10 @@ export component ExplorerBar inherits Window {
     /// Hidden items match as well, and whether they are in the list: Ctrl+H.
     in property <bool> hidden-found;
     in property <bool> hidden-shown;
+    /// The first rows are about the folder the user is in, not results: that many.
+    in property <int> here;
+    /// What arrow up would show for that folder, `Terminal here`. Empty: nothing fits the text.
+    in property <string> here-hint;
     /// What is behind the window, blurred: only for the Liquid Glass theme.
     in property <image> glass;
 
@@ -62,8 +66,14 @@ export component ExplorerBar inherits Window {
     /// The field holds a new name or tags, not a search. Esc then goes back to the list.
     in property <bool> prompting;
     callback prompt-left();
+    /// Arrow up on the first row, or a click on the hint: rows for the folder the user is in. False: there
+    /// is no such folder.
+    callback here-wanted() -> bool;
+    /// Arrow down or Esc: only the results again.
+    callback here-left();
     /// The row is dragged with the mouse, and all ticked ones with it if it is one of them.
-    callback drag(index: int);
+    /// `right`: with the right button.
+    callback drag(index: int, right: bool);
     callback actions-requested(index: int);
     callback action-chosen(index: int, id: string);
     callback complete(index: int);
@@ -103,6 +113,8 @@ export component ExplorerBar inherits Window {
     property <RowKind> kind: rows.length > 0 ? rows[list.selected].kind : RowKind.file;
     property <bool> can-copy: rows.length > 0 && (kind == RowKind.file || kind == RowKind.folder);
     property <bool> ctrl-hints: field.ctrl-held && !root.actions-open;
+    property <bool> hint-visible: root.here-hint != "" && root.here == 0 && list.selected == 0 && root.ticked == 0
+        && !root.prompting && !root.ctrl-hints && !root.actions-open;
     property <length> strip-h: 27px * Theme.font-scale;
     // Only when it has something to say.
     property <string> strip-text: rows.length == 0 && field.text != "" && notice.title != "" ? notice.title
@@ -129,6 +141,21 @@ export component ExplorerBar inherits Window {
             list.step(delta);
             if (root.ticked > 0 && !(e.modifiers.control && e.text != "p" && e.text != "n")) { root.tick(list.selected, "none"); }
         }
+    }
+    /// Arrow up on the first row goes on to the folder the user is in, arrow down comes back from it.
+    function step-here(e: KeyEvent, delta: int) -> bool {
+        if (e.modifiers.shift || root.ticked > 0 || list.selected > max(0, root.here - 1)) { return false; }
+        if (root.here == 0) {
+            // Ctrl with an arrow is for ticks.
+            return delta == -1 && !(e.modifiers.control && e.text == Key.UpArrow) && root.here-wanted();
+        }
+        if (list.selected + delta >= root.here) {
+            root.here-left();
+        } else {
+            list.select(list.selected + delta);
+            root.selection-changed(list.selected);
+        }
+        true
     }
     function handle-ticks(e: KeyEvent) -> bool {
         if (rows.length == 0) { return false; }
@@ -164,10 +191,12 @@ export component ExplorerBar inherits Window {
             if (e.text == Key.Backspace && field.text == "") { return accept; }
         }
         if (root.boxes && root.handle-ticks(e)) { return accept; }
-        if (root.scoped && !root.places-open && (e.text == Key.Escape || (e.text == Key.Backspace && field.text == ""))) {
+        if (root.scoped && !root.places-open && !(root.here > 0 && e.text == Key.Escape) && (e.text == Key.Escape || (e.text == Key.Backspace && field.text == ""))) {
             root.scope-removed();
             return accept;
         }
+        // Without a text there are no results to go back to.
+        if (e.text == Key.Escape && root.here > 0 && field.text != "") { root.here-left(); return accept; }
         if (e.text == Key.Escape || (e.text == Key.Backspace && field.text == "")) { root.dismissed(); return accept; }
         // Alt+Up and Alt+Down also are list keys, so they come first.
         if (Nav.ctrl(e, "b")) { root.places(); return accept; }
@@ -195,6 +224,7 @@ export component ExplorerBar inherits Window {
             return accept;
         }
         if (Nav.step(e, root.max-rows) != 0) {
+            if (root.step-here(e, Nav.step(e, root.max-rows))) { return accept; }
             root.walk(e, Nav.step(e, root.max-rows));
             root.selection-changed(list.selected);
             return accept;
@@ -245,7 +275,7 @@ export component ExplorerBar inherits Window {
         box-column: root.always-boxes || root.ticked > 0;
         picking: root.ticked > 0;
         tick(i, how) => { root.tick(i, how); field.focus(); }
-        drag(i) => { root.drag(i); }
+        drag(i, right) => { root.drag(i, right); }
         clicked(i, m) => { root.activate(i, m); }
         context(i) => { root.open-actions(i); }
     }
@@ -307,6 +337,10 @@ export component ExplorerBar inherits Window {
                 label: root.folder == "" ? "Search all drives" : "Search in " + root.folder;
                 edited(t) => { root.actions-open = false; root.query-changed(t); }
                 key(e) => { root.handle(e) }
+            }
+            if root.hint-visible: VerticalLayout {
+                alignment: center;
+                HereHint { text: root.here-hint; clicked => { root.here-wanted(); field.focus(); } }
             }
             // While Ctrl is held: what it does with another key.
             if root.ctrl-hints && root.can-copy: KeyHint { spacing: 4px; keys: "C"; label: "Copy"; }

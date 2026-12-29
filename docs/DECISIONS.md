@@ -141,3 +141,15 @@
 ## 2026-12-28: 0.5.1 instead of 0.5.0
 - **0.5.0 was never published.** Its tag stands on 7556fcf, whose tests failed on GitHub, so the release workflow published nothing. The rule for `v*` tags forbids moving it, and it was not forced: the fixed state has the next number, and the changelog has one section for both.
 - **Copying and moving work with full names.** A folder given with short names (`C:\Users\RUNNER~1`) is turned into the long ones that Windows reports, or nothing would be recognized as copied and there would be no undo.
+
+## 2026-12-28: own caption, live glass, dialogs, tidying up, baskets, folder keys
+- **Duplicates: the list on screen decides.** Deleting checks against what the visible list was made of (`State::listed`), taken when the question is asked, so no change of the tidy-up in between can take the last copy.
+- **Own caption in deep search and settings, not the Windows title bar.** Windows still moves, sizes and snaps them, because it is told by hit testing where the bar and buttons are.
+- **Live glass (DWM backdrop) for the big windows, a captured picture for the launcher and the Explorer bar,** which are borderless and have to appear at once.
+- **A file in a dialog is marked through UI Automation.** Open and Save are never pressed.
+- **Duplicates:** same size first, then content; checked again before deletion; never the last copy; only to the Recycle Bin.
+- **Baskets with a name are kept (`baskets.json`); the one without a name is not.**
+- **Folder actions are arrow up and Ctrl with Shift twice, not Ctrl+Shift+Right,** because Explorer selects with that.
+- **Only a typed kind looks into folders (`lms video:`, `lms *.pdf`), `ext:` and the filter buttons do not.** A button or a chart bar has a number, and a click must show that many files.
+- **The label while dragging says what Fynder offers, not what the target does.** A program that takes files only as a copy copies them, even if the label says "Move". Nothing is lost by that.
+- **A build from the source folder takes the place of the installed Fynder (owner).** A debug build, or one started with `cargo run`, asks a running copy at another path to quit, waits until it has ended and uses the same data folder: two programs must never write one index. Not with `FYNDER_DATA` or a `fynder-data` folder, and never in an installed program.

@@ -60,6 +60,45 @@ pub fn acquire(args: &[String]) -> Result<Instance> {
 /// How long to wait for another copy that is still starting or already ending.
 const WAIT: Duration = Duration::from_secs(8);
 
+/// How long a copy that was asked to quit may take to save what it has.
+const QUIT_WAIT: Duration = Duration::from_secs(20);
+
+/// For a program that was just built: a running copy of another file, such as the installed one, is
+/// asked to quit, so that this one can go on with the same data. A running copy of the same file stays
+/// and gets the arguments from `acquire` as usual.
+pub fn take_over() -> Result<()> {
+    let class = super::wide(&window_class()?);
+    // SAFETY: the class name outlives the call.
+    let Ok(other) = (unsafe { FindWindowW(PCWSTR(class.as_ptr()), PCWSTR::null()) }) else {
+        return Ok(());
+    };
+    let mut pid = 0;
+    // SAFETY: `pid` outlives the call.
+    unsafe { GetWindowThreadProcessId(other, Some(&mut pid)) };
+    let theirs = super::hook::process_path(pid);
+    let ours = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    // A program that can not be asked for its path is not ours either.
+    if theirs.is_some_and(|t| t.eq_ignore_ascii_case(&ours)) {
+        return Ok(());
+    }
+    forward(&["--quit".to_string()])?;
+    let name = format!("Local\\Fynder-{:016x}", user_hash()?);
+    wait_for_end(&name, QUIT_WAIT)
+}
+
+/// Until the mutex is gone. The window may be there a little longer than the program takes orders, so
+/// nothing may be sent to it before that.
+fn wait_for_end(name: &str, wait: Duration) -> Result<()> {
+    let until = Instant::now() + wait;
+    while create_mutex(name)?.1 {
+        if Instant::now() >= until {
+            return Err(Error::new(E_FAIL, "The running Fynder did not quit"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
 /// `deliver` is false while the other copy has no window to take the arguments.
 fn acquire_within(name: &str, wait: Duration, mut deliver: impl FnMut() -> Result<bool>) -> Result<Instance> {
     let until = Instant::now() + wait;
@@ -319,6 +358,15 @@ mod tests {
         let _old = create_mutex(&name).unwrap();
         assert!(acquire_within(&name, Duration::from_millis(100), || Ok(false)).is_err());
         assert!(matches!(acquire_within(&name, Duration::ZERO, || Ok(true)), Ok(Instance::Forwarded)));
+    }
+
+    #[test]
+    fn taking_over_waits_until_the_other_copy_is_gone() {
+        let name = format!("Local\\Fynder-test-over-{}", std::process::id());
+        let old = create_mutex(&name).unwrap().0;
+        assert!(wait_for_end(&name, Duration::from_millis(100)).is_err());
+        drop(old);
+        assert!(wait_for_end(&name, Duration::ZERO).is_ok());
     }
 
     #[test]

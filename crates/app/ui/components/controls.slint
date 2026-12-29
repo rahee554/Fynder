@@ -37,6 +37,29 @@ export component HiddenButton inherits Rectangle {
     Icon { name: root.on ? IconName.eye : IconName.eye-off; color: root.on && !ta.has-hover ? Theme.selection-text : Theme.text-accent; }
 }
 
+/// `↑ Terminal here`: what arrow up offers for the folder on screen. There only when the text fits such an
+/// action, and a mouse shortcut for the key, so not a tab stop.
+export component HereHint inherits Rectangle {
+    in property <string> text;
+    callback clicked <=> ta.clicked;
+    height: 26px * Theme.font-scale;
+    width: min(lay.preferred-width, 150px * Theme.font-scale);
+    border-radius: Theme.r-small;
+    background: ta.has-hover ? Theme.control-hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text + " (arrow up)";
+    accessible-action-default => { ta.clicked(); }
+    ta := TouchArea { mouse-cursor: pointer; }
+    lay := HorizontalLayout {
+        width: root.width;
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 5px;
+        Label { text: "↑"; color: Theme.text-accent; font-size: Theme.t-caption; accessible-role: none; }
+        Label { text: root.text; color: ta.has-hover ? Theme.text : Theme.text-dim; font-size: Theme.t-caption; overflow: elide; accessible-role: none; }
+    }
+}
+
 /// Keyboard and mouse behaviour of everything that is pressed.
 component Pressable inherits FocusScope {
     out property <bool> hover: ta.has-hover;

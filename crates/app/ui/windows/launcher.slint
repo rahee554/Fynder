@@ -3,7 +3,7 @@ import { ResultRow, ActionItem, Modifiers, Status, Notice, Preview, IconName, St
 import { Label, Edge, KeyHint, StatusText, ProgressLine, NoticeView, GlassSheet, GlassRim } from "../components/basics.slint";
 import { QueryField, ScopeChip, Nav } from "../components/query.slint";
 import { ResultList, ActionPanel, PreviewPane } from "../components/results.slint";
-import { IconButton, HiddenButton } from "../components/controls.slint";
+import { IconButton, HiddenButton, HereHint } from "../components/controls.slint";
 
 /// A quiet link in the footer. The keyboard has Ctrl+U for it.
 component UpdateLine inherits Rectangle {
@@ -71,6 +71,10 @@ export component LauncherWindow inherits Window {
     /// Hidden items match as well, and whether they are in the list: Ctrl+H.
     in property <bool> hidden-found;
     in property <bool> hidden-shown;
+    /// The first rows are about the folder the user is in, not results: that many.
+    in property <int> here;
+    /// What arrow up would show for that folder, `Terminal here`. Empty: nothing fits the text.
+    in property <string> here-hint;
     /// What is behind the window, blurred: only for the Liquid Glass theme.
     in property <image> glass;
 
@@ -93,8 +97,14 @@ export component LauncherWindow inherits Window {
     /// The field holds a new name or tags, not a search. Esc then goes back to the list.
     in property <bool> prompting;
     callback prompt-left();
+    /// Arrow up on the first row, or a click on the hint: rows for the folder the user is in. False: there
+    /// is no such folder.
+    callback here-wanted() -> bool;
+    /// Arrow down or Esc: only the results again.
+    callback here-left();
     /// The row is dragged with the mouse, and all ticked ones with it if it is one of them.
-    callback drag(index: int);
+    /// `right`: with the right button.
+    callback drag(index: int, right: bool);
     callback actions-requested(index: int);
     callback action-chosen(index: int, id: string);
     callback preview-requested(index: int);
@@ -145,6 +155,8 @@ export component LauncherWindow inherits Window {
     property <bool> can-copy: rows.length > 0 && (kind == RowKind.file || kind == RowKind.folder);
     /// The footer says what Ctrl can do while it is held.
     property <bool> ctrl-hints: field.ctrl-held && !root.actions-open;
+    property <bool> hint-visible: root.here-hint != "" && root.here == 0 && list.selected == 0 && root.ticked == 0
+        && !root.prompting && !root.ctrl-hints && !root.actions-open;
     property <length> body-h: rows.length > 0 ? list.wanted-height : notice.title != "" ? 132px * Theme.font-scale : 0px;
 
     function open-actions(index: int) {
@@ -172,6 +184,22 @@ export component LauncherWindow inherits Window {
             list.step(delta);
             if (root.ticked > 0 && !(e.modifiers.control && e.text != "p" && e.text != "n")) { root.tick(list.selected, "none"); }
         }
+    }
+    /// Arrow up on the first row goes on to the folder the user is in, arrow down comes back from it.
+    function step-here(e: KeyEvent, delta: int) -> bool {
+        if (e.modifiers.shift || root.ticked > 0 || list.selected > max(0, root.here - 1)) { return false; }
+        if (root.here == 0) {
+            // Ctrl with an arrow is for ticks.
+            return delta == -1 && !(e.modifiers.control && e.text == Key.UpArrow) && root.here-wanted();
+        }
+        if (list.selected + delta >= root.here) {
+            root.here-left();
+        } else {
+            list.select(list.selected + delta);
+            root.selection-changed(list.selected);
+            if (root.preview-open) { root.preview-requested(list.selected); }
+        }
+        true
     }
     function handle-ticks(e: KeyEvent) -> bool {
         if (rows.length == 0) { return false; }
@@ -209,6 +237,7 @@ export component LauncherWindow inherits Window {
         if (root.boxes && root.handle-ticks(e)) { return accept; }
         if (e.text == Key.Escape) {
             if (root.preview-open) { root.preview-open = false; }
+            else if (root.here > 0) { root.here-left(); }
             else if (field.text != "") { field.clear(); }
             // One step back: from the chosen folder or drive to everything.
             else if (root.scope != "" && !root.places-open) { root.scope-removed(); }
@@ -231,7 +260,10 @@ export component LauncherWindow inherits Window {
             if (rows.length > 0) { root.shortcut(list.selected, "copy-path"); }
             return accept;
         }
-        if (Nav.step(e, root.max-rows) != 0) { select-by(e, Nav.step(e, root.max-rows)); return accept; }
+        if (Nav.step(e, root.max-rows) != 0) {
+            if (!root.step-here(e, Nav.step(e, root.max-rows))) { select-by(e, Nav.step(e, root.max-rows)); }
+            return accept;
+        }
         if (e.text == Key.Return) {
             // Also without rows: Rust keeps an early Enter until the first results are there.
             root.activate(list.selected, { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt });
@@ -317,6 +349,10 @@ export component LauncherWindow inherits Window {
             edited(t) => { root.actions-open = false; root.query-changed(t); }
             key(e) => { root.handle(e) }
         }
+        if root.hint-visible: VerticalLayout {
+            alignment: center;
+            HereHint { text: root.here-hint; clicked => { root.here-wanted(); field.focus(); } }
+        }
     }
     ProgressLine {
         y: Theme.query-height;
@@ -337,7 +373,7 @@ export component LauncherWindow inherits Window {
         box-column: root.always-boxes || root.ticked > 0;
         picking: root.ticked > 0;
         tick(i, how) => { root.tick(i, how); field.focus(); }
-        drag(i) => { root.drag(i); }
+        drag(i, right) => { root.drag(i, right); }
         clicked(i, m) => { root.activate(i, m); }
         context(i) => { root.open-actions(i); }
     }
@@ -408,7 +444,7 @@ export component LauncherWindow inherits Window {
                 alignment: center;
                 HiddenButton { on: root.hidden-shown; clicked => { root.toggle-hidden(); field.focus(); } }
             }
-            if !root.ctrl-hints && !root.actions-open && root.ticked == 0 && rows.length > 0: KeyHint { keys: "Enter"; label: kind == RowKind.calculator ? "Copy" : kind == RowKind.add ? "Add" : root.goes-there && (kind == RowKind.folder || kind == RowKind.drive) ? "Go" : "Open"; }
+            if !root.ctrl-hints && !root.actions-open && root.ticked == 0 && rows.length > 0: KeyHint { keys: "Enter"; label: kind == RowKind.calculator ? "Copy" : kind == RowKind.add ? "Add" : list.selected < root.here && kind == RowKind.command ? "Run" : root.goes-there && (kind == RowKind.folder || kind == RowKind.drive) ? "Go" : "Open"; }
             if !root.ctrl-hints && !root.actions-open && root.ticked == 0 && rows.length > 0 && (kind == RowKind.folder || kind == RowKind.drive): KeyHint { keys: "Tab"; label: "Search inside"; }
             if !root.ctrl-hints && !root.actions-open && root.ticked == 0 && rows.length > 0: KeyHint { keys: "→"; label: "Actions"; }
             if root.actions-open: KeyHint { keys: "Enter"; label: "Run"; }

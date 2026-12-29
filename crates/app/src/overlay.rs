@@ -52,6 +52,8 @@ pub trait Panel: ComponentHandle + 'static {
     fn prompting(&self, on: bool);
     /// `found`: hidden items match as well. `shown`: they are in the list.
     fn hidden(&self, found: bool, shown: bool);
+    /// The first `rows` rows are about the folder the user is in. `hint`: what arrow up would show.
+    fn here(&self, rows: usize, hint: &str);
     /// The background of the Liquid Glass theme.
     fn glass(&self, picture: Image);
     fn overlay(app: &App) -> &Overlay<Self>
@@ -117,6 +119,10 @@ macro_rules! panel {
                 self.set_hidden_found(found);
                 self.set_hidden_shown(shown);
             }
+            fn here(&self, rows: usize, hint: &str) {
+                self.set_here(rows as i32);
+                self.set_here_hint(hint.into());
+            }
             fn glass(&self, picture: Image) {
                 self.set_glass(picture);
             }
@@ -181,10 +187,25 @@ pub struct State {
     pub message: Message,
     /// Hidden items are shown until the window closes: Ctrl+H.
     pub hidden: bool,
+    /// That many of the first `items` are about the folder the user is in, see `here.rs`.
+    pub here: usize,
+    /// Arrow up was pressed before Explorer said which folder it shows.
+    pub up: bool,
+    /// `folder` is what Explorer said, also if that is none.
+    pub folder_known: bool,
     /// A window of ours or the shell's is open on top: losing the focus does not close this one.
     pub hold: bool,
     /// Bottom-right corner of the Explorer bar in physical pixels.
     pub anchor: (i32, i32),
+}
+
+/// Which of its actions the menu of a row has.
+enum Offer {
+    All,
+    /// The main ones, and "More…".
+    Main,
+    /// The main ones for the folder the user is in.
+    Here,
 }
 
 /// What Enter, a click or Ctrl+1..9 on a row does.
@@ -198,7 +219,9 @@ enum Press {
 
 impl State {
     fn press(&self, index: usize, selection: usize) -> Press {
-        if !matches!(self.mode, Mode::Search) || (self.shown == self.asked && !self.early) {
+        // What is done with this folder does not depend on the results.
+        let settled = self.shown == self.asked && !self.early;
+        if !matches!(self.mode, Mode::Search) || settled || index < self.here {
             return Press::Open;
         }
         // The rows still belong to the text before the last key, or lack the folder on screen. Unless one of them was chosen on
@@ -299,8 +322,8 @@ impl<W: Panel> Overlay<W> {
                 Surface::Launcher => s.behind.filter(|_| s.go_there),
             },
             folder: s.scope.clone().or(s.folder.clone()),
-            // What picks a place says nothing about searches.
-            query: if s.places.is_some() { String::new() } else { self.window.text().into() },
+            // What picks a place, or what to do with this folder, says nothing about searches.
+            query: if s.places.is_some() || s.here > 0 { String::new() } else { self.window.text().into() },
         }
     }
 
@@ -398,6 +421,8 @@ impl App {
         let request = {
             let mut s = o.state.borrow_mut();
             s.asked = self.next_number();
+            // The rows about this folder go with those of the old text.
+            (s.here, s.up) = (0, false);
             Request {
                 surface: W::SURFACE,
                 seq: s.asked,
@@ -411,10 +436,11 @@ impl App {
             }
         };
         self.searcher.submit(request);
+        self.renew_hint(o);
     }
 
     pub fn answered<W: Panel>(&self, o: &Overlay<W>, reply: Reply) {
-        let (waiting, select) = {
+        let (waiting, select, up) = {
             let selection = o.window.selection();
             let mut s = o.state.borrow_mut();
             if reply.seq != s.asked || !matches!(s.mode, Mode::Search) {
@@ -430,6 +456,7 @@ impl App {
             s.other_list = false;
             if reply.folder_known {
                 s.folder = reply.folder;
+                s.folder_known = true;
                 if W::SURFACE == Surface::Launcher && s.folder.is_none() {
                     // Not an Explorer window: no need to ask it again for every key.
                     s.host = None;
@@ -441,11 +468,18 @@ impl App {
             let select = s.select.take().map(|at| row_of(&at, &reply.items));
             // Enter waits for the final rows: the first one may still change.
             let waiting = if s.early { None } else { s.waiting.take() };
-            (waiting, select)
+            let up = !s.early && std::mem::take(&mut s.up);
+            (waiting, select, up)
         };
         self.show_items(o, reply.items, reply.message, select);
         if W::SURFACE == Surface::Bar {
             self.bar_folder_changed();
+        }
+        if up && !self.show_here(o) {
+            // No folder after all: arrow up goes to the last row. Enter was not meant for that one.
+            let last = o.state.borrow().items.len().saturating_sub(1);
+            o.state.borrow_mut().moved = true;
+            return o.window.updated(last, true);
         }
         if let Some(modifiers) = waiting {
             self.activate(o, o.window.selection(), modifiers);
@@ -460,14 +494,15 @@ impl App {
         message: Message,
         select: Option<usize>,
     ) {
-        {
+        let select = {
             let mut s = o.state.borrow_mut();
-            (s.items, s.message) = (items, message);
-            s.keep_ticks();
-        }
+            s.message = message;
+            s.renew_items(items, o.window.selection(), select)
+        };
         o.window.prompting(!matches!(o.state.borrow().mode, Mode::Search));
         o.redraw(self);
         o.window.updated(select.unwrap_or(0), select.is_some());
+        self.renew_hint(o);
         o.refresh_status(self);
         match W::SURFACE {
             Surface::Launcher => self.renew_preview(),
@@ -507,6 +542,13 @@ impl App {
                 return self.finish_tags(o);
             }
             return self.finish_rename(o);
+        }
+        if let Kind::Act { folder, id, .. } = item.kind {
+            {
+                let mut s = o.state.borrow_mut();
+                (s.subject, s.confirm, s.many) = (Some(*folder), None, None);
+            }
+            return self.choose(o, index, &id);
         }
         if let Some((title, label)) = exec::needs_confirmation(&item) {
             return self.confirm(o, title, label, IconName::Warning, item, "open");
@@ -577,17 +619,22 @@ impl App {
         if self.offer_many(o) {
             return;
         }
-        let item = o.item(index);
-        {
+        let item = o.item(index).map(Item::meant);
+        let here = {
             let mut s = o.state.borrow_mut();
             (s.confirm, s.subject, s.many) = (None, item.clone(), None);
-        }
+            index < s.here
+        };
         let Some(item) = item else { return o.window.offer("", Vec::new()) };
-        self.offer_actions(o, &item, self.core.settings().appearance.full_actions);
+        let which = match (self.core.settings().appearance.full_actions, here) {
+            (true, _) => Offer::All,
+            (_, true) => Offer::Here,
+            _ => Offer::Main,
+        };
+        self.offer_actions(o, &item, which);
     }
 
-    /// `full`: every action, not only the main ones.
-    fn offer_actions<W: Panel>(&self, o: &Overlay<W>, item: &Item, full: bool) {
+    fn offer_actions<W: Panel>(&self, o: &Overlay<W>, item: &Item, which: Offer) {
         let mut choices = exec::choices(&self.core, item, &o.context());
         {
             // The first favorite can not go up, the last one not down.
@@ -599,7 +646,18 @@ impl App {
                 _ => true,
             });
         }
-        o.window.offer("", if full { choices } else { exec::main_ones(choices, item.is_dir()) });
+        let shown = match which {
+            Offer::All => choices,
+            Offer::Main => {
+                let settings = self.core.settings();
+                // Apps and commands have few actions: nothing to choose.
+                let chosen = if item.path().is_some() { settings.appearance.menu.as_slice() } else { &[] };
+                exec::main_ones(choices, item.is_dir(), chosen)
+            }
+            Offer::Here => exec::here_ones(choices),
+        };
+        // Not the name of the row, which may say what it does with this folder.
+        o.window.offer(&item.name, shown);
     }
 
     /// A key that stands beside an entry of the action panel, pressed without opening it.
@@ -649,7 +707,7 @@ impl App {
             "admin" => self.open_item(o, item, Open::Admin),
             "scope" => self.enter_folder(o, &item),
             "more" => {
-                self.offer_actions(o, &item, true);
+                self.offer_actions(o, &item, Offer::All);
                 o.state.borrow_mut().subject = Some(item);
                 o.window.open_offer();
             }
@@ -657,6 +715,11 @@ impl App {
                 let Some(path) = item.path().cloned() else { return };
                 self.dismiss(o, false);
                 self.open_gather(&item.name, path);
+            }
+            "inside" => {
+                let Some(path) = item.path().cloned() else { return };
+                self.dismiss(o, false);
+                self.open_chart(&path);
             }
             "rename" => self.start_rename(o, item),
             "favorite" => self.toggle_favorite(o, &item),
@@ -798,7 +861,7 @@ impl App {
                     // Stay, so that the name can be corrected.
                     Err(e) => {
                         o.state.borrow_mut().message =
-                            Message { title: e.to_string(), detail: String::new(), warning: true };
+                            Message { title: e.to_string(), warning: true, ..Default::default() };
                         o.refresh_status(app);
                     }
                 }
@@ -888,7 +951,11 @@ impl App {
     /// The row, unless it belongs to the text before the last key.
     pub fn settled<W: Panel>(&self, o: &Overlay<W>, index: usize) -> Option<Item> {
         let s = o.state.borrow();
-        s.items.get(index).filter(|_| s.shown == s.asked && matches!(s.mode, Mode::Search)).cloned()
+        s.items
+            .get(index)
+            .filter(|_| s.shown == s.asked && matches!(s.mode, Mode::Search))
+            .cloned()
+            .map(Item::meant)
     }
 
     fn toggle_favorite<W: Panel>(&self, o: &Overlay<W>, item: &Item) {
@@ -932,7 +999,7 @@ impl App {
             Kind::User { command, .. } => Some(format!("{} ", command.keyword)),
             Kind::Calc { copy } => Some(copy.clone()),
             Kind::Path { .. } | Kind::App(_) => Some(item.name.clone()),
-            Kind::Web { .. } | Kind::Add(_) | Kind::Prompt => None,
+            Kind::Web { .. } | Kind::Add(_) | Kind::Act { .. } | Kind::Prompt => None,
         };
         if let Some(text) = text {
             o.window.set_text(&text, false);
@@ -983,6 +1050,7 @@ impl App {
         o.window.close_offer();
         o.window.prompting(false);
         o.window.hidden(false, false);
+        o.window.here(0, "");
         // Nothing of the screen is kept.
         o.window.glass(Image::default());
         // The next text starts without the rows, icons and selection of this one.
@@ -1033,6 +1101,9 @@ mod tests {
         // Rows for this text, but without the folder on screen yet.
         let early = State { asked: 3, shown: 3, early: true, ..State::default() };
         assert_eq!((early.press(0, 0), early.press(2, 0)), (Press::Wait, Press::Open));
+        // What is done with this folder waits for nothing.
+        let here = State { asked: 4, shown: 3, here: 2, ..State::default() };
+        assert_eq!((here.press(1, 1), here.press(2, 2)), (Press::Open, Press::Wait));
         // After Ctrl+B none of the old rows can be opened.
         s.other_list = true;
         assert_eq!((s.press(1, 1), s.press(3, 1)), (Press::Wait, Press::Nothing));

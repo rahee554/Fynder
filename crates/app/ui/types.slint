@@ -2,7 +2,7 @@
 
 export enum IconName {
     none, search, file, folder, app, globe, calculator, terminal, star, clock, gear, keyboard, drive,
-    palette, shield, info, warning, close, check, plus, chevron-left, chevron-right, chevron-up,
+    palette, tidy, chart, shield, info, warning, close, check, plus, chevron-left, chevron-right, chevron-up,
     chevron-down, copy, cut, trash, eye, eye-off, open, pause, play, refresh, save, grip, tag, basket, export,
 }
 
@@ -25,8 +25,12 @@ export struct ResultRow {
     /// resizes: 32 px (launcher) or 16 px (Explorer bar, deep search) * scale factor * font-scale.
     /// Leave empty until loaded: a drawn glyph for `kind` shows.
     icon: image,
+    /// Drawn instead of the usual glyph of `kind`, for a row that does something. `none`: the usual one.
+    glyph: IconName,
     /// Short tag at the right, e.g. `Offline`. Empty for none.
     badge: string,
+    /// It, or a folder it is in, is hidden: drawn fainter, with a crossed-out eye.
+    hidden: bool,
     /// Draws a star at the right. Leave it out below the heading `Favorites`.
     favorite: bool,
     /// The heading this row is below, for screen readers.
@@ -112,8 +116,16 @@ export struct DeepRow {
     size: string,
     modified: string,
     type: string,
+    hidden: bool,
     selected: bool,
+    /// Behind the name, for example `3 copies`.
+    note: string,
+    /// Begins a group: a line above it.
+    group: bool,
 }
+
+/// A bar of the chart. `share`: 0..1 of the longest one.
+export struct ChartBar { label: string, detail: string, share: float, clickable: bool }
 
 export struct Filter {
     label: string,
@@ -129,6 +141,7 @@ export struct SettingsData {
     start-with-windows: bool,
     double-ctrl: bool,
     double-ctrl-again-deep: bool,
+    folder-menu: bool,
     pause-in-fullscreen: bool,
     close-on-blur: bool,
     show-widget: bool,
@@ -172,6 +185,8 @@ export struct SettingsData {
     always-checkboxes: bool,
     /// Every action in the menu of a result, not only the main ones.
     full-actions: bool,
+    /// Dragging files to a folder. 0: as Windows does, 1: copy, 2: move
+    dragging: int,
     // Privacy
     remember-history: bool,
     // About
@@ -198,6 +213,9 @@ export struct HotkeyRow {
 }
 
 export struct HotkeyModifiers { ctrl: bool, shift: bool, alt: bool, win: bool }
+
+/// An action that the short menu of a result can have.
+export struct MenuRow { label: string, on: bool }
 
 export struct KeywordRow {
     keyword: string,

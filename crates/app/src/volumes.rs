@@ -5,7 +5,7 @@ use index_engine::provider::{
 use search_core::CancelToken;
 use std::io;
 use std::time::Duration;
-use windows_platform::fs::{self, ChangeStream, Composite, WalkOptions, WalkProvider};
+use windows_platform::fs::{ChangeStream, Composite, WalkProvider};
 use windows_platform::ntfs::journal::Journal;
 
 /// Changes from the NTFS change journal.
@@ -54,58 +54,13 @@ impl ChangeStream for JournalStream {
     }
 }
 
-/// Walk for the scan, journal for what happens afterwards.
-struct NtfsProvider {
-    inner: Composite<JournalStream>,
-    exclusions: Exclusions,
-}
-
-impl Provider for NtfsProvider {
-    fn info(&self) -> &VolumeInfo {
-        self.inner.info()
-    }
-    fn quiet(&mut self, checking_only: bool) {
-        self.inner.quiet(checking_only);
-    }
-    fn scan(
-        &mut self,
-        sink: &mut dyn EntrySink,
-        progress: &dyn Fn(u64),
-        cancel: &CancelToken,
-    ) -> io::Result<ScanOutcome> {
-        self.inner.scan(sink, progress, cancel)
-    }
-    fn poll(
-        &mut self,
-        cursor: &mut Cursor,
-        out: &mut Vec<Change>,
-        timeout: Duration,
-        cancel: &CancelToken,
-    ) -> io::Result<PollOutcome> {
-        self.inner.poll(cursor, out, timeout, cancel)
-    }
-    fn scan_folder(
-        &mut self,
-        path: &[u16],
-        id: FileId,
-        sink: &mut dyn EntrySink,
-        cancel: &CancelToken,
-    ) -> io::Result<()> {
-        let options = WalkOptions { exclusions: &self.exclusions, ..Default::default() };
-        fs::walk_folder(self.inner.info(), path, id, &options, sink, cancel).map(|_| ())
-    }
-}
-
 /// The best provider for a volume: the journal where NTFS has one, otherwise a folder watcher.
 pub fn provider(info: VolumeInfo, exclusions: Exclusions) -> Box<dyn Provider> {
     if info.is_drive() && !info.network && info.file_system.eq_ignore_ascii_case("NTFS") {
         let usable = Journal::open(&info.root).and_then(|j| j.head().map(|_| j));
         if let Ok(journal) = usable {
             let stream = JournalStream { root: info.root.clone(), journal: Some(journal) };
-            return Box::new(NtfsProvider {
-                inner: Composite::with_stream(info, exclusions.clone(), stream),
-                exclusions,
-            });
+            return Box::new(Composite::with_stream(info, exclusions, stream));
         }
     }
     Box::new(WalkProvider::new(info, exclusions))

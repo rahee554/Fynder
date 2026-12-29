@@ -213,13 +213,15 @@ fn search(e: &Engine, q: &Query, opts: &SearchOptions, cancel: &CancelToken) -> 
 
 fn cases(e: &Engine, o: &Options) -> Result<Value, String> {
     let newest = || SearchOptions { sort: SortKey::Modified, descending: true, ..Default::default() };
-    let rows: [(&str, &str, SearchOptions); 13] = [
+    let rows: [(&str, &str, SearchOptions); 14] = [
         ("one letter", "e", Default::default()),
         ("two letters", "re", Default::default()),
         ("common word", "report", Default::default()),
         ("rare word", "zephyr", Default::default()),
         ("two terms", "report budget", Default::default()),
         ("extension filter", "ext:pdf", Default::default()),
+        // Also finds the files in folders with that name.
+        ("word and extension", "report *.pdf", Default::default()),
         ("folder scope", r"C:\Projects\ parser", Default::default()),
         ("drive scope (2 volumes)", "D: report", Default::default()),
         ("no match, rare letters", "qzxvkj", Default::default()),

@@ -40,8 +40,16 @@ What the code does, with the file that does it (written at 96756b7, evidence fro
 - Focus and caret: `GetGUIThreadInfo` and window class names (`explorer/focus.rs`). The code states it uses no COM and no UI Automation for focus.
 - Type-to-search is started only when a file list, the desktop or a standard file dialog has focus (DECISIONS, `input/hook.rs`, `input/state.rs`). Text typed elsewhere is not read into a buffer. The key that starts the search is swallowed; other keys are not.
 - Standard dialogs are found by their window class (`#32770`) and read through their controls (`explorer/dialogs.rs`, `is_file_dialog`).
-- Quick Switch (Ctrl+G) is registered only while a file dialog is in front (`app/src/app.rs`). It navigates the dialog to the Explorer folder (`navigate_dialog`) and can select a file name (`pick_file`). Fynder never presses Open or Save. Live tested in new, old and save dialogs; dialogs with an old template are left alone.
+- Quick Switch (Ctrl+G) is registered only while a file dialog is in front (`app/src/app.rs`). It navigates the dialog to the Explorer folder (`navigate_dialog`).
+- A chosen file (`pick_file`): the dialog goes to its folder, the name is put in the name field and the file is marked in the list through UI Automation (`explorer/pick.rs`). A file that the dialog does not list stays in the field. A file is marked only if it is certain which one it is: the list must be that of the new folder, and no other file there may be shown under the same name (`Report.pdf` and `Report.docx` when extensions are hidden). It ends as soon as the user types in the name field. Fynder never presses Open or Save.
+- Ctrl held and the same Shift tapped twice (`input/state.rs`, `CtrlDoubleShift`; `hotkeys.folder_menu`) opens the menu of the folder in front, in Explorer or on the desktop. Not Ctrl+Shift+Right, because Explorer selects with it.
+- Dragging: a small label below the pointer says what the drop will do (`shell/drag_label.rs`); `general.dragging` sets the default, the right button lets Windows ask.
+-  Live tested in new, old and save dialogs; dialogs with an old template are left alone.
 - Compatibility matrix for custom dialogs and elevated Explorer windows: not written.
+
+## Frame of the big windows
+- Deep search and settings have no Windows title bar (`input/frame.rs`): the client area covers it, the window draws the three buttons, and `WM_NCHITTEST` reports caption, buttons and top edge, so Windows still does moving, sizing, double click, the window menu and snap layouts. Maximized, one row of pixels stays free at an edge with a taskbar that hides itself, or it could not come back.
+- Liquid Glass there uses the DWM backdrop (`DWMWA_SYSTEMBACKDROP_TYPE`, Windows 11 22H2 or newer; `frame::dress`). Where that call fails there is no glass. The launcher and the Explorer bar use a captured picture (`input/glass.rs`).
 
 ## Actions and shell
 - Open and run: `ShellExecuteExW` (`shell/actions.rs`). Paths and verbs are passed as typed arguments.

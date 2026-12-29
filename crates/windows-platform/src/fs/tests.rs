@@ -169,9 +169,12 @@ struct Got {
 }
 
 #[derive(Default)]
-struct Collect(Vec<Got>);
+struct Collect(Vec<Got>, Vec<FileId>);
 
 impl EntrySink for Collect {
+    fn unread(&mut self, folder: FileId) {
+        self.1.push(folder);
+    }
     fn push(&mut self, e: RawEntry<'_>) {
         self.0.push(Got {
             id: e.id,
@@ -1000,6 +1003,32 @@ fn a_scan_cancelled_while_waiting_has_not_started() {
     let path: Vec<u16> = wide(&format!(r"{}\x", provider.info().root));
     t.file(r"x\f");
     provider.scan_folder(&path, 1, &mut Collect::default(), &CancelToken::never()).unwrap();
+}
+
+/// What the index has in a folder that nobody may look into must not go when the folder above is read again.
+#[test]
+fn a_folder_that_can_not_be_read_is_named() {
+    let t = Temp::new("shut");
+    t.file(r"x\open\a");
+    t.file(r"x\shut\b");
+    let mut provider = on_disk(&t, |_| None, || Ok(()));
+    let root = provider.info().root.clone();
+    let shut = format!(r"{root}\x\shut");
+    let access = |change: &[&str]| {
+        let out = std::process::Command::new("icacls").arg(&shut).args(change).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    access(&["/deny", "*S-1-1-0:(RD)"]);
+    let mut got = Collect::default();
+    let path: Vec<u16> = wide(&format!(r"{root}\x"));
+    let read = provider.scan_folder(&path, 1, &mut got, &CancelToken::never());
+    access(&["/remove:d", "*S-1-1-0"]);
+    read.unwrap();
+    let names: Vec<String> = got.paths(1).into_keys().collect();
+    assert_eq!(names, ["open", r"open\a", "shut"]);
+    assert_eq!(got.1, [got.paths(1)["shut"].id]);
+    let gone: Vec<u16> = wide(&format!(r"{root}\not there"));
+    assert!(provider.scan_folder(&gone, 1, &mut Collect::default(), &CancelToken::never()).is_err());
 }
 
 #[test]

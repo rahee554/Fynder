@@ -33,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::hook::{self, HookState, Outbox};
-use super::state::{DoubleCtrl, TypeCapture, MAX_TAP_MS};
+use super::state::{CtrlDoubleShift, DoubleCtrl, TypeCapture, MAX_TAP_MS};
 use super::tray::{self, Messages, Tray, TrayStatus};
 use super::{instance, window, HotkeySpec, InputConfig};
 use crate::events::{PlatformEvent, TrayCommand};
@@ -42,6 +42,7 @@ const WM_APP_COMMAND: u32 = WM_APP + 1;
 pub(super) const WM_APP_DOUBLE_CTRL: u32 = WM_APP + 2;
 pub(super) const WM_APP_WATCH_MOUSE: u32 = WM_APP + 3;
 const WM_APP_TRAY: u32 = WM_APP + 4;
+pub(super) const WM_APP_FOLDER_MENU: u32 = WM_APP + 5;
 
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
@@ -241,6 +242,7 @@ fn run(
     hook::STATE.with(|s| {
         *s.borrow_mut() = Some(HookState {
             double: DoubleCtrl::new(config.double_ctrl_gap_ms),
+            folder: CtrlDoubleShift::new(config.double_ctrl_gap_ms),
             capture: TypeCapture::default(),
             config: config.clone(),
             out: out.clone(),
@@ -354,9 +356,10 @@ fn create_window() -> Result<(HWND, Vec<u16>, HINSTANCE)> {
 }
 
 /// Installs, replaces or removes the keyboard hook to match the configuration. It is not installed
-/// at all while both features that need it are off.
+/// at all while the features that need it are off.
 fn sync_keyboard_hook(reinstall: bool) -> Result<()> {
-    let wanted = hook::with_state(|s| s.config.double_ctrl || s.config.type_to_search);
+    let wanted =
+        hook::with_state(|s| s.config.double_ctrl || s.config.folder_menu || s.config.type_to_search);
     let Some(wanted) = wanted else {
         return Ok(());
     };
@@ -455,6 +458,7 @@ fn run_commands(window: HWND) {
                 let visible = config.tray_visible;
                 hook::with_state(|s| {
                     s.double = DoubleCtrl::new(config.double_ctrl_gap_ms);
+                    s.folder = CtrlDoubleShift::new(config.double_ctrl_gap_ms);
                     if !config.type_to_search {
                         s.capture.reset();
                     }
@@ -504,12 +508,13 @@ fn emit(event: PlatformEvent) {
     });
 }
 
-fn double_ctrl() {
+/// Double Ctrl, or the keys of the folder menu.
+fn taps(event: PlatformEvent) {
     let excluded = hook::with_state(|s| s.config.excluded_apps.clone()).unwrap_or_default();
     // SAFETY: no preconditions.
     let foreground = unsafe { GetForegroundWindow() };
     if !window::is_fullscreen_foreground() && !hook::is_excluded(foreground, &excluded) {
-        emit(PlatformEvent::DoubleCtrl);
+        emit(event);
     }
 }
 
@@ -520,7 +525,7 @@ fn watch_mouse(window: HWND) {
             s.mouse = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(hook::mouse_proc), None, 0) }.ok();
         }
     });
-    // The longest a sequence can go without another Ctrl event, which would restart this timer.
+    // The longest a sequence can go without another Ctrl or Shift event, which would restart this timer.
     let gap = hook::with_state(|s| s.double.gap_ms).unwrap_or(0);
     // SAFETY: our window.
     unsafe { SetTimer(Some(window), TIMER_MOUSE, gap.saturating_add(MAX_TAP_MS + 50), None) };
@@ -530,7 +535,10 @@ fn unwatch_mouse(window: HWND) {
     // SAFETY: our window.
     let _ = unsafe { KillTimer(Some(window), TIMER_MOUSE) };
     // Whatever was half done is too old now.
-    hook::with_state(|s| s.double.cancel());
+    hook::with_state(|s| {
+        s.double.cancel();
+        s.folder.expire();
+    });
     if let Some(Some(mouse)) = with_service(|s| s.mouse.take()) {
         // SAFETY: installed by us, removed once.
         let _ = unsafe { UnhookWindowsHookEx(mouse) };
@@ -592,6 +600,7 @@ unsafe extern "system" fn foreground_proc(
             s.capture.foreground_changed(current);
         }
         s.double.cancel();
+        s.folder.expire();
         s.host = None;
     });
     check_hook_health(REINSTALL_PAUSE_MS);
@@ -606,7 +615,8 @@ unsafe extern "system" fn foreground_proc(
 unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match message {
         WM_APP_COMMAND => run_commands(window),
-        WM_APP_DOUBLE_CTRL => double_ctrl(),
+        WM_APP_DOUBLE_CTRL => taps(PlatformEvent::DoubleCtrl),
+        WM_APP_FOLDER_MENU => taps(PlatformEvent::FolderMenu),
         WM_APP_WATCH_MOUSE => watch_mouse(window),
         WM_APP_TRAY => tray_message(window, wparam, lparam),
         WM_HOTKEY => {
@@ -636,6 +646,7 @@ unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM
         WM_WTSSESSION_CHANGE if wparam.0 == WTS_SESSION_UNLOCK_EVENT => {
             hook::with_state(|s| {
                 s.double.reset();
+                s.folder.cancel();
                 s.capture.reset();
                 s.host = None;
             });
@@ -750,7 +761,8 @@ mod tests {
 
     /// Manual, on a desktop you may type on:
     /// `cargo test -p windows-platform -- --ignored --nocapture manual_input`
-    /// For 60 s: tap Ctrl twice (prints DoubleCtrl; not after Ctrl+C, Ctrl+click or AltGr); type in
+    /// For 60 s: tap Ctrl twice (prints DoubleCtrl; not after Ctrl+C, Ctrl+click or AltGr); hold Ctrl
+    /// and tap Shift twice (FolderMenu; not after Ctrl+Shift+T or Ctrl+Shift+Arrow); type in
     /// an Explorer file list (TypeStart, then TypeMore; the list must not react, and after 1.5 s
     /// keys go to Explorer again; needs SF-10); press Ctrl+Alt+F12 (Hotkey(7)); use the tray icon
     /// and its menu; restart Explorer (icon returns); open a Save dialog (FileDialogOpened);

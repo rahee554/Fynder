@@ -1,6 +1,7 @@
 # Development and release scripts
 - `env.ps1`, `env.sh`: point cargo at the shared Rust root of this machine, if there is one. Load with `. scripts\env.ps1` or `. scripts/env.sh [lane]`.
 - `package.ps1`: release build, portable zip and installer. See [docs/PACKAGING.md](../docs/PACKAGING.md).
+- `debug.ps1`: builds Fynder and runs it in place of the installed one, with its index and settings. `-Release` for a fast build.
 - `screenshots.ps1`: pictures for the README and the website, from sample files. See [CONTRIBUTING.md](../CONTRIBUTING.md).
 - `licenses.py`: writes `THIRD-PARTY-LICENSES.txt`.
 - `test-installer.ps1`: installs, upgrades and uninstalls Fynder. For a throwaway machine.

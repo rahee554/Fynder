@@ -3,7 +3,7 @@ use std::io;
 use std::time::Duration;
 
 use index_engine::provider::{
-    Change, Cursor, EntrySink, Exclusions, PollOutcome, Provider, ScanOutcome, VolumeInfo,
+    Change, Cursor, EntrySink, Exclusions, FileId, PollOutcome, Provider, ScanOutcome, VolumeInfo,
 };
 use search_core::CancelToken;
 
@@ -93,6 +93,21 @@ impl<S: ChangeStream> Provider for Composite<S> {
     ) -> io::Result<PollOutcome> {
         crate::ntfs::refuse_raised()?;
         self.stream.poll(cursor, out, timeout, cancel)
+    }
+
+    /// Does not wait for the disk: it is for a change that is happening, or that the user asked for.
+    fn scan_folder(
+        &mut self,
+        path: &[u16],
+        id: FileId,
+        sink: &mut dyn EntrySink,
+        cancel: &CancelToken,
+    ) -> io::Result<()> {
+        let options = WalkOptions { exclusions: &self.exclusions, ..Default::default() };
+        match walk::walk_folder(&self.info, path, id, &options, sink, cancel)?.complete {
+            true => Ok(()),
+            false => Err(io::ErrorKind::Interrupted.into()),
+        }
     }
 }
 

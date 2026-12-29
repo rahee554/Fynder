@@ -1,5 +1,6 @@
 //! What deep search and the small windows do alike with several items: copying and moving to a folder,
 //! tags, and dragging into another program.
+use launcher_core::settings::Dragging;
 use search_core::text;
 use search_core::usage::tag_name;
 use slint::{Timer, TimerMode};
@@ -11,7 +12,7 @@ use std::time::Duration;
 use windows_platform::events::RawHwnd;
 use windows_platform::shell::actions::{execute, Action, ActionError, Outcome, Target};
 use windows_platform::shell::batch::{self, Change};
-use windows_platform::shell::drag;
+use windows_platform::shell::drag::{self, Button, Drop};
 
 use crate::app::{on_ui, App};
 use crate::core::Core;
@@ -297,11 +298,11 @@ thread_local! {
 static DRAG: AtomicU64 = AtomicU64::new(0);
 
 /// A new drag. Its number is out of date once the button is let go: a later press is another one.
-fn watch_button() -> u64 {
+fn watch_button(button: Button) -> u64 {
     let drag = DRAG.fetch_add(1, Relaxed) + 1;
     HELD.with(|held| {
-        held.start(TimerMode::Repeated, Duration::from_millis(15), || {
-            if !drag::button_down() {
+        held.start(TimerMode::Repeated, Duration::from_millis(15), move || {
+            if !drag::button_down(button) {
                 DRAG.fetch_add(1, Relaxed);
                 HELD.with(Timer::stop);
             }
@@ -312,27 +313,34 @@ fn watch_button() -> u64 {
 
 /// Dragged from the window `owner`. The items are looked up in the background, because a drive can be
 /// slow; then the drag begins if the button is still down. `before` runs on the thread of the windows
-/// right before it, `after` with whether the items were dropped somewhere else.
+/// right before it, `after` with whether the items were dropped somewhere else. With the right button
+/// Windows asks what to do where they are dropped.
 pub fn drag_out(
     core: &Arc<Core>,
     items: Vec<Item>,
     owner: RawHwnd,
     hide: bool,
+    button: Button,
     before: impl Fn(&App) + Send + 'static,
     after: impl Fn(&App, bool) + Send + 'static,
 ) {
     let paths: Vec<PathBuf> = items.iter().filter_map(|i| i.path().cloned()).take(DRAG_MAX).collect();
     let job = core.clone();
-    let number = watch_button();
+    let number = watch_button(button);
+    let drop = match core.settings().general.dragging {
+        Dragging::Windows => Drop::Windows,
+        Dragging::Copy => Drop::Copy,
+        Dragging::Move => Drop::Move,
+    };
     core.run("drag", move || {
         let Some(files) = drag::prepare(&paths) else { return };
         on_ui(move |app| {
-            if DRAG.load(Relaxed) != number || !drag::button_down() {
+            if DRAG.load(Relaxed) != number || !drag::button_down(button) {
                 return;
             }
             HELD.with(Timer::stop);
             before(app);
-            let dropped = drag::run(&files, owner, hide).unwrap_or_else(|e| {
+            let dropped = drag::run(&files, owner, hide, button, drop).unwrap_or_else(|e| {
                 job.tell("Dragging did not work", &e.message());
                 false
             });

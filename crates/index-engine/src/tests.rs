@@ -1,7 +1,7 @@
 //! The engine against a naive reference model, plus end-to-end runs with a scripted provider.
 use crate::base::{self, Meta};
 use crate::builder::Collector;
-use crate::engine::{Engine, ScopeStatus, VolumeState};
+use crate::engine::{Engine, Missing, ScopeStatus, VolumeState};
 use crate::persist::Store;
 use crate::provider::*;
 use crate::rescan::{Compare, Scanned};
@@ -269,6 +269,20 @@ fn check(st: &State, m: &Model, r: &mut Rng) {
     assert_eq!(run("report main", vec![0]), both);
     // Filters.
     let ext = |n: &str, e: &str| n.ends_with(&format!(".{e}"));
+    // With a kind of file the words may all be in the folders above.
+    for words in ["report", "report main"] {
+        let want = model(&|id, n| {
+            let path = m.path(id).to_lowercase();
+            let hit = |w: &str| path.split('\\').any(|c| c.contains(w));
+            !m.0[&id].2 && ext(n, "rs") && words.split(' ').all(hit)
+        });
+        assert_eq!(run(&format!("{words} *.rs"), vec![0]), want, "{words}");
+        // `ext:` only narrows: at least one word is in the name.
+        let named = |id: &u64| words.split(' ').any(|w| m.0[id].1.to_lowercase().contains(w));
+        let only: BTreeSet<String> =
+            m.0.keys().filter(|id| named(id)).map(|&id| m.path(id)).filter(|p| want.contains(p)).collect();
+        assert_eq!(run(&format!("{words} ext:rs"), vec![0]), only, "{words}");
+    }
     assert_eq!(run("ext:pdf;rs", vec![0]), model(&|id, n| !m.0[&id].2 && (ext(n, "pdf") || ext(n, "rs"))));
     assert_eq!(run("ext:tar.gz", vec![0]), model(&|id, n| !m.0[&id].2 && ext(n, "tar.gz")));
     assert_eq!(
@@ -329,6 +343,39 @@ fn random_changes_match_the_reference_model() {
             }
         }
     }
+}
+
+#[test]
+fn a_folder_word_finds_what_is_in_it() {
+    let dir = TempDir::new();
+    let st = build(
+        &dir,
+        1,
+        collect([
+            entry(10, ROOT, "lms-inspitech", true),
+            entry(11, 10, "public", true),
+            entry(12, 11, "css", true),
+            entry(13, 12, "app.css", false),
+            entry(14, 11, "lesson 1.mp4", false),
+            entry(15, 10, "notes.txt", false),
+            entry(20, ROOT, "other", true),
+            entry(21, 20, "app.css", false),
+            entry(22, 20, "lms intro.mp4", false),
+            entry(23, 20, "holiday.mp4", false),
+        ]),
+        &Rules::default(),
+    );
+    let list = |text: &str| find(&st, text, vec![0], &all()).0;
+    let css = r"\lms-inspitech\public\css\app.css";
+    assert_eq!(list("lms app.css"), [css]);
+    assert_eq!(list(r"lms\app.css"), [css]);
+    let (named, inside) = (r"\other\lms intro.mp4", r"\lms-inspitech\public\lesson 1.mp4");
+    assert_eq!(list("lms video:"), [named, inside], "a name with the word goes first");
+    assert_eq!(list(r"lms\ video:"), [inside], "only what is in the folder");
+    assert_eq!(list("lms public video:"), [inside]);
+    assert_eq!(list("lms *.mp4"), [named, inside]);
+    assert_eq!(list("lms ext:mp4"), [named], "`ext:` looks at the name only");
+    assert_eq!(list("lms"), [r"\lms-inspitech", named], "without a kind the folder itself is enough");
 }
 
 #[test]
@@ -528,6 +575,8 @@ struct Script {
     /// The next poll returns at once: with an error, or with nothing.
     error: bool,
     nothing: bool,
+    /// What listing a folder finds, by the end of its path.
+    listing: Option<(&'static str, Vec<OwnedEntry>)>,
 }
 
 struct Fake {
@@ -611,6 +660,13 @@ impl Provider for Fake {
             return Ok(());
         }
         let path = String::from_utf16_lossy(path);
+        if let Some((_, found)) = self.script.lock().listing.as_ref().filter(|(at, _)| path.ends_with(at)) {
+            found.iter().for_each(|e| push(sink, e));
+            return Ok(());
+        }
+        if path.ends_with("gone") {
+            return Err(io::ErrorKind::NotFound.into());
+        }
         if path.ends_with("moved-in") || path.ends_with("reopened") {
             push(sink, &entry(901, id, "came-along.txt", false));
         }
@@ -924,6 +980,84 @@ fn one_volume(dir: &TempDir, journal: bool) -> (Engine, u16, Shared) {
     let slot = add(&e, "E:", 1, &s, journal);
     wait("ready", || ready(&e, slot));
     (e, slot, s)
+}
+
+#[test]
+fn it_is_known_why_something_is_missing() {
+    let dir = TempDir::new();
+    let s = script([
+        entry(10, ROOT, "docs", true),
+        entry(11, 10, "alpha.txt", false),
+        entry(12, 10, "node_modules", true),
+        entry(13, 12, "left.js", false),
+        entry(14, 10, "Old", true),
+        entry(15, 14, "x.txt", false),
+    ]);
+    let e = engine(&dir);
+    e.configure(|c| {
+        c.exclusions.smart = true;
+        c.exclusions.names.push("old".into());
+        c.exclusions.paths.push(r"E:\docs\Secret".into());
+    });
+    let slot = add(&e, "E:", 1, &s, true);
+    wait("ready", || ready(&e, slot));
+    assert_eq!(e.missing(r"E:\docs\alpha.txt"), None);
+    assert_eq!(e.missing(r"Q:\docs"), Some(Missing::Drive));
+    assert_eq!(e.missing(r"e:\Docs\Old\x.txt"), Some(Missing::LeftOut(r"e:\Docs\Old".into())));
+    assert_eq!(e.missing(r"E:\docs\Secret\a\b"), Some(Missing::LeftOut(r"E:\docs\Secret".into())));
+    let closed = r"E:\docs\node_modules";
+    assert_eq!(e.missing(r"E:\docs\node_modules\left.js"), Some(Missing::Closed(closed.into())));
+    assert_eq!(e.missing(r"E:\docs\new\file.txt"), Some(Missing::Unread));
+}
+
+#[test]
+fn a_folder_is_read_again() {
+    let dir = TempDir::new();
+    let s = script([
+        entry(10, ROOT, "docs", true),
+        entry(11, 10, "alpha.txt", false),
+        entry(12, 10, "sub", true),
+        entry(13, 12, "beta.txt", false),
+        entry(14, 10, "locked", true),
+        entry(15, 14, "gamma.txt", false),
+        entry(20, ROOT, "gone", true),
+        entry(21, 20, "delta.txt", false),
+    ]);
+    let e = engine(&dir);
+    let slot = add(&e, "E:", 1, &s, true);
+    wait("ready", || ready(&e, slot));
+    let mut locked = entry(14, 10, "locked", true);
+    locked.flags |= flags::UNLISTED;
+    // Behind the back of the index: one file went, one came, one was moved up.
+    let now = vec![
+        entry(12, 10, "sub", true),
+        entry(16, 12, "epsilon.txt", false),
+        entry(13, 10, "beta.txt", false),
+        locked,
+    ];
+    s.lock().listing = Some(("docs", now));
+    assert!(e.reread(r"E:\docs") && !e.reread(r"Q:\docs"));
+    wait("read", || hits(&e, "epsilon") == [r"E:\docs\sub\epsilon.txt"]);
+    assert!(hits(&e, "alpha").is_empty());
+    assert_eq!(hits(&e, "beta"), [r"E:\docs\beta.txt"]);
+    assert_eq!(hits(&e, "gamma"), [r"E:\docs\locked\gamma.txt"], "nobody could look into it");
+    assert_eq!(scans(&s), 1);
+    // A folder that is not there now: a drive that sleeps must not empty the index.
+    s.lock().listing = Some(("docs", vec![entry(12, 10, "sub", true)]));
+    assert!(e.reread(r"E:\docs") && e.reread(r"E:\gone") && e.reread(r"E:\docs"));
+    wait("both", || hits(&e, "beta").is_empty() && hits(&e, "epsilon").is_empty());
+    assert_eq!(hits(&e, "delta"), [r"E:\gone\delta.txt"]);
+    // Asked for while another one is read: both are done.
+    s.lock().listing = Some(("docs", vec![entry(17, 10, "zeta.txt", false)]));
+    s.lock().slow_folder = true;
+    assert!(e.reread(r"E:\docs"));
+    wait("reading", || s.lock().reading);
+    assert!(e.reread(r"E:\gone"));
+    s.lock().slow_folder = false;
+    wait("the first one", || hits(&e, "zeta") == [r"E:\docs\zeta.txt"]);
+    // The root is the whole drive.
+    assert!(e.reread(r"E:\"));
+    wait("compared", || scans(&s) == 2 && !hits(&e, "alpha").is_empty());
 }
 
 fn scans(s: &Shared) -> u32 {

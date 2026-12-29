@@ -16,7 +16,7 @@ A quiet Windows 11 tool: Segoe UI, cool neutral surfaces. Regions are told apart
 
 Nothing speaks up without a reason: hints for Ctrl keys, in the rows and in the footer, appear only while Ctrl is held, in the first frame and without a delay (AltGr shows nothing), the footer otherwise has two hints, the status dot appears only for work in progress and problems, and the Explorer bar has a status strip only when there is something to say.
 
-No animation at all, no translucency, no shadow drawn by us. Shadow and outer rounding come from DWM. On Windows 10 set `square-border`.
+No animation at all and no shadow drawn by us; translucency only with the Liquid Glass theme. Shadow and outer rounding come from DWM. On Windows 10 set `square-border`.
 
 ## Renderer rules (Slint 1.19 software renderer)
 - No rotation or scale transforms, no inset shadows. Rounded clips, paths, gradients and box shadows work.
@@ -133,7 +133,18 @@ A compact choice in the query row, left of the three buttons: **Any time**, **La
 - **Bring files here** (folder action): deep search with a "Bring to NAME" choice in the query row, the name of the folder as text, and "Move to NAME" (Alt+M) as the main button. Esc or the choice ends it.
 
 ### Liquid Glass (SF-40)
-A fourth theme, never the default. `windows-platform/src/input/glass.rs` takes the part of the screen behind the window just before it shows (the window is left out of the picture), makes it small, blurs it and tints it so that text keeps 4.5:1; `GlassSheet` draws it and `GlassRim` the light edge. The picture is a still one, only in memory, and is dropped when the window hides. It costs 20 to 50 ms at opening. Settings and deep search get a plain gradient. A contrast theme of Windows wins.
+A fourth theme, never the default. `windows-platform/src/input/glass.rs` takes the part of the screen behind the window just before it shows (the window is left out of the picture), makes it small, blurs it and tints it so that text keeps 4.5:1; `GlassSheet` draws it and `GlassRim` the light edge. The picture is a still one, only in memory, and is dropped when the window hides. It costs 20 to 50 ms at opening. Settings and deep search use the live backdrop of Windows instead (22H2 or newer, `input/frame.rs`, `app/src/framed.rs`), so no picture is taken for them. A contrast theme of Windows wins.
+
+### Folder, tidying up, chart and baskets
+- **Big windows:** deep search and settings draw their own caption with minimize, maximize and close (`components/caption.slint`, 32 px high); Windows keeps moving, sizing and snap (WINDOWS.md).
+- **This folder** (bar, or launcher over a folder; not file dialogs or This PC): arrow up on the first row puts the open folder above the results with the badge "This folder", or up to three actions that fit the typed words (`app/src/here.rs`). A hint beside the field names the best one. Arrow down or Esc brings the results back. Ctrl held and Shift twice opens its action menu; switch on the General page.
+- **Tidy up** (Alt+O): duplicate files, empty folders, large files, not changed for two years. Duplicates stay in their groups; Alt+A ticks all but one; Delete goes to the Recycle Bin.
+- **What is in here** (Alt+I, and in the actions of a folder or drive): a pane with bars by file extension and by folder; a click narrows the search.
+- **Bring to one folder** (Alt+F): the "Bring files here" mode, started from a search.
+- **Baskets:** the one without a name plus up to 20 named ones; Ctrl+Shift+B or the arrow beside "Basket" lists them.
+- **Missing file:** the empty list explains why a typed path is not found, with a button.
+- **Counts** on the filter buttons. **Hidden rows** are paler with a small crossed-out eye.
+- **Action menu:** Settings > Appearance chooses and orders its entries. **Dragging:** As Windows, Copy or Move, on the same page.
 
 ### Update message
 A small window in the bottom right corner of the screen with the mouse (`update-message.slint`), always on top, never activated, not in the taskbar. It stays until a button is pressed. When it is shown is in [UPDATE.md](UPDATE.md).
@@ -169,6 +180,13 @@ Focus stays in the text field. Keys go through its `key-pressed`, so typing, IME
 | Alt+G | | list of tags |
 | Alt+B | | into the basket or out of it |
 | Alt+E | | export |
+| Arrow up on the first row | the folder you are in | |
+| Ctrl held, Shift twice | menu of the open folder (also from Explorer) | |
+| Alt+O, Alt+A | | tidy up, tick all but one |
+| Alt+I | | what is in here |
+| Alt+F | | bring to one folder |
+| Ctrl+Shift+B | | list of baskets |
+| F5 | | read the folder again |
 | Ctrl+click, Shift+click | tick, tick up to there | the same |
 | PgUp, PgDn | one page | one page |
 | Enter, Ctrl+Enter, Shift+Enter | `activate` with modifiers | the same, for the whole selection |

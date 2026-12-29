@@ -39,6 +39,9 @@ pub struct Filters {
     pub dirs: Option<bool>,
     /// Folded extensions without the dot; ORed. Compound ones (`tar.gz`) are allowed.
     pub exts: Vec<String>,
+    /// The type came from `video:` or `*.pdf`, not `ext:`: the words may also be only in the names of
+    /// the folders above.
+    pub inside: bool,
     pub not_exts: Vec<String>,
     /// Inclusive byte range.
     pub size: Option<(u64, u64)>,

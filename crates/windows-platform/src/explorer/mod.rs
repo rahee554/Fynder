@@ -26,6 +26,7 @@
 pub mod dialogs;
 pub mod focus;
 pub mod paths;
+mod pick;
 mod service;
 pub mod shell_windows;
 mod window;

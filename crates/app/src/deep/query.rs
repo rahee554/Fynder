@@ -1,20 +1,22 @@
 //! The deep search query: filter chips, saved searches and the worker thread that runs the query.
 //! The newest request wins and cancels the one before.
-use index_engine::{Hidden, Ranked, SortKey};
+use index_engine::{Hidden, Ranked, SearchOptions, SortKey};
+use launcher_core::settings::Settings;
 use parking_lot::{Condvar, Mutex};
 use search_core::cancel::CancelSource;
 use search_core::parser::{parse, CustomFilter};
 use search_core::query::{Query, Term};
 use search_core::{flags, kinds, text, CancelToken, StableId};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::selection::{locate, Mark};
+use super::tidy::{self, Found};
 use crate::core::Core;
 use crate::format;
-use crate::search::{apply_scope, nothing, options, parse_context, sentence, with_hidden, Message};
+use crate::search::{apply_scope, nothing, options, parse_context, sentence, with_hidden, Fix, Message};
 
 /// Rows that are searched by id for a remembered row whose record changed.
 const LOOK_DEEP: usize = 50_000;
@@ -25,6 +27,8 @@ const GATHER_MAX: usize = 20_000;
 /// "Any time".
 const AGES: [Option<i64>; 5] = [None, Some(DAY), Some(7 * DAY), Some(30 * DAY), Some(365 * DAY)];
 const DAY: i64 = 86_400;
+/// Results that a search for a number keeps. The number itself is not limited by it.
+const COUNT_KEEP: usize = 1_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Chip {
@@ -67,6 +71,7 @@ fn chip_text(chip: &str) -> String {
 
 /// Narrows the typed query by the chip: both have to hold. False: nothing can match both.
 pub fn combine(query: &mut Query, chip: Query) -> bool {
+    // `inside` stays as typed: a chip narrows the list and must not bring more into it.
     let (q, c) = (&mut query.filters, chip.filters);
     if q.dirs.is_some() && c.dirs.is_some() && q.dirs != c.dirs {
         return false;
@@ -181,6 +186,8 @@ pub struct Request {
     pub scope: Option<String>,
     /// Filter keyword of the active chip.
     pub chip: Option<String>,
+    /// The filter keywords of all chips, for the numbers on them; `None` where there is no number.
+    pub chips: Vec<Option<String>>,
     /// The tag chosen under "Tags".
     pub tag: Option<String>,
     /// Only what is in the basket.
@@ -189,6 +196,8 @@ pub struct Request {
     pub hidden: bool,
     /// Files are brought to this folder: what is in it already is left out.
     pub gather: Option<String>,
+    /// Only these: duplicates or empty folders that were found.
+    pub found: Option<Arc<Found>>,
     /// The choice of "Modified", 0 for any time.
     pub age: usize,
     pub sort: SortKey,
@@ -209,6 +218,22 @@ pub struct Answer {
     /// Hidden items match as well and are not in the list.
     pub has_hidden: bool,
     pub kept: Option<Kept>,
+    /// See `tidy::Shown`.
+    pub firsts: HashMap<usize, (usize, u64)>,
+    /// What the hits are taken from, if they are duplicates or empty folders.
+    pub found: Option<Arc<Found>>,
+}
+
+/// How many results each chip has.
+pub struct Counts {
+    pub seq: u64,
+    pub counts: Vec<Option<usize>>,
+    pub elapsed: Duration,
+}
+
+pub enum Reply {
+    Answer(Box<Answer>),
+    Counts(Counts),
 }
 
 #[derive(Default)]
@@ -223,7 +248,7 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn new(core: Arc<Core>, deliver: impl Fn(Answer) + Send + 'static) -> std::io::Result<Worker> {
+    pub fn new(core: Arc<Core>, deliver: impl Fn(Reply) + Send + 'static) -> std::io::Result<Worker> {
         let slot = Arc::new((Mutex::new(Slot::default()), Condvar::new()));
         let inbox = slot.clone();
         std::thread::Builder::new().name("deep queries".into()).spawn(move || loop {
@@ -239,9 +264,16 @@ impl Worker {
                     }
                 }
             };
-            let answer = run(&core, request, &cancel);
+            let answer = run(&core, &request, &cancel);
+            if cancel.is_cancelled() {
+                continue;
+            }
+            let shown = answer.asked.then_some(answer.hits.len());
+            deliver(Reply::Answer(Box::new(answer)));
+            // After the list, so that it does not wait for them.
+            let counts = count(&core, &request, shown, &cancel);
             if !cancel.is_cancelled() {
-                deliver(answer);
+                deliver(Reply::Counts(counts));
             }
         })?;
         Ok(Worker { slot, source: CancelSource::default() })
@@ -276,10 +308,101 @@ fn can_be_brought(path: &str, dir: &str) -> bool {
 }
 
 fn warning(title: String) -> Message {
-    Message { title, detail: String::new(), warning: true }
+    Message { title, warning: true, ..Default::default() }
 }
 
-fn run(core: &Core, request: Request, cancel: &CancelToken) -> Answer {
+/// What the request asks for with the filter `chip`.
+pub struct Question {
+    pub query: Query,
+    /// The chip and the text can both hold.
+    pub possible: bool,
+    /// A time was chosen under "Modified".
+    dated: bool,
+}
+
+pub fn question(request: &Request, chip: Option<&str>, settings: &Settings) -> Result<Question, Message> {
+    let context = parse_context(settings);
+    let read = |text: &str| parse(text, &context).map_err(|e| warning(sentence(&e.0)));
+    let mut query = read(request.text.trim())?;
+    if let Some(scope) = &request.scope {
+        apply_scope(&mut query, scope);
+    }
+    let mut possible = true;
+    if let Some(chip) = chip {
+        possible = combine(&mut query, read(&chip_text(chip))?);
+    }
+    if let Some(tag) = &request.tag {
+        query.filters.tags.get_or_insert_default().push(text::fold(tag));
+    }
+    let dated = limit_age(&mut query, request.age, format::now());
+    Ok(Question { query, possible, dated })
+}
+
+pub fn choices(
+    core: &Core,
+    request: &Request,
+    settings: &Settings,
+    query: &Query,
+    limit: usize,
+) -> SearchOptions {
+    let mut opts = options(core, settings, query, request.text.trim(), limit);
+    if request.basket {
+        let basket = core.basket_ids();
+        opts.only = Some(match opts.only.take() {
+            Some(ids) => {
+                let inside: HashSet<StableId> = basket.into_iter().collect();
+                ids.into_iter().filter(|id| inside.contains(id)).collect()
+            }
+            None => basket,
+        });
+        // Put in on purpose.
+        opts.hidden = Hidden::All;
+    }
+    opts
+}
+
+/// `shown`: the length of the list on screen, which is the number of its own chip.
+fn count(core: &Core, request: &Request, shown: Option<usize>, cancel: &CancelToken) -> Counts {
+    let started = Instant::now();
+    let settings = with_hidden(core.settings(), request.hidden);
+    let mut counts = vec![None; request.chips.len()];
+    let base = question(request, None, &settings).ok().filter(|q| request.basket || !q.query.is_blank());
+    // Not while files are brought to a folder: what is there already would be counted as well.
+    if let Some(shown) =
+        shown.filter(|_| base.is_some() && request.gather.is_none() && request.found.is_none())
+    {
+        for (chip, count) in request.chips.iter().zip(&mut counts) {
+            // The first one is "All", the others without a keyword are saved searches.
+            *count = match chip.as_deref() {
+                chip if chip == request.chip.as_deref() => Some(shown),
+                Some("") => count_of(core, request, None, &settings, cancel),
+                Some(chip) => count_of(core, request, Some(chip), &settings, cancel),
+                None => None,
+            };
+            if cancel.is_cancelled() {
+                break;
+            }
+        }
+    }
+    Counts { seq: request.seq, counts, elapsed: started.elapsed() }
+}
+
+fn count_of(
+    core: &Core,
+    request: &Request,
+    chip: Option<&str>,
+    settings: &Settings,
+    cancel: &CancelToken,
+) -> Option<usize> {
+    let q = question(request, chip, settings).ok()?;
+    if !q.possible {
+        return Some(0);
+    }
+    let opts = choices(core, request, settings, &q.query, COUNT_KEEP);
+    Some(core.engine.search(&q.query, &opts, cancel).total)
+}
+
+fn run(core: &Core, request: &Request, cancel: &CancelToken) -> Answer {
     let started = Instant::now();
     let mut answer = Answer {
         seq: request.seq,
@@ -291,61 +414,43 @@ fn run(core: &Core, request: Request, cancel: &CancelToken) -> Answer {
         elapsed: Duration::ZERO,
         has_hidden: false,
         kept: None,
+        firsts: HashMap::new(),
+        found: request.found.clone(),
     };
     let settings = with_hidden(core.settings(), request.hidden);
-    let context = parse_context(&settings);
     let typed = request.text.trim();
-    let mut query = match parse(typed, &context) {
+    let Question { query, possible, dated } = match question(request, request.chip.as_deref(), &settings) {
         Ok(q) => q,
-        Err(e) => {
-            answer.message = warning(sentence(&e.0));
+        Err(why) => {
+            answer.message = why;
             return answer;
         }
     };
-    if let Some(scope) = &request.scope {
-        apply_scope(&mut query, scope);
-    }
-    let mut possible = true;
-    if let Some(chip) = &request.chip {
-        match parse(&chip_text(chip), &context) {
-            Ok(chip) => possible = combine(&mut query, chip),
-            Err(e) => {
-                answer.message = warning(sentence(&e.0));
-                return answer;
-            }
-        }
-    }
-    if let Some(tag) = &request.tag {
-        query.filters.tags.get_or_insert_default().push(text::fold(tag));
-    }
-    let dated = limit_age(&mut query, request.age, format::now());
     answer.order = order(request.sort, request.descending, &query, dated);
-    if query.is_blank() && !request.basket {
+    if query.is_blank() && !request.basket && request.found.is_none() {
         answer.message = Message {
             title: "Search files and folders".into(),
             detail: "Type part of a name, or choose a filter above.".into(),
-            warning: false,
+            ..Default::default()
         };
         return answer;
     }
     answer.asked = true;
     let mut hits = Vec::new();
     let mut status = Default::default();
-    if possible {
-        let mut opts = options(core, &settings, &query, typed, usize::MAX);
+    if let Some(found) = &request.found {
+        // The groups stay together, whatever the order of the columns.
+        answer.order = (SortKey::Relevance, false);
+        let matching = (!query.is_blank() || request.basket).then(|| {
+            let opts = choices(core, request, &settings, &query, usize::MAX);
+            let hits = if possible { core.engine.search(&query, &opts, cancel).hits } else { Vec::new() };
+            hits.iter().filter_map(|h| core.engine.resolve(h.record)).map(|h| h.id).collect::<HashSet<_>>()
+        });
+        let shown = tidy::rows(core, found, matching.as_ref());
+        (hits, answer.firsts) = (shown.hits, shown.firsts);
+    } else if possible {
+        let mut opts = choices(core, request, &settings, &query, usize::MAX);
         (opts.sort, opts.descending) = answer.order;
-        if request.basket {
-            let basket = core.basket_ids();
-            opts.only = Some(match opts.only.take() {
-                Some(ids) => {
-                    let inside: HashSet<StableId> = basket.into_iter().collect();
-                    ids.into_iter().filter(|id| inside.contains(id)).collect()
-                }
-                None => basket,
-            });
-            // Put in on purpose.
-            opts.hidden = Hidden::All;
-        }
         if request.gather.is_some() && !request.basket {
             // Nothing is moved that the user does not see otherwise.
             opts.hidden = Hidden::None;
@@ -353,7 +458,7 @@ fn run(core: &Core, request: Request, cancel: &CancelToken) -> Answer {
         let found = core.engine.search(&query, &opts, cancel);
         (hits, status, answer.has_hidden) = (found.hits, found.scope, found.has_hidden);
     }
-    if let Some(dir) = &request.gather {
+    if let Some(dir) = request.gather.as_ref().filter(|_| request.found.is_none()) {
         let own = flags::HIDDEN | flags::SYSTEM;
         hits.retain({
             let mut room = GATHER_MAX;
@@ -373,23 +478,43 @@ fn run(core: &Core, request: Request, cancel: &CancelToken) -> Answer {
     if let Some(w) = query.warnings.first() {
         answer.message = warning(sentence(w));
     } else if hits.is_empty() {
-        answer.message = nothing(core, &query, status);
+        answer.message = nothing(core, &query, typed, status);
         if answer.has_hidden && !settings.search.show_hidden {
+            answer.message.fix = Fix::None;
             answer.message.title = "Only hidden items match".into();
             answer.message.detail = "Press Ctrl+H, or click the eye above.".into();
         } else if request.gather.is_some() {
-            answer.message.title = "Nothing to bring here".into();
-            answer.message.detail = "Everything with these words is in the folder already.".into();
+            answer.message = Message {
+                title: "Nothing to bring here".into(),
+                detail: "Everything with these words is in the folder already.".into(),
+                ..Default::default()
+            };
         }
-        if request.basket {
-            answer.message.title = "Nothing in the basket matches".into();
+        if request.found.is_some() {
+            answer.message = Message {
+                title: "Nothing to tidy up here".into(),
+                detail: "Esc goes back to the search.".into(),
+                ..Default::default()
+            };
+        } else if request.basket {
+            answer.message = Message { title: "Nothing in the basket matches".into(), ..Default::default() };
+            let all = question(request, None, &settings).is_ok_and(|q| q.query.is_blank());
+            if all && request.chip.is_none() {
+                answer.message = Message {
+                    title: "What was in the basket is gone".into(),
+                    detail: "It was deleted, or moved to a place that Fynder does not know.".into(),
+                    fix: Fix::Empty,
+                    ..Default::default()
+                };
+                return answer;
+            }
             answer.message.detail = "Ctrl+B shows everything again.".into();
         }
         if dated && answer.message.title == "No matches" {
             answer.message.detail = "Try another time under Modified, or fewer letters.".into();
         }
     }
-    answer.kept = request.keep.map(|keep| {
+    answer.kept = request.keep.as_ref().map(|keep| {
         let id_of = |r| core.engine.resolve(r).map(|h| h.id);
         let found = locate(hits.iter().map(|h| h.record), &keep.marks, id_of, LOOK_DEEP);
         let at = |i: Option<usize>| i.and_then(|i| found.get(i).copied().flatten());
@@ -461,6 +586,8 @@ mod tests {
         assert_eq!(both.terms, q("report").terms);
         assert_eq!(both.filters.exts, q("doc:").filters.exts);
         assert_eq!(joined("*.pdf", "doc:").expect("pdf is a document").filters.exts, ["pdf"]);
+        assert!(!joined("report", "doc:").expect("possible").filters.inside, "a chip only narrows");
+        assert!(joined("report *.pdf", "doc:").expect("possible").filters.inside);
         assert_eq!(joined("*.pdf", "pic:"), None);
         assert_eq!(joined("folder:", "file:"), None);
         assert_eq!(joined("*.txt", "app:"), None);

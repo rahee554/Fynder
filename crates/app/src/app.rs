@@ -7,7 +7,7 @@ use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Global, PhysicalPosition, Timer, TimerMode};
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::Arc;
@@ -98,9 +98,9 @@ pub struct App {
 
 /// Looks of all windows, from the settings and Windows.
 pub struct Look {
-    dark: bool,
+    pub dark: bool,
     /// Liquid Glass. Never with a contrast theme.
-    glass: bool,
+    pub glass: bool,
     accent: slint::Color,
     scale: f32,
     contrast: Option<ContrastColors>,
@@ -158,6 +158,7 @@ pub fn input_config(s: &Settings) -> InputConfig {
     excluded.extend(s.explorer.excluded_apps.iter().cloned());
     InputConfig {
         double_ctrl: s.hotkeys.double_ctrl,
+        folder_menu: s.hotkeys.folder_menu,
         type_to_search: s.explorer.type_to_search,
         desktop: s.explorer.desktop,
         dialogs: s.explorer.dialogs,
@@ -242,9 +243,17 @@ macro_rules! callbacks {
         let call = with.clone();
         w.on_activate_ticked(move |m| call(&|a| a.activate_ticked(&a.$field, m.clone())));
         let call = with.clone();
+        w.on_here_wanted(move || {
+            let shown = Cell::new(false);
+            call(&|a| shown.set(a.show_here(&a.$field)));
+            shown.get()
+        });
+        let call = with.clone();
+        w.on_here_left(move || call(&|a| a.leave_here(&a.$field)));
+        let call = with.clone();
         w.on_prompt_left(move || call(&|a| a.leave_prompt(&a.$field)));
         let call = with.clone();
-        w.on_drag(move |i| call(&|a| a.drag_row(&a.$field, i.max(0) as usize)));
+        w.on_drag(move |i, right| call(&|a| a.drag_row(&a.$field, i.max(0) as usize, right)));
         with
     }};
 }
@@ -356,6 +365,8 @@ impl App {
                 }
             }
             PlatformEvent::DoubleCtrl => {}
+            PlatformEvent::FolderMenu if !busy() => self.folder_menu(),
+            PlatformEvent::FolderMenu => {}
             PlatformEvent::Hotkey(HOTKEY_QUICK_SWITCH) => self.quick_switch(),
             PlatformEvent::Hotkey(_) if busy() => {}
             PlatformEvent::Hotkey(HOTKEY_LAUNCHER) => {
@@ -374,7 +385,7 @@ impl App {
                 });
             }
             PlatformEvent::Hotkey(_) => {}
-            PlatformEvent::TypeStart { text, target } => self.type_start(&text, target),
+            PlatformEvent::TypeStart { text, target } => self.open_bar(&text, target, None),
             PlatformEvent::TypeMore { text } => {
                 let whole = format!("{}{text}", self.bar.window.text());
                 self.bar.window.set_text(&whole, false);
@@ -729,7 +740,7 @@ impl App {
             s.visible = true;
             s.mode = Mode::Search;
             s.scope = scope;
-            s.folder = None;
+            (s.folder, s.folder_known) = (None, false);
             (s.places, s.behind, s.go_there, s.select) = (None, behind, false, None);
             // Only used to learn which folder Explorer shows; other windows give none.
             s.host = Some(TypeTarget { host: TypeHost::Explorer, top: front, list: 0 });
@@ -881,7 +892,8 @@ impl App {
 
     // ---- Explorer bar -------------------------------------------------------------------------
 
-    fn type_start(&self, text: &str, target: TypeTarget) {
+    /// `folder`: the one that `target` shows. Its action menu is open then, and there is no text.
+    pub fn open_bar(&self, text: &str, target: TypeTarget, folder: Option<String>) {
         let o = &self.bar;
         self.dismiss(&self.launcher, false);
         window::remember_foreground();
@@ -890,9 +902,10 @@ impl App {
             s.visible = true;
             s.mode = Mode::Search;
             s.host = Some(target);
-            s.folder = None;
+            s.folder_known = folder.is_some();
+            s.folder = folder.clone();
             s.scope = None;
-            (s.places, s.select) = (None, None);
+            (s.places, s.select, s.here) = (None, None, 0);
             s.items.clear();
         }
         o.redraw(self);
@@ -912,6 +925,15 @@ impl App {
         } else {
             Default::default()
         });
+        if folder.is_some() {
+            // Nothing to search for yet.
+            {
+                let mut s = o.state.borrow_mut();
+                s.shown = s.asked;
+            }
+            self.bar_folder_changed();
+            self.show_here_menu(o);
+        }
         self.place_bar();
         window::set_cloaked(o.hwnd(), false);
         if !window::activate(o.hwnd()) {
@@ -919,7 +941,9 @@ impl App {
             self.blurred(o);
         }
         self.trim.stop();
-        self.ask(o);
+        if folder.is_none() {
+            self.ask(o);
+        }
         // Keys that were typed meanwhile are in the queue. They come before the keys that the
         // window gets on its own from now on.
         if let Some(input) = self.core.input.get() {
@@ -1055,6 +1079,15 @@ impl App {
     /// Everything elsewhere that has the name of this folder, to be moved into it.
     pub fn open_gather(&self, name: &str, folder: PathBuf) {
         self.open_deep_with(&format!("\"{}\"", name.replace('"', "")), None, Vec::new(), Some(folder));
+    }
+
+    /// What this folder or drive is made of.
+    pub fn open_chart(&self, folder: &Path) {
+        let scope = folder.to_string_lossy().trim_end_matches('\\').to_string();
+        self.open_deep_with("", Some(scope), Vec::new(), None);
+        if let Some(w) = self.deep_ui() {
+            w.open_chart();
+        }
     }
 
     /// `ticked`: items that are selected there. `gather`: the folder that files are brought to.

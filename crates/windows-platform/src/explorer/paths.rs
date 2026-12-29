@@ -48,9 +48,20 @@ pub fn in_caption(caption: &str) -> Option<String> {
         .map(normalize)
 }
 
+/// Whether an address band caption without a path names `name`: `Address: Downloads`.
+pub fn names(caption: &str, name: &str) -> bool {
+    caption.strip_suffix(name).is_some_and(|label| label.is_empty() || label.ends_with(": "))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_caption_with_only_a_name() {
+        assert!(names("Address: Downloads", "Downloads") && names("Downloads", "Downloads"));
+        assert!(!names("Address: Old Downloads", "Downloads") && !names("Address: Music", "Downloads"));
+    }
 
     #[test]
     fn normalisation() {

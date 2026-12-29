@@ -1,6 +1,7 @@
 //! State shared by all threads: engine, settings, history, applications and mounted volumes.
 use index_engine::{index_dir, Engine, EngineEvent, VolumeState, VolumeStatus};
 use index_engine::{EngineConfig, Exclusions, VolumeInfo};
+use launcher_core::baskets::Baskets;
 use launcher_core::history::{self, History};
 use launcher_core::settings::{PersonalFolders, Settings, VolumeSetting};
 use launcher_core::visited;
@@ -9,7 +10,7 @@ use parking_lot::{Mutex, RwLock};
 use search_core::matcher::{self, Needle};
 use search_core::usage::UsageEntry;
 use search_core::{pinyin, text, Hit, StableId};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -119,7 +120,9 @@ pub struct Core {
     /// The last copies, moves and new names, for Ctrl+Z. Only as long as Fynder runs.
     pub done: Mutex<Vec<Done>>,
     /// Items collected in several searches. Only as long as Fynder runs.
-    basket: Mutex<Vec<(StableId, PathBuf)>>,
+    baskets: Mutex<Baskets>,
+    baskets_dirty: AtomicBool,
+    baskets_told: AtomicBool,
 }
 
 /// Counts a job of the user for as long as it lives.
@@ -312,6 +315,7 @@ impl Core {
         settings.general.start_with_windows = window::autostart_enabled();
         let (mut history, _) =
             retrying(|| history::load_history(&data.join("history.json"), settings.privacy.history_enabled));
+        let (baskets, _) = retrying(|| Baskets::load(&data.join(BASKETS_FILE)));
         let start_problem = match note {
             LoadNote::Unreadable { .. } => {
                 Some("Another program holds the settings file. Nothing is indexed or saved until Fynder is started again.")
@@ -363,7 +367,9 @@ impl Core {
             stopping: AtomicBool::new(false),
             user_jobs: AtomicUsize::new(0),
             done: Mutex::default(),
-            basket: Mutex::default(),
+            baskets: Mutex::new(baskets),
+            baskets_dirty: AtomicBool::new(false),
+            baskets_told: AtomicBool::new(false),
         }))
     }
 
@@ -1112,59 +1118,55 @@ impl Core {
         true
     }
 
-    // ---- the basket ---------------------------------------------------------------------------
+    // ---- the baskets --------------------------------------------------------------------------
 
+    /// Items in the current basket.
     pub fn basket_len(&self) -> usize {
-        self.basket.lock().len()
+        self.baskets.lock().here().items.len()
+    }
+
+    /// Name and number of items of each basket, and which one is the current one. The first has no name.
+    pub fn baskets(&self) -> (Vec<(String, usize)>, usize) {
+        let all = self.baskets.lock();
+        (all.list().iter().map(|b| (b.name.clone(), b.items.len())).collect(), all.current())
+    }
+
+    pub fn with_baskets<R>(&self, change: impl FnOnce(&mut Baskets) -> R) -> R {
+        let out = change(&mut self.baskets.lock());
+        self.baskets_dirty.store(true, Relaxed);
+        out
     }
 
     /// Adds these, or takes them out if all of them are in it. False: the basket is full.
     pub fn change_basket(&self, items: &[(StableId, PathBuf)]) -> bool {
-        let mut basket = self.basket.lock();
-        let inside: HashSet<StableId> = basket.iter().map(|(id, _)| *id).collect();
-        if items.iter().all(|(id, _)| inside.contains(id)) {
-            let out: HashSet<StableId> = items.iter().map(|(id, _)| *id).collect();
-            basket.retain(|(id, _)| !out.contains(id));
-            return true;
-        }
-        let new: Vec<_> = items.iter().filter(|(id, _)| !inside.contains(id)).cloned().collect();
-        if basket.len() + new.len() > BASKET_MAX {
-            return false;
-        }
-        basket.extend(new);
-        true
+        let items: Vec<_> = items.iter().map(|(id, p)| (*id, p.to_string_lossy().into_owned())).collect();
+        self.with_baskets(|b| b.change(&items))
     }
 
     /// The items in the basket, as the index knows them now. One that was saved as a new file or moved to
     /// another drive has another id, and is found by its path.
     pub fn basket_ids(&self) -> Vec<StableId> {
-        let mut basket = self.basket.lock().clone();
+        let mut basket = self.baskets.lock().here().items.clone();
         let mut changed = HashMap::new();
         for (id, path) in &mut basket {
             if self.engine.lookup_id(*id).is_none() {
-                if let Some(hit) = self.engine.lookup(&path.to_string_lossy()) {
+                if let Some(hit) = self.engine.lookup(path) {
                     changed.insert(*id, hit.id);
                     *id = hit.id;
                 }
             }
         }
         if !changed.is_empty() {
-            for (id, _) in self.basket.lock().iter_mut() {
-                *id = changed.get(id).copied().unwrap_or(*id);
-            }
+            self.with_baskets(|b| b.new_ids(&changed));
         }
         basket.into_iter().map(|(id, _)| id).collect()
     }
 
     /// Items have another path now.
     pub fn basket_moved(&self, changes: &[Change]) {
-        let key = |p: &Path| text::fold(&p.to_string_lossy());
-        let to: HashMap<String, &PathBuf> = changes.iter().map(|c| (key(&c.from), &c.to)).collect();
-        for (_, path) in self.basket.lock().iter_mut() {
-            if let Some(new) = to.get(&key(path)) {
-                *path = (*new).clone();
-            }
-        }
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+        let to = changes.iter().map(|c| (text::fold(&text(&c.from)), text(&c.to))).collect();
+        self.with_baskets(|b| b.moved(&to));
     }
 
     pub fn record_destination(&self, folder: &str) {
@@ -1238,6 +1240,30 @@ impl Core {
 
     /// False if something could not be written.
     fn save_history(&self) -> bool {
+        let baskets = self.save_baskets();
+        self.write_history() && baskets
+    }
+
+    fn save_baskets(&self) -> bool {
+        let _one_at_a_time = self.save_lock.lock();
+        if !self.baskets_dirty.swap(false, Relaxed) {
+            return true;
+        }
+        let copy = self.baskets.lock().clone();
+        match copy.save(&self.data.join(BASKETS_FILE)) {
+            Ok(()) => self.baskets_told.store(false, Relaxed),
+            Err(e) => {
+                self.baskets_dirty.store(true, Relaxed);
+                if !self.baskets_told.swap(true, Relaxed) {
+                    self.tell("The baskets could not be saved", &e.to_string());
+                }
+                return false;
+            }
+        }
+        true
+    }
+
+    fn write_history(&self) -> bool {
         // Without the settings it is not known whether there may be a history, and a file that could not
         // be read is not replaced.
         if !self.may_save || self.history.lock().unread {
@@ -1327,8 +1353,7 @@ fn current(e: &UsageEntry, at_path: Option<Hit>, by_id: impl FnOnce() -> Option<
 
 /// Tagged items that are looked for by their path in one search.
 const LOCATE_MAX: usize = 500;
-/// The basket is looked up item by item.
-const BASKET_MAX: usize = 5_000;
+const BASKETS_FILE: &str = "baskets.json";
 
 /// Attributes of a folder that is never indexed as a visited folder.
 const ATTR_HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
@@ -1362,6 +1387,7 @@ mod tests {
             path_wide: path.encode_utf16().collect(),
             name_start: 3,
             flags,
+            hidden: false,
             size: None,
             modified: None,
             score: 0,

@@ -20,7 +20,7 @@ use crate::app::{on_ui, App, Look, ACCENTS};
 use crate::core::{Core, Mounted};
 use crate::format;
 use crate::overlay::hwnd_of;
-use crate::{HotkeyRow, KeywordRow, SettingsData, SettingsWindow, VolumeRow, VolumeState};
+use crate::{HotkeyRow, KeywordRow, MenuRow, SettingsData, SettingsWindow, VolumeRow, VolumeState};
 
 const WEBSITE: &str = "https://github.com/rahee554/Fynder";
 const LICENSES: &str = "https://github.com/rahee554/Fynder/blob/main/LICENSE";
@@ -42,6 +42,7 @@ pub struct SettingsUi {
     programs: Rc<VecModel<SharedString>>,
     hotkeys: Rc<VecModel<HotkeyRow>>,
     keywords: Rc<VecModel<KeywordRow>>,
+    menu: Rc<VecModel<MenuRow>>,
     filters: Rc<VecModel<KeywordRow>>,
     /// Why the last key press of a hotkey row was not taken.
     rejected: RefCell<[String; 4]>,
@@ -140,6 +141,7 @@ impl SettingsUi {
             programs: Rc::default(),
             hotkeys: Rc::default(),
             keywords: Rc::default(),
+            menu: Rc::default(),
             filters: Rc::default(),
             rejected: RefCell::default(),
             placed: Cell::new(false),
@@ -153,6 +155,7 @@ impl SettingsUi {
         w.set_excluded_programs(ModelRc::from(ui.programs.clone()));
         w.set_hotkeys(ModelRc::from(ui.hotkeys.clone()));
         w.set_keywords(ModelRc::from(ui.keywords.clone()));
+        w.set_menu(ModelRc::from(ui.menu.clone()));
         w.set_filters(ModelRc::from(ui.filters.clone()));
         let accents: Vec<slint::Color> =
             ACCENTS.iter().map(|&(r, g, b)| slint::Color::from_rgb_u8(r, g, b)).collect();
@@ -236,6 +239,31 @@ impl SettingsUi {
             later(move |app, ui| ui.change(app, |s| model::remove_program(s, i as usize)))
         });
 
+        w.on_menu_toggled(|i| {
+            later(move |app, ui| {
+                ui.change(app, |s| {
+                    model::change_menu(s, |rows| {
+                        if let Some(row) = rows.get_mut(i as usize) {
+                            row.1 = !row.1;
+                        }
+                    })
+                })
+            })
+        });
+        w.on_menu_moved(|i, by| {
+            later(move |app, ui| {
+                ui.change(app, |s| {
+                    model::change_menu(s, |rows| {
+                        let to = i + by;
+                        if (0..rows.len() as i32).contains(&i) && (0..rows.len() as i32).contains(&to) {
+                            rows.swap(i as usize, to as usize);
+                        }
+                    })
+                })
+            })
+        });
+        w.on_menu_reset(|| later(|app, ui| ui.change(app, |s| s.appearance.menu.clear())));
+
         w.on_hotkey_captured(|i, key, mods| later(move |app, ui| ui.captured(app, i as usize, &key, &mods)));
         w.on_hotkey_cleared(|i| later(move |app, ui| ui.assign(app, i as usize, "")));
 
@@ -302,6 +330,24 @@ impl SettingsUi {
         if !self.placed.replace(true) {
             self.centre();
         }
+        if hwnd_of(w.window()) != 0 {
+            return self.present(page);
+        }
+        // The event loop makes the native window. Its frame is changed before it is seen.
+        let weak = w.as_weak();
+        let made = slint::spawn_local(async move {
+            let Some(w) = weak.upgrade() else { return };
+            let _ = w.window().winit_window().await;
+            later(move |_, ui| ui.present(page));
+        });
+        if made.is_err() {
+            self.present(page);
+        }
+    }
+
+    fn present(&self, page: i32) {
+        let w = &self.window;
+        crate::framed::dress(w, &Look::current(&self.core.settings()));
         if let Err(e) = w.show() {
             return self.core.tell("The settings could not be opened", &e.to_string());
         }
@@ -330,6 +376,7 @@ impl SettingsUi {
     /// Also called after every change of the settings, from here or elsewhere.
     pub fn restyle(&self, look: &Look) {
         look.apply(&self.window);
+        crate::framed::dress(&self.window, look);
         if self.is_open() {
             self.load();
         }
@@ -392,6 +439,7 @@ impl SettingsUi {
         fill(&self.exclusions, strings(model::exclusions(&s)));
         fill(&self.programs, strings(&model::programs(&s)));
         self.fill_keywords(&s);
+        fill(&self.menu, model::menu_rows(&s));
         fill(&self.filters, model::filter_rows(&s));
         self.fill_volumes();
         self.fill_update();

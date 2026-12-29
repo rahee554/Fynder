@@ -2,6 +2,7 @@
 //! is bounded; prefer the `ExplorerService` wrappers from the UI thread. Nothing here presses Open or
 //! Save.
 use super::paths;
+use super::pick::{self, Picker};
 use super::service::{ExplorerError, Result, Start};
 use super::shell_windows::ExplorerWindow;
 use super::window::{self, Class, Node};
@@ -93,6 +94,18 @@ pub fn can_navigate(hwnd: RawHwnd) -> bool {
 fn folder_of(nodes: &[Node]) -> Option<String> {
     let crumb = window::hwnd(nodes[breadcrumb(nodes)?].hwnd);
     paths::in_caption(&window::text(crumb)?)
+}
+
+/// Whether the dialog shows `folder`, `None` if its address bar does not say. Downloads, Documents and
+/// the like have only a name there.
+fn shows(nodes: &[Node], folder: &str) -> Option<bool> {
+    let caption = window::text(window::hwnd(nodes[breadcrumb(nodes)?].hwnd)).filter(|c| !c.is_empty())?;
+    if let Some(shown) = paths::in_caption(&caption) {
+        return Some(paths::same(&shown, folder));
+    }
+    let named = pick::is_named_folder(folder)
+        && pick::shown_name(folder).is_some_and(|name| paths::names(&caption, &name));
+    named.then_some(true)
 }
 
 /// Best effort: `None` when the address bar shows a display name instead of a path.
@@ -205,7 +218,7 @@ pub fn navigate_dialog(hwnd: RawHwnd, folder: &str, start: &Start) -> Result<()>
     if unsafe { IsHungAppWindow(top) }.as_bool() {
         return Err(ExplorerError::Timeout);
     }
-    if folder_of(&nodes).is_some_and(|f| paths::same(&f, folder)) {
+    if shows(&nodes, folder) == Some(true) {
         return Ok(());
     }
     let name_field = file_name_edit(&nodes).map(|i| window::hwnd(nodes[i].hwnd));
@@ -236,21 +249,79 @@ pub fn navigate_dialog(hwnd: RawHwnd, folder: &str, start: &Start) -> Result<()>
     Ok(())
 }
 
-/// Navigates to the file's folder and puts its name into the file name field. The user presses Open
-/// or Save.
-pub fn pick_file(hwnd: RawHwnd, path: &str, start: &Start) -> Result<()> {
+/// The window of the file list. A dialog makes a new one for every folder.
+fn file_list(nodes: &[Node]) -> Option<RawHwnd> {
+    nodes.iter().find(|n| n.class == "SHELLDLL_DefView").map(|n| n.hwnd)
+}
+
+/// How long the dialog may take to show the folder.
+const LOADING: Duration = Duration::from_millis(3000);
+/// How long after that the file may take to be listed. Many are not, because of their type.
+const LISTING: Duration = Duration::from_millis(700);
+/// What the caller needs to get the answer in time.
+const MARGIN: Duration = Duration::from_millis(500);
+
+/// Navigates to the file's folder, puts its name into the file name field and marks it in the list. The
+/// user presses Open or Save. Once the name is there it is a success: the rest is done as far as the dialog
+/// goes along, and ends when the user types.
+pub fn pick_file(hwnd: RawHwnd, path: &str, start: &Start, deadline: Instant) -> Result<()> {
     let (parent, leaf) = paths::split(path).ok_or(ExplorerError::NotFound)?;
     // Refuse before moving the dialog if there is nowhere to put the name.
     let (_, nodes) = inspect(hwnd).ok_or(ExplorerError::Unsupported)?;
     let field = file_name_edit(&nodes).ok_or(ExplorerError::Unsupported)?;
     let field = window::hwnd(nodes[field].hwnd);
+    let before = file_list(&nodes);
+    let there = shows(&nodes, &parent) == Some(true);
     navigate_dialog(hwnd, &parent, start)?;
     start.begin()?;
-    if window::set_text(field, &leaf) && window::text(field).is_some_and(|t| t == leaf) {
-        Ok(())
-    } else {
-        Err(ExplorerError::Unsupported)
+    if !window::set_text(field, &leaf) || window::text(field).is_none_or(|t| t != leaf) {
+        return Err(ExplorerError::Unsupported);
     }
+    let limit = (Instant::now() + LOADING).min(deadline - MARGIN);
+    let picker = Picker::new(path, &parent, &leaf, limit);
+    let mut listed = None;
+    let mut refilled = false;
+    loop {
+        let nodes = window::tree(window::hwnd(hwnd));
+        // The dialog makes a new list for a new folder. The old one could have a file of the same name.
+        let list = file_list(&nodes).filter(|&l| there || Some(l) != before);
+        let arrived = list.filter(|_| shows(&nodes, &parent) != Some(false));
+        match window::text(field) {
+            Some(text) if text == leaf => {}
+            // The dialog empties the field when the selection of the old folder goes. Only once: later it
+            // was the user.
+            Some(text) if text.is_empty() && !refilled => {
+                if arrived.is_some() {
+                    refilled = true;
+                    window::set_text(field, &leaf);
+                }
+            }
+            // The user types, or the dialog is gone.
+            _ => return Ok(()),
+        }
+        if let Some(list) = arrived {
+            let since = *listed.get_or_insert_with(Instant::now);
+            if picker.as_ref().is_some_and(|p| p.mark(list)) {
+                return Ok(());
+            }
+            // The field may still be emptied, so this waits also without a picker.
+            if since.elapsed() >= LISTING {
+                return Ok(());
+            }
+        }
+        if Instant::now() >= limit {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+}
+
+/// What is marked in the list and what is in the name field, for tests.
+#[cfg(test)]
+pub fn state(hwnd: RawHwnd) -> (Option<String>, Option<String>) {
+    let nodes = window::tree(window::hwnd(hwnd));
+    let field = file_name_edit(&nodes).and_then(|i| window::text(window::hwnd(nodes[i].hwnd)));
+    (file_list(&nodes).and_then(pick::marked), field)
 }
 
 #[cfg(test)]

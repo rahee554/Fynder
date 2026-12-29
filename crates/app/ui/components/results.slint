@@ -8,6 +8,7 @@ import { CheckBox } from "controls.slint";
 export component RowIcon inherits Rectangle {
     in property <image> source;
     in property <RowKind> kind;
+    in property <IconName> glyph: IconName.none;
     in property <length> size: 32px;
     in property <color> ink: Theme.text-dim;
     width: size;
@@ -22,7 +23,8 @@ export component RowIcon inherits Rectangle {
     if source.width == 0: Icon {
         size: root.size > 24px * Theme.font-scale ? 20px * Theme.font-scale : root.size;
         color: root.ink;
-        name: kind == RowKind.folder ? IconName.folder
+        name: root.glyph != IconName.none ? root.glyph
+            : kind == RowKind.folder ? IconName.folder
             : kind == RowKind.drive ? IconName.drive
             : kind == RowKind.add ? IconName.plus
             : kind == RowKind.app ? IconName.app
@@ -50,7 +52,7 @@ component RowView inherits Rectangle {
     callback clicked(mods: Modifiers);
     callback context();
     callback toggled();
-    callback dragged();
+    callback dragged(right: bool);
 
     property <bool> lit: picking ? item.ticked : selected;
     property <bool> has-section: item.section != "";
@@ -61,11 +63,12 @@ component RowView inherits Rectangle {
     property <length> text-x: self.box-w + self.icon-size + (compact ? 28px : 32px);
     property <length> key-w: key.visible ? key.preferred-width + 12px : 0px;
     property <length> star-w: item.favorite ? star.width + 12px : 0px;
-    property <length> right: 18px + key-w + star-w + (tag.visible ? tag.preferred-width + 12px : 0px);
+    property <length> eye-w: item.hidden ? eye.width + 12px : 0px;
+    property <length> right: 18px + key-w + star-w + eye-w + (tag.visible ? tag.preferred-width + 12px : 0px);
 
     accessible-role: list-item;
     accessible-label: item.name;
-    accessible-description: item.path-head + item.path-tail + (item.favorite ? ", favorite" : "");
+    accessible-description: item.path-head + item.path-tail + (item.favorite ? ", favorite" : "") + (item.hidden ? ", hidden" : "");
     accessible-item-selectable: true;
     accessible-item-selected: lit;
     accessible-item-index: index;
@@ -105,7 +108,9 @@ component RowView inherits Rectangle {
         size: root.icon-size;
         source: item.icon;
         kind: item.kind;
+        glyph: item.glyph;
         ink: root.dim;
+        opacity: item.hidden && !Theme.high-contrast ? 0.5 : 1.0;
     }
 
     if compact: Rectangle {
@@ -117,7 +122,7 @@ component RowView inherits Rectangle {
             width: min(self.preferred-width, max(parent.free - p.preferred-width - 12px, parent.free * 0.62));
             text: item.title;
             size: Theme.t-body;
-            ink: root.fg;
+            ink: item.hidden ? root.dim : root.fg;
             behind: root.back;
         }
         p := PathText {
@@ -140,7 +145,7 @@ component RowView inherits Rectangle {
             height: item.path-head == "" && item.path-tail == "" ? parent.height : 20px * Theme.font-scale;
             text: item.title;
             size: item.kind == RowKind.calculator ? 16px * Theme.font-scale : Theme.t-title;
-            ink: root.fg;
+            ink: item.hidden ? root.dim : root.fg;
             behind: root.back;
         }
         PathText {
@@ -156,10 +161,17 @@ component RowView inherits Rectangle {
 
     tag := Label {
         visible: item.badge != "";
-        x: root.width - 18px - root.key-w - root.star-w - self.preferred-width;
+        x: root.width - 18px - root.key-w - root.star-w - root.eye-w - self.preferred-width;
         text: item.badge;
         color: root.dim;
         font-size: Theme.t-micro;
+    }
+    eye := Icon {
+        visible: item.hidden;
+        x: root.width - 18px - root.key-w - root.star-w - self.width;
+        name: IconName.eye-off;
+        size: 14px * Theme.font-scale;
+        color: root.dim;
     }
     star := Icon {
         visible: item.favorite;
@@ -180,17 +192,24 @@ component RowView inherits Rectangle {
     ta := TouchArea {
         property <Modifiers> mods;
         property <bool> dragging;
+        // `pressed-x` is only known for the left button.
+        property <bool> right;
+        property <length> from-x;
+        property <length> from-y;
         moved => {
-            if (!self.dragging && item.tickable && (abs((self.mouse-x - self.pressed-x) / 1px) > 6 || abs((self.mouse-y - self.pressed-y) / 1px) > 6)) {
+            if (!self.dragging && item.tickable && (abs((self.mouse-x - self.from-x) / 1px) > 6 || abs((self.mouse-y - self.from-y) / 1px) > 6)) {
                 self.dragging = true;
-                root.dragged();
+                root.dragged(self.right);
             }
         }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) {
                 self.dragging = false;
+                self.right = e.button == PointerEventButton.right;
+                self.from-x = self.mouse-x;
+                self.from-y = self.mouse-y;
                 self.mods = { ctrl: e.modifiers.control, shift: e.modifiers.shift, alt: e.modifiers.alt };
-            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) {
+            } else if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right && !self.dragging) {
                 root.context();
             }
         }
@@ -218,7 +237,7 @@ export component ResultList inherits Rectangle {
     callback context(index: int);
     /// The box, or a click with Ctrl (`toggle`) or Shift (`extend`).
     callback tick(index: int, how: string);
-    callback drag(index: int);
+    callback drag(index: int, right: bool);
     /// Rows can be selected.
     in property <bool> boxes;
     /// The column with the boxes is there. Without it the keys and clicks with Ctrl or Shift still select.
@@ -295,7 +314,7 @@ export component ResultList inherits Rectangle {
             box-w: root.boxes && root.box-column ? 24px * Theme.font-scale : 0px;
             picking: root.picking;
             toggled => { root.selected = self.i; root.tick(self.i, "toggle"); }
-            dragged => { root.drag(self.i); }
+            dragged(right) => { root.drag(self.i, right); }
             clicked(m) => {
                 // As in Explorer: Ctrl and Shift select.
                 if (root.boxes && self.item.tickable && (m.ctrl || m.shift) && !m.alt) {

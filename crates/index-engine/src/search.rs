@@ -200,6 +200,9 @@ struct Plan<'q> {
     newest: bool,
     /// Several plain or quoted terms, which may stand side by side in a name.
     run: bool,
+    /// Only files of some kinds are wanted (`holiday video:`). Then the words may also all be in the names
+    /// of the folders above: the videos in the folder "Holiday".
+    above: bool,
     /// Union of the masks of all terms, for the fuzzy pass.
     mask: u32,
 }
@@ -575,13 +578,13 @@ impl<'a> Eval<'a> {
                             sum += s;
                             named += 1;
                         }
-                        None if plan.terms.len() > 1 && t.contiguous() => missing |= 1 << k,
+                        None if (plan.terms.len() > 1 || plan.above) && t.contiguous() => missing |= 1 << k,
                         None => return None,
                     }
                 }
             }
         }
-        if named == 0 {
+        if named == 0 && !plan.above {
             return None;
         }
         if missing != 0 {
@@ -595,7 +598,7 @@ impl<'a> Eval<'a> {
                 return None;
             }
         }
-        let mut score = min + (sum / named - min) / 16;
+        let mut score = if named == 0 { 0 } else { min + (sum / named - min) / 16 };
         if missing != 0 {
             // Below every name that has all the words, but still in the order of the tiers.
             score = score / 4 + PARENT_MATCH_BASE - (missing.count_ones() as i32 - 1) * PARENT_MATCH_PENALTY;
@@ -829,6 +832,9 @@ pub(crate) fn run(targets: &[Target], query: &Query, opts: &SearchOptions, cance
     let plan = Plan {
         query,
         run: terms.len() > 1 && terms.iter().all(|t| t.contiguous() && !t.needle.text.is_empty()),
+        above: query.filters.inside
+            && !terms.is_empty()
+            && terms.iter().all(|t| t.contiguous() && !t.needle.text.is_empty()),
         newest: opts.newest && opts.sort == SortKey::Relevance,
         mask: terms.iter().fold(0, |m, t| m | t.needle.mask),
         negatives: query.negatives.iter().take(MAX_TERMS).map(CTerm::new).collect(),
@@ -905,7 +911,7 @@ fn everywhere(
     let has_text = |t: &CTerm| !t.needle.text.is_empty();
     // A pattern or path must match the name, so its own scan finds everything. Plain terms may also
     // match a parent, so each needs a scan.
-    let mut passes: Vec<Pass> = if plan.terms.is_empty() {
+    let mut passes: Vec<Pass> = if plan.terms.is_empty() || plan.above {
         vec![Pass::All]
     } else if all_contiguous && plan.terms.iter().all(has_text) {
         (0..plan.terms.len()).map(Pass::Term).collect()

@@ -12,6 +12,37 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-29
+
+### Added
+
+- **Actions for the folder you are in.** Press arrow up in the Explorer bar, or in the launcher when it was opened over a folder. Type `terminal`, `code` or `copy path` first and arrow up offers just that, with the badge "This folder". A small hint beside the search field says when it fits. Names of your own actions work too.
+- **Ctrl and twice Shift: the menu of the open folder.** Hold Ctrl and tap Shift twice in Explorer or on the desktop. The actions of the open folder appear at once: terminal, VS Code if it is installed, copy path and the others. A switch in Settings > General turns it off.
+- **Baskets with names.** Name a basket and Fynder keeps it, also after it was closed: one for each project or trip. Up to 20 of them are in the list beside the basket button (Ctrl+Shift+B). The basket without a name works as before.
+- **Find duplicate files.** "Tidy up" in deep search (Alt+O) compares what you searched and lists files with the same content together. Without a search it takes all files from 1 MB on, except those of Windows and programs. Alt+A ticks all but one of each. They go to the Recycle Bin, and Fynder never takes the last copy. The same list finds empty folders, files over 100 MB and what has not changed for two years.
+- **What is in a folder.** Alt+I in deep search shows a chart beside the list: how much space each type takes, such as PDF or MP4, and which folders are the largest. Click a bar to see only those files. In the actions of a folder it is called "What is in here".
+- **Bring what you found to one folder.** Search for something, press Alt+F and choose the folder where it belongs. What is already in that folder disappears from the list, so only the files that are still elsewhere remain. Select them and press Alt+M to move them there.
+- **Search inside a folder by its name.** `lms app.css` finds `app.css` in the folder `lms` and below it. `lms video:` lists all videos in there. Write `lms\app.css` to look nowhere else.
+- **Why is a file not found?** Type or paste its path. If the file is there but not in the results, Fynder says why: its drive is off, its folder is left out, or it has not been read yet. A button takes you to the setting or reads the folder again.
+- **F5 reads the folder again.** In deep search, F5 compares the folder or drive you are searching with the disk and corrects the index. If you search everywhere, it does that for the folder of the selected file.
+- **Numbers on the filter buttons.** Deep search shows how many results are pictures, documents, videos and so on before you click.
+- **Choose what is in the menu.** Settings > Appearance lists all actions. Tick the ones you want to see at once and put them in your order. The others stay under "More…".
+- **Move or copy by dragging.** A small label below the pointer says what will happen and which key changes it: "Copy, Hold Shift to move" or "Move, Hold Ctrl to copy". Settings > Appearance has the usual one: as Windows does it, always copy, or always move. Drag with the right button and Windows asks.
+
+### Changed
+
+- **No title bar any more.** Deep search and the settings reach up to the edge of the window, in the colours of your theme. The buttons to minimize, maximize and close are part of it. Drag the top to move the window; double click, right click and the snap layouts of Windows work as before.
+- **More glass.** With Liquid Glass, deep search and the settings let a little of what is behind them through, live and blurred (Windows 11 22H2 or newer). In the launcher and the Explorer bar shapes behind the window are a little clearer, and light falls on the edge. Text stays as readable as before.
+- **Hidden items are marked.** When you show hidden items, they are paler and have a small crossed-out eye, so you see which ones they are.
+- **More in the menu of a drive.** It has "Open in VS Code" too, if that is installed, and your own actions for folders.
+
+### Fixed
+
+- **Files are selected in open and save dialogs.** Enter on a result went to its folder, but the file was not selected there and sometimes its name was gone. Now the file is marked in the list and its name is filled in. Press Enter once more to open it.
+- **Old preview.** The preview in deep search no longer shows the last file when the list is empty.
+- **Basket that says 1 and shows nothing.** If a file from the basket was deleted or its drive is gone, deep search says so instead of showing an empty list.
+- **Alt and a letter.** If a key with Alt has nothing to do at that moment, its letter no longer ends up in the search field.
+
 ## [0.5.1] - 2026-12-28
 
 ### Added
@@ -152,7 +183,8 @@ The first public version. It is a preview: the main features work, and reports f
 - The interface is in English only.
 - What is still missing compared with similar programs is listed in [docs/PARITY.md](https://github.com/rahee554/Fynder/blob/main/docs/PARITY.md).
 
-[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.5.5...HEAD
+[0.5.5]: https://github.com/rahee554/Fynder/compare/v0.5.1...v0.5.5
 [0.5.1]: https://github.com/rahee554/Fynder/compare/v0.4.0...v0.5.1
 [0.4.0]: https://github.com/rahee554/Fynder/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/rahee554/Fynder/compare/v0.2.0...v0.3.0

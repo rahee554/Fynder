@@ -21,8 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_XBUTTONDOWN,
 };
 
-use super::service::{WM_APP_DOUBLE_CTRL, WM_APP_WATCH_MOUSE};
-use super::state::{DoubleCtrl, KeyEvent, Modifiers, TypeCapture, Verdict};
+use super::service::{WM_APP_DOUBLE_CTRL, WM_APP_FOLDER_MENU, WM_APP_WATCH_MOUSE};
+use super::state::{CtrlDoubleShift, DoubleCtrl, KeyEvent, Modifiers, TypeCapture, Verdict};
 use super::{window, InputConfig};
 use crate::events::{PlatformEvent, TypeHost, TypeTarget};
 
@@ -45,6 +45,7 @@ impl Outbox {
 
 pub(super) struct HookState {
     pub double: DoubleCtrl,
+    pub folder: CtrlDoubleShift,
     pub capture: TypeCapture,
     pub config: InputConfig,
     pub out: Outbox,
@@ -79,7 +80,7 @@ pub(super) unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lp
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-/// Installed only while a double-tap is under way, so clicks and wheel zoom cancel it without
+/// Installed only while a double tap is under way, so clicks and wheel zoom cancel it without
 /// hooking the mouse the rest of the time.
 pub(super) unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32
@@ -93,7 +94,10 @@ pub(super) unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lpara
                 | WM_MOUSEHWHEEL
         )
     {
-        with_state(|s| s.double.cancel());
+        with_state(|s| {
+            s.double.cancel();
+            s.folder.cancel();
+        });
     }
     // SAFETY: passing the unchanged arguments down the chain.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
@@ -137,18 +141,19 @@ impl HookState {
             mods: modifiers(),
         };
 
-        if self.config.double_ctrl {
-            let fired = self.double.key(&event);
-            let window = HWND(self.window as *mut _);
-            if fired {
-                // Full-screen and exclusion checks are too slow for the hook.
-                // SAFETY: posting to our own window.
-                let _ = unsafe { PostMessageW(Some(window), WM_APP_DOUBLE_CTRL, WPARAM(0), LPARAM(0)) };
-            } else if self.double.pending() {
-                // Installs the mouse hook, or extends how long it stays.
-                // SAFETY: posting to our own window.
-                let _ = unsafe { PostMessageW(Some(window), WM_APP_WATCH_MOUSE, WPARAM(0), LPARAM(0)) };
-            }
+        // Both see every key.
+        let double = self.config.double_ctrl && self.double.key(&event);
+        let folder = self.config.folder_menu && self.folder.key(&event);
+        let message = match (double, folder) {
+            // Full-screen and exclusion checks are too slow for the hook.
+            (true, _) => Some(WM_APP_DOUBLE_CTRL),
+            (_, true) => Some(WM_APP_FOLDER_MENU),
+            // Installs the mouse hook, or extends how long it stays.
+            _ => (self.double.pending() || self.folder.pending()).then_some(WM_APP_WATCH_MOUSE),
+        };
+        if let Some(message) = message {
+            // SAFETY: posting to our own window.
+            let _ = unsafe { PostMessageW(Some(HWND(self.window as *mut _)), message, WPARAM(0), LPARAM(0)) };
         }
 
         if !self.config.type_to_search {
@@ -229,10 +234,13 @@ pub(super) fn is_excluded(hwnd: HWND, excluded: &[String]) -> bool {
     let mut pid = 0;
     // SAFETY: `pid` outlives the call.
     unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    process_path(pid).is_some_and(|path| name_listed(&path, excluded))
+}
+
+/// The program file of a running process.
+pub(super) fn process_path(pid: u32) -> Option<String> {
     // SAFETY: the handle is closed below.
-    let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
-        return false;
-    };
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
     let mut path = [0u16; 1024];
     let mut len = path.len() as u32;
     // SAFETY: `len` holds the buffer size on entry and the used length on return.
@@ -241,11 +249,8 @@ pub(super) fn is_excluded(hwnd: HWND, excluded: &[String]) -> bool {
     };
     // SAFETY: opened above, closed once.
     let _ = unsafe { CloseHandle(process) };
-    if queried.is_err() {
-        return false;
-    }
-    let path = String::from_utf16_lossy(&path[..(len as usize).min(1024)]);
-    name_listed(&path, excluded)
+    queried.ok()?;
+    Some(String::from_utf16_lossy(&path[..(len as usize).min(1024)]))
 }
 
 fn name_listed(path: &str, excluded: &[String]) -> bool {

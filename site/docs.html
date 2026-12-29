@@ -48,11 +48,13 @@
 <li><a href="#first-index">The first index</a></li>
 </ul><h3>Search</h3><ul>
 <li><a href="#explorer">In Explorer</a></li>
+<li><a href="#this-folder">Folder you are in</a></li>
 <li><a href="#launcher">Launcher</a></li>
 <li><a href="#places">Places and favorites</a></li>
 <li><a href="#hidden">Hidden items</a></li>
 <li><a href="#deep-search">Deep search</a></li>
 <li><a href="#syntax">Search syntax</a></li>
+<li><a href="#not-found">A file is not found</a></li>
 <li><a href="#commands">Commands and web</a></li>
 <li><a href="#calculator">Calculator</a></li>
 </ul><h3>Work with files</h3><ul>
@@ -60,6 +62,8 @@
 <li><a href="#drag">Drag</a></li>
 <li><a href="#copy-to">Copy or move</a></li>
 <li><a href="#gather">Bring files here</a></li>
+<li><a href="#tidy">Tidy up</a></li>
+<li><a href="#chart">What is in here</a></li>
 <li><a href="#basket">Basket</a></li>
 <li><a href="#rename-many">Rename many</a></li>
 <li><a href="#undo">Undo</a></li>
@@ -127,7 +131,13 @@
 <tr><th scope="row"><code>cmd</code> <code>terminal</code> <code>powershell</code></th><td>Open it in a folder, after <span class="keys"><kbd>Tab</kbd></span> into that folder</td></tr>
 </tbody></table>
 <p>The two buttons in the corner open the <a href="#deep-search">full window</a> (<span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span>) and the settings (<span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span>).</p>
-<p>The desktop and the standard open and save dialogs work the same way. In a dialog, Enter fills in the file name, and you press Open or Save yourself. Fynder reacts only when a file list has the keyboard focus, so the address bar, the search box of Explorer and renaming are left alone.</p>
+<p>The desktop and the standard open and save dialogs work the same way. In a dialog, Enter on a file takes the dialog to its folder, marks the file in the list and fills in its name. Enter on a folder goes there. Fynder never presses Open or Save, so press Enter once more yourself. If the dialog does not list the file, because of its type for example, or if two files there look the same without their extensions, only the name is filled in. Fynder reacts only when a file list has the keyboard focus, so the address bar, the search box of Explorer and renaming are left alone.</p>
+</section>
+<section id="this-folder" aria-labelledby="this-folder-h"><h2 id="this-folder-h">The folder you are in</h2>
+<p>In the Explorer bar, or in the launcher when it was opened over a folder, press <span class="keys"><kbd>↑</kbd></span> on the first row. The folder you are in appears above the results, with the badge “This folder”. Press <span class="keys"><kbd>→</kbd></span> for its actions.</p>
+<p>You can also type what you want first: <code>terminal</code>, <code>code</code>, <code>cmd</code>, <code>powershell</code>, <code>new window</code>, <code>copy path</code>, <code>properties</code>, <code>bring files here</code> or the name of one of your own actions. Two letters or more are enough. A small hint beside the search field names what fits, and <span class="keys"><kbd>↑</kbd></span> offers it. <span class="keys"><kbd>↓</kbd></span> or <span class="keys"><kbd>Esc</kbd></span> brings the results back. This is not offered in open and save dialogs, or on This PC.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/this-folder-dark.png"><img src="img/shots/this-folder-light.png" width="440" height="313" alt="The Explorer bar with co typed: Open in VS Code, Copy path and an own action above the results, each with the badge This folder." loading="lazy" decoding="async"></picture><figcaption>Arrow up after typing co.</figcaption></figure>
+<p>To open the menu of the folder at once, hold <span class="keys"><kbd>Ctrl</kbd></span> and tap <span class="keys"><kbd>Shift</kbd></span> twice in Explorer. It has a terminal, VS Code if it is installed, copy path and the others. You can turn this off in Settings, General, “Folder menu with Ctrl and Shift”.</p>
 </section>
 <section id="launcher" aria-labelledby="launcher-h"><h2 id="launcher-h">Launcher</h2>
 <p>Tap <span class="keys"><kbd>Ctrl</kbd></span> twice, anywhere. Files, folders, apps, commands, web searches and sums share one list, with the best match on top. What you open often moves up over time.</p>
@@ -137,7 +147,7 @@
 <p>Hold <span class="keys"><kbd>Ctrl</kbd></span> in the launcher or the Explorer bar and the most useful keys appear at the bottom at once.</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-keys-dark.png"><img src="img/shots/launcher-keys-light.png" width="640" height="454" alt="The launcher while Ctrl is held: numbers beside the results, and the keys to copy, cut, select, favorite, places and full window at the bottom." loading="lazy" decoding="async"></picture><figcaption>While Ctrl is held.</figcaption></figure>
 <h3 id="actions">Actions</h3>
-<p><span class="keys"><kbd>→</kbd></span> at the end of the text, or a right click, opens what you can do with a result. “More…” lists all of it: open with, copy path, properties, the Windows menu, rename and so on. Folders also have a terminal, a new window and, if it is installed, VS Code. Deleting means the Recycle Bin, after a question.</p>
+<p><span class="keys"><kbd>→</kbd></span> at the end of the text, or a right click, opens what you can do with a result. “More…” lists all of it: open with, copy path, properties, the Windows menu, rename and so on. Folders also have a terminal, a new window and, if it is installed, VS Code. Deleting means the Recycle Bin, after a question. In Settings, Appearance, “In the menu”, you tick the actions that the short menu shows and put them in your order. The others stay under “More…”.</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-actions-dark.png"><img src="img/shots/launcher-actions-light.png" width="640" height="341" alt="Results on the left, the list of actions for the selected item on the right." loading="lazy" decoding="async"></picture><figcaption>The actions of a result.</figcaption></figure>
 <h3 id="preview">Preview</h3>
 <p><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span> shows a picture, the start of a text file or the contents of a folder.</p>
@@ -149,18 +159,21 @@
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/places-dark.png"><img src="img/shots/places-light.png" width="640" height="532" alt="The list of places with favorites, drives with free space and recent folders." loading="lazy" decoding="async"></picture></figure>
 </section>
 <section id="hidden" aria-labelledby="hidden-h"><h2 id="hidden-h">Hidden items</h2>
-<p>Hidden files, and everything in hidden folders, stay out of the results. If something hidden matches your search, a small crossed-out eye appears. Click it or press <span class="keys"><kbd>Ctrl</kbd> + <kbd>H</kbd></span> to see those items, and again to leave them out. No eye means nothing hidden matches.</p>
+<p>Hidden files, and everything in hidden folders, stay out of the results. If something hidden matches your search, a small crossed-out eye appears. Click it or press <span class="keys"><kbd>Ctrl</kbd> + <kbd>H</kbd></span> to see those items, and again to leave them out. No eye means nothing hidden matches. Hidden items that are shown are paler and have a small crossed-out eye.</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-hidden-dark.png"><img src="img/shots/launcher-hidden-light.png" width="640" height="322" alt="The launcher with a crossed-out eye in its bottom line." loading="lazy" decoding="async"></picture><figcaption>The eye in the bottom line.</figcaption></figure>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-marked-dark.png"><img src="img/shots/launcher-marked-light.png" width="640" height="190" alt="Two results. The second one, from a hidden folder, is paler and has a crossed-out eye." loading="lazy" decoding="async"></picture><figcaption>A hidden item in the list.</figcaption></figure>
 <p><code>hidden:</code> searches only hidden items. A switch in Settings, Search shows them always.</p>
 </section>
 <section id="deep-search" aria-labelledby="deep-search-h"><h2 id="deep-search-h">Deep search</h2>
 <p>A full window for long lists. <span class="keys"><kbd>Ctrl</kbd> + <kbd>F</kbd></span> takes your search there, and so does tapping <span class="keys"><kbd>Ctrl</kbd></span> twice again. The tray menu opens it empty.</p>
+<p>Deep search and the settings have no Windows title bar. The buttons to minimize, maximize and close are part of the window. Drag the top to move it; double click, right click and the snap layouts of Windows work as usual.</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/deep-search-dark.png"><img src="img/shots/deep-search-light.png" width="960" height="620" alt="The deep search window: filter buttons, a table with name, folder, size and date, and a preview pane." loading="lazy" decoding="async"></picture></figure>
 <ul class="dots">
 <li>Click a column to sort by it.</li>
-<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>1</kbd></span> to <span class="keys"><kbd>9</kbd></span> picks a kind, such as Folders or Pictures. <span class="keys"><kbd>Ctrl</kbd> + <kbd>M</kbd></span> filters by date.</li>
+<li><span class="keys"><kbd>Ctrl</kbd> + <kbd>1</kbd></span> to <span class="keys"><kbd>9</kbd></span> picks a kind, such as Folders or Pictures. The buttons show how many results each kind has. <span class="keys"><kbd>Ctrl</kbd> + <kbd>M</kbd></span> filters by date.</li>
 <li><span class="keys"><kbd>Ctrl</kbd> + <kbd>S</kbd></span> saves the search as a button.</li>
 <li><span class="keys"><kbd>Ctrl</kbd> + <kbd>O</kbd></span> or a right click opens the Windows menu for everything you selected.</li>
+<li><span class="keys"><kbd>F5</kbd></span> reads the folder you are searching in again and corrects the index. Without such a folder, it reads the folder of the selected row.</li>
 </ul>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/deep-search-dates-dark.png"><img src="img/shots/deep-search-dates-light.png" width="960" height="620" alt="The Modified list is open: any time, last 24 hours, 7 days, 30 days, last year." loading="lazy" decoding="async"></picture><figcaption>Filter by date.</figcaption></figure>
 </section>
@@ -173,6 +186,10 @@
 <tr><th scope="row"><code>-word</code></th><td>Leave out names with this word</td></tr>
 <tr><th scope="row"><code>*.pdf</code> <code>img_??.jpg</code></th><td>Wildcards: <code>*</code> is any text, <code>?</code> is one character</td></tr>
 <tr><th scope="row"><code>work\client\note</code></th><td>“note” inside folders that match “work” and “client”</td></tr>
+<tr><th scope="row"><code>lms app.css</code></th><td><code>app.css</code> in the folder <code>lms</code> and below it</td></tr>
+<tr><th scope="row"><code>lms\app.css</code></th><td>The same, but <code>lms</code> must be a folder above the file, not part of its name</td></tr>
+<tr><th scope="row"><code>lms video:</code> <code>lms *.pdf</code></th><td>All videos or PDF files with “lms” in their name or in a folder above them. Names with the word come first. <code>lms ext:pdf</code> and the filter buttons look at the names only</td></tr>
+<tr><th scope="row"><code>lms\ video:</code></th><td>Only the videos in folders that match <code>lms</code></td></tr>
 </tbody></table>
 <p>If exact text does not fill the list, Fynder also tries abbreviations: <code>qrep</code> finds “Quarterly report”. When nothing matches, it looks for similar names and lists them under “Similar names”: a name with one letter wrong, missing, extra or swapped, or with only some of the words.</p>
 <table><caption>Where</caption><thead><tr><th scope="col">Type</th><th scope="col">To get</th></tr></thead><tbody>
@@ -211,6 +228,10 @@
 <h3>Your own filters</h3>
 <p>A filter such as <code>src:</code> can stand for a set of extensions and folders. Add it in Settings, Search.</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-search-dark.png"><img src="img/shots/settings-search-light.png" width="820" height="600" alt="The Search page of the settings, with two custom filters: src and work." loading="lazy" decoding="async"></picture><figcaption>Settings, Search, with two filters of its own.</figcaption></figure>
+</section>
+<section id="not-found" aria-labelledby="not-found-h"><h2 id="not-found-h">Why is a file not found?</h2>
+<p>Type or paste its full path. If the file is there but not in the results, Fynder says why: its drive or folder is not searched, its folder is left out, only the name of that folder is indexed, or it has not been read yet. A button takes you to the setting, or reads the folder again.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/not-found-dark.png"><img src="img/shots/not-found-light.png" width="960" height="620" alt="Deep search with no results, the message that node_modules is left out, and a button to choose drives and folders." loading="lazy" decoding="async"></picture><figcaption>The reason, and where to change it.</figcaption></figure>
 </section>
 <section id="commands" aria-labelledby="commands-h"><h2 id="commands-h">Commands and web</h2>
 <p>Type the word in the launcher and press Enter. Finding a command by its title works too, for example “recycle bin”. In the Explorer bar only <code>mkdir</code>, <code>touch</code> and <code>..</code> work. Web keywords and sums are for the launcher.</p>
@@ -271,6 +292,7 @@
 </section>
 <section id="drag" aria-labelledby="drag-h"><h2 id="drag-h">Drag into another program</h2>
 <p>Drag a result into Explorer, onto the desktop, into a mail or onto a page in the browser. If it is ticked, all ticked ones come along. A folder on the same drive usually moves files, one on another drive copies them. Hold <span class="keys"><kbd>Ctrl</kbd></span> to copy, or <span class="keys"><kbd>Shift</kbd></span> to move.</p>
+<p>A small label below the pointer says what will happen and which key changes it, such as “Copy, Hold Shift to move”. In Settings, Appearance, “Dragging files to a folder”, you choose what a drag does without a key: as Windows does it, always copy, or always move. Drag with the right mouse button and Windows asks.</p>
 <p>A program that runs as administrator does not take files from Fynder; Windows does not allow it.</p>
 </section>
 <section id="copy-to" aria-labelledby="copy-to-h"><h2 id="copy-to-h">Copy or move to a folder</h2>
@@ -290,12 +312,29 @@
 <li>Press <span class="keys"><kbd>Alt</kbd> + <kbd>M</kbd></span>. Fynder asks before it moves anything.</li>
 </ol>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/gather-dark.png"><img src="img/shots/gather-light.png" width="960" height="620" alt="Deep search with the choice Bring to Annual reports at the top and the button Move to Annual reports at the bottom." loading="lazy" decoding="async"></picture><figcaption>Files for the folder “Annual reports”.</figcaption></figure>
+<p>You can also start from a search. Search for something in deep search, press <span class="keys"><kbd>Alt</kbd> + <kbd>F</kbd></span> (“Bring to one folder…”) and choose the folder where it belongs. What is already in that folder leaves the list, so only the files elsewhere remain. Select them and press <span class="keys"><kbd>Alt</kbd> + <kbd>M</kbd></span>.</p>
 <p>Hidden files are not listed. <span class="keys"><kbd>Esc</kbd></span> leaves this mode, and <span class="keys"><kbd>Ctrl</kbd> + <kbd>Z</kbd></span> in the list takes the move back.</p>
+</section>
+<section id="tidy" aria-labelledby="tidy-h"><h2 id="tidy-h">Tidy up</h2>
+<p>In deep search, press <span class="keys"><kbd>Alt</kbd> + <kbd>O</kbd></span> and choose. Fynder looks at what your search lists, or at everything if you searched nothing.</p>
+<ul class="dots">
+<li><strong>Duplicate files:</strong> files with the same content, shown together. Fynder compares the size first and then the content. <span class="keys"><kbd>Alt</kbd> + <kbd>A</kbd></span> ticks all but one of each, then <span class="keys"><kbd>Delete</kbd></span> moves them to the Recycle Bin after a question. Fynder never takes the last copy, and leaves out files that changed since the comparison. Hidden files and the folders of Windows and of programs are not compared. Without a search, only files of 1 MB and more.</li>
+<li><strong>Empty folders:</strong> <span class="keys"><kbd>Alt</kbd> + <kbd>A</kbd></span> ticks them all, <span class="keys"><kbd>Delete</kbd></span> moves them to the Recycle Bin. A folder that has got something in it stays.</li>
+<li><strong>Large files:</strong> over 100 MB.</li>
+<li><strong>Not changed for two years.</strong></li>
+</ul>
+<p><span class="keys"><kbd>Esc</kbd></span> ends the list of duplicates or empty folders. The last two add <code>size:&gt;100mb</code> or <code>modified:&lt;date</code> to your search.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/duplicates-dark.png"><img src="img/shots/duplicates-light.png" width="960" height="480" alt="Deep search with four groups of files that have the same content. All but the first of each group are ticked." loading="lazy" decoding="async"></picture><figcaption>All but one of each are ticked.</figcaption></figure>
+</section>
+<section id="chart" aria-labelledby="chart-h"><h2 id="chart-h">What is in here</h2>
+<p><span class="keys"><kbd>Alt</kbd> + <kbd>I</kbd></span> in deep search shows a chart beside the list: how much space each file type takes, such as MP4 or PDF, and which folders are the largest. Click a bar to see only those files. The actions of a folder or drive have it too, as “What is in here”.</p>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/chart-dark.png"><img src="img/shots/chart-light.png" width="1000" height="500" alt="Deep search with a chart on the right: bars for CDR and PDF files and for the largest folders." loading="lazy" decoding="async"></picture><figcaption>File types and folders by size.</figcaption></figure>
 </section>
 <section id="basket" aria-labelledby="basket-h"><h2 id="basket-h">Collect in the basket</h2>
 <p>When one search does not find everything you need, collect. Select something in deep search and press <span class="keys"><kbd>Alt</kbd> + <kbd>B</kbd></span>, then search for the next thing. <span class="keys"><kbd>Ctrl</kbd> + <kbd>B</kbd></span> shows only what is in the basket; there you copy, move or tag all of it.</p>
+<p>Give a basket a name and Fynder keeps it, also after it was closed, for example one for each project. <span class="keys"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd></span>, or the small arrow beside the basket button, lists your baskets. There you also make a new one, name, rename, empty or delete them. You can have 20 with a name, each with up to 5,000 items.</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/basket-dark.png"><img src="img/shots/basket-light.png" width="960" height="620" alt="Deep search with a Basket button that says 7, and two rows selected." loading="lazy" decoding="async"></picture><figcaption>Seven items in the basket.</figcaption></figure>
-<p><span class="keys"><kbd>Alt</kbd> + <kbd>B</kbd></span> on something in the basket takes it out. The basket is empty again when Fynder closes. The files stay where they are.</p>
+<p><span class="keys"><kbd>Alt</kbd> + <kbd>B</kbd></span> on something in the basket takes it out. Only the basket without a name is empty again when Fynder closes. The files stay where they are.</p>
 </section>
 <section id="rename-many" aria-labelledby="rename-many-h"><h2 id="rename-many-h">Rename many at once</h2>
 <p>Select several files or folders in deep search and press <span class="keys"><kbd>F2</kbd></span>. You see every new name before anything happens.</p>
@@ -329,10 +368,12 @@
 <table><caption>Everywhere</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
 <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd></span> twice</th><td>Open the launcher</td></tr>
 <tr><th scope="row">Type in a file list</th><td>Open the search bar in that window</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd></span>, then <span class="keys"><kbd>Shift</kbd></span> twice</th><td>In Explorer, with Ctrl held: the menu of the open folder</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>G</kbd></span></th><td>In an open or save dialog: go to the Explorer folder</td></tr>
 </tbody></table>
 <table><caption>In the launcher and the Explorer bar</caption><thead><tr><th scope="col">Press</th><th scope="col">To</th></tr></thead><tbody>
 <tr><th scope="row"><span class="keys"><kbd>↑</kbd></span> <span class="keys"><kbd>↓</kbd></span></th><td>Move. <span class="keys"><kbd>Ctrl</kbd> + <kbd>P</kbd></span> and <span class="keys"><kbd>Ctrl</kbd> + <kbd>N</kbd></span> do the same</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>↑</kbd></span> on the first row</th><td><a href="#this-folder">The folder you are in</a></td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Page Up</kbd></span> <span class="keys"><kbd>Page Down</kbd></span></th><td>Move by a page</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Enter</kbd></span></th><td>Open</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Shift</kbd> + <kbd>Enter</kbd></span></th><td>Show in folder</td></tr>
@@ -367,6 +408,12 @@
 <tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>B</kbd></span></th><td>Put into the <a href="#basket">basket</a>, or take out</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>B</kbd></span></th><td>Show only the basket, or everything again</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>E</kbd></span></th><td><a href="#export">Export the list</a></td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd></span></th><td>List your <a href="#basket">baskets</a></td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>O</kbd></span></th><td><a href="#tidy">Tidy up</a></td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>A</kbd></span></th><td>Tick all but one duplicate, or all empty folders</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>I</kbd></span></th><td><a href="#chart">What is in here</a></td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>F</kbd></span></th><td><a href="#gather">Bring everything found to one folder</a></td></tr>
+<tr><th scope="row"><span class="keys"><kbd>F5</kbd></span></th><td>Read the folder again</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>F2</kbd></span></th><td>Rename. With several selected, <a href="#rename-many">all of them</a></td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Z</kbd></span></th><td><a href="#undo">Undo</a> the last copy, move or new name, once you are in the list</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Delete</kbd></span></th><td>Move to the Recycle Bin, after a question, once you are in the list</td></tr>
@@ -375,9 +422,9 @@
 </section>
 <section id="settings" aria-labelledby="settings-h"><h2 id="settings-h">Settings</h2>
 <p>Open them from the tray icon, or with <span class="keys"><kbd>Ctrl</kbd> + <kbd>,</kbd></span> in any search window. Changes apply at once.</p>
-<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-appearance-dark.png"><img src="img/shots/settings-appearance-light.png" width="820" height="600" alt="The Appearance page: theme, accent colour, text size and switches for the lists." loading="lazy" decoding="async"></picture><figcaption>Appearance: theme, colour, text size, checkboxes and the size of the action menu.</figcaption></figure>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/settings-appearance-dark.png"><img src="img/shots/settings-appearance-light.png" width="820" height="600" alt="The Appearance page: theme, accent colour, text size and switches for the lists." loading="lazy" decoding="async"></picture><figcaption>Appearance: theme, colour, text size, checkboxes and the action menu.</figcaption></figure>
 <h3 id="glass">Liquid Glass</h3>
-<p>A theme you can choose in Settings, Appearance. The launcher and the Explorer bar look like frosted glass over what is behind them. Without it, Fynder follows the light and dark mode of Windows.</p>
+<p>A theme you can choose in Settings, Appearance. The launcher and the Explorer bar look like frosted glass over what is behind them. On Windows 11 22H2 or newer, deep search and the settings also let a little of what is behind them through, live and blurred. Without it, Fynder follows the light and dark mode of Windows.</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-glass-dark.png"><img src="img/shots/launcher-glass-light.png" width="640" height="454" alt="The launcher in the Liquid Glass theme: a blurred, coloured background shows through." loading="lazy" decoding="async"></picture></figure>
 <h3 id="hotkeys">Hotkeys</h3>
 <p>Click a field and press the new shortcut. The double <span class="keys"><kbd>Ctrl</kbd></span> has its switch on the page General, and programs in which Fynder stays silent are listed on the page Explorer.</p>
@@ -386,7 +433,9 @@
 <table><caption>The settings you are most likely to want</caption><thead><tr><th scope="col">Name</th><th scope="col">Default and meaning</th></tr></thead><tbody>
 <tr><th scope="row"><code>general.<wbr>max_<wbr>rows</code></th><td><code>10</code>. Rows in the launcher, 8 to 12</td></tr>
 <tr><th scope="row"><code>general.<wbr>close_<wbr>on_<wbr>blur</code></th><td><code>true</code>. Close when you click elsewhere</td></tr>
+<tr><th scope="row"><code>general.<wbr>dragging</code></th><td><code>windows</code>, <code>copy</code> or <code>move</code>. What <a href="#drag">dragging</a> to a folder does without Ctrl or Shift</td></tr>
 <tr><th scope="row"><code>hotkeys.<wbr>double_<wbr>ctrl</code></th><td><code>true</code></td></tr>
+<tr><th scope="row"><code>hotkeys.<wbr>folder_<wbr>menu</code></th><td><code>true</code>. Ctrl and twice Shift for the <a href="#this-folder">menu of the open folder</a></td></tr>
 <tr><th scope="row"><code>hotkeys.<wbr>launcher</code></th><td>Empty. A second shortcut for the launcher</td></tr>
 <tr><th scope="row"><code>hotkeys.<wbr>search_<wbr>folder</code></th><td>Empty. Opens the launcher for the Explorer folder</td></tr>
 <tr><th scope="row"><code>hotkeys.<wbr>quick_<wbr>switch</code></th><td><code>Ctrl+G</code></td></tr>
@@ -408,6 +457,7 @@
 <tr><th scope="row"><code>appearance.<wbr>theme</code></th><td><code>system</code>, <code>light</code>, <code>dark</code> or <code>glass</code> (Liquid Glass)</td></tr>
 <tr><th scope="row"><code>appearance.<wbr>always_<wbr>checkboxes</code></th><td><code>false</code>. Boxes in every list, also without a selection</td></tr>
 <tr><th scope="row"><code>appearance.<wbr>full_<wbr>actions</code></th><td><code>false</code>. All actions in the menu at once</td></tr>
+<tr><th scope="row"><code>appearance.<wbr>menu</code></th><td>Empty, which means the usual ones. The actions of the short menu, in your order. Easiest to set in Settings, Appearance</td></tr>
 <tr><th scope="row"><code>appearance.<wbr>font_<wbr>scale</code></th><td><code>1.0</code>, from 0.8 to 1.6</td></tr>
 <tr><th scope="row"><code>privacy.<wbr>history_<wbr>enabled</code></th><td><code>true</code>. Opened items, visited folders, past searches</td></tr>
 <tr><th scope="row"><code>updates.<wbr>automatic</code></th><td><code>true</code>. <a href="#updates">Look for new versions and install them</a></td></tr>
@@ -476,6 +526,7 @@
 <tr><th scope="row"><code>settings.<wbr>json</code></th><td>Your settings</td></tr>
 <tr><th scope="row"><code>history.<wbr>json</code></th><td>What you opened, visited folders, recent searches, favorites, tags and the last folders for “Copy to” and “Move to”</td></tr>
 <tr><th scope="row"><code>saved-<wbr>searches.<wbr>txt</code></th><td>Searches you saved in deep search</td></tr>
+<tr><th scope="row"><code>baskets.<wbr>json</code></th><td>Your <a href="#basket">baskets</a> with a name</td></tr>
 <tr><th scope="row"><code>index\</code></th><td>The index, for each drive</td></tr>
 <tr><th scope="row"><code>update\</code></th><td>A new version that was downloaded and is not installed yet</td></tr>
 </tbody></table>

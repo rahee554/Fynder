@@ -7,8 +7,10 @@ pub mod apps;
 pub mod batch;
 pub mod cmdline;
 pub mod commands;
+pub mod content;
 pub mod context_menu;
 pub mod drag;
+mod drag_label;
 pub mod editor;
 pub mod icons;
 pub mod pick;
@@ -160,7 +162,7 @@ fn is_volume_name(name: &OsStr) -> bool {
 
 /// UNC, device paths, mapped drives and anything that is not on a drive or volume. Decided without
 /// touching the network.
-pub(crate) fn is_remote(path: &Path) -> bool {
+pub fn is_remote(path: &Path) -> bool {
     drive_type(path).is_none_or(|t| t == DRIVE_REMOTE)
 }
 

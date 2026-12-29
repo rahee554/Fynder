@@ -13,6 +13,19 @@ pub fn count(n: usize) -> String {
     out
 }
 
+/// Up to 999 as it is, then `1.2k`, `12k`, `3.4m`.
+pub fn short(n: usize) -> String {
+    let part = |unit: usize, sign: &str| match n / unit {
+        whole @ 0..10 if n % unit * 10 / unit > 0 => format!("{whole}.{}{sign}", n % unit * 10 / unit),
+        whole => format!("{whole}{sign}"),
+    };
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..1_000_000 => part(1_000, "k"),
+        _ => part(1_000_000, "m"),
+    }
+}
+
 pub fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", count(n), if n == 1 { one } else { many })
 }
@@ -33,6 +46,11 @@ pub fn size(bytes: u64) -> String {
 }
 
 /// `Today 09:12`, `Yesterday 17:20`, or the date in the user's format.
+/// `2026-12-28`, as the date filters read it.
+pub fn day(unix: i64) -> String {
+    sys::local_time(unix).map(|t| format!("{:04}-{:02}-{:02}", t.year, t.month, t.day)).unwrap_or_default()
+}
+
 pub fn time(unix: i64, now: i64) -> String {
     let Some(t) = sys::local_time(unix) else { return String::new() };
     let same_day = |other: Option<LocalTime>| {

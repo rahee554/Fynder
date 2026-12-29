@@ -44,7 +44,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::hook;
-use crate::events::RawHwnd;
+use crate::events::{RawHwnd, TypeHost, TypeTarget};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
@@ -96,7 +96,7 @@ pub fn bottom_right_in(frame: Rect, work: Rect, w: i32, h: i32, margin: i32) -> 
     )
 }
 
-fn raw(hwnd: RawHwnd) -> HWND {
+pub(super) fn raw(hwnd: RawHwnd) -> HWND {
     HWND(hwnd as *mut c_void)
 }
 
@@ -297,6 +297,24 @@ pub fn explorer_in_front() -> Option<(RawHwnd, String)> {
     let len = unsafe { GetWindowTextW(front, &mut title) };
     let len = usize::try_from(len).unwrap_or(0).min(title.len());
     Some((front.0 as RawHwnd, String::from_utf16_lossy(&title[..len])))
+}
+
+/// The front window if it shows a folder: Explorer or the desktop.
+pub fn folder_in_front() -> Option<TypeTarget> {
+    // SAFETY: no preconditions.
+    let front = unsafe { GetForegroundWindow() };
+    let mut buffer = [0; 64];
+    let host = folder_host(hook::class_name(front, &mut buffer))?;
+    Some(TypeTarget { host, top: front.0 as RawHwnd, list: 0 })
+}
+
+fn folder_host(class: &[u16]) -> Option<TypeHost> {
+    let is = |names: [&str; 2]| names.iter().any(|name| hook::class_is(class, name));
+    if is(["CabinetWClass", "ExploreWClass"]) {
+        Some(TypeHost::Explorer)
+    } else {
+        is(["Progman", "WorkerW"]).then_some(TypeHost::Desktop)
+    }
 }
 
 /// Call before showing the launcher. Our own overlays are not recorded, our normal windows are.

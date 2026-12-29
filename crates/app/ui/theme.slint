@@ -16,6 +16,8 @@ export global Theme {
     /// Liquid Glass: regions are tints over one sheet. The small windows lay a blurred picture of what is
     /// behind them below it, see `GlassSheet`; the others use `backdrop`.
     in property <bool> glass: false;
+    /// Liquid Glass in a big window: Windows lays the blurred view behind it, so the background is thin.
+    in property <bool> clear: false;
     /// Any colour works: text and selection tones keep its hue but use fixed lightness, so the
     /// contrast ratios do not depend on the user's choice.
     in property <color> accent: #3b6ef5;
@@ -43,7 +45,10 @@ export global Theme {
     out property <color> sheet: glass && !high-contrast ? transparent : surface;
     /// The background of a whole window.
     out property <brush> backdrop: glass && !high-contrast
-        ? (dark ? @linear-gradient(160deg, tone(0.31, 0.055) 0%, #171a20 45%, tone(0.24, 0.04) 100%)
+        ? clear
+            ? (dark ? @linear-gradient(160deg, tone(0.31, 0.055).with-alpha(0.72) 0%, #14171dbd 45%, tone(0.24, 0.045).with-alpha(0.76) 100%)
+                : @linear-gradient(160deg, tone(0.94, 0.045).with-alpha(0.70) 0%, #f8fafcbd 45%, tone(0.95, 0.035).with-alpha(0.76) 100%))
+        : (dark ? @linear-gradient(160deg, tone(0.31, 0.055) 0%, #171a20 45%, tone(0.24, 0.04) 100%)
             : @linear-gradient(160deg, tone(0.93, 0.045) 0%, #f8fafc 45%, tone(0.95, 0.03) 100%))
         : surface;
     out property <color> hover: high-contrast ? contrast.window : glass ? (dark ? #ffffff14 : #10182012) : dark ? #262a31 : #eef1f5;

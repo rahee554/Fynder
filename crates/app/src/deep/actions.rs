@@ -1,5 +1,6 @@
 //! What can be done with the selected rows: open, reveal, the Windows menu, clipboard, Recycle Bin,
 //! rename and saving the search.
+use index_engine::SortKey;
 use search_core::text;
 use slint::winit_030::WinitWindowAccessor;
 use slint::ComponentHandle;
@@ -11,11 +12,12 @@ use windows_platform::input::window;
 use windows_platform::shell::actions::{copy_text, execute, Action};
 use windows_platform::shell::batch;
 use windows_platform::shell::context_menu::{self, MenuOutcome};
+use windows_platform::shell::drag::Button;
 use windows_platform::shell::pick;
 
 use super::export::{self, Format};
 use super::names::{self, stem_end, How};
-use super::{query, Deep};
+use super::{query, tidy, Deep};
 use crate::app::{on_ui, App};
 use crate::exec::{self, Context, Open};
 use crate::item::Item;
@@ -31,6 +33,9 @@ const TAG_MAX: usize = 1_000;
 const TAG_ROWS: usize = 14;
 const ANY_TAG: &str = "Any tag";
 const EXPORTS: [&str; 3] = ["Save as a CSV file…", "Save the paths as text…", "Copy as a table"];
+/// The order is that of `menu_chosen`.
+const TIDY: [&str; 4] =
+    ["Duplicate files", "Empty folders", "Large files, over 100 MB", "Not changed for two years"];
 const OPEN_MAX: usize = 100;
 const ACT_MAX: usize = 10_000;
 /// Items the Windows menu is asked for at most.
@@ -38,7 +43,8 @@ const MENU_MAX: usize = 100;
 
 pub enum Ask {
     Open(Vec<Item>, Open),
-    Delete(Vec<Item>),
+    /// With what the list on screen was made of, if it shows duplicates: one of each stays.
+    Delete(Vec<Item>, Option<std::sync::Arc<tidy::Found>>),
     Rename(Box<Item>),
     /// Take back the last thing done, by its number.
     Undo(u64),
@@ -47,8 +53,50 @@ pub enum Ask {
     /// Give tags. The names are those that all of the items have now.
     Tag(Vec<Item>, Vec<String>),
     Save,
+    /// The name of a new basket (true), or of the current one.
+    Basket(bool),
+    /// Empty or delete the basket of this name.
+    Discard(String),
     /// Remove the saved search of this name.
     Forget(String),
+}
+
+/// What an entry of the list of baskets does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum InBaskets {
+    Go(usize),
+    New,
+    /// Gives the current one a name, or another one.
+    Name,
+    /// Empties the one without a name, deletes one with a name.
+    Discard,
+}
+
+/// The baskets with the number of their items, then what can be done.
+fn basket_menu(all: &[(String, usize)], current: usize) -> Vec<(String, InBaskets)> {
+    let title = |(i, (name, count)): (usize, &(String, usize))| {
+        let name = if name.is_empty() { "Without a name" } else { name };
+        (format!("{name} ({})", format::count(*count)), InBaskets::Go(i))
+    };
+    let mut out: Vec<_> = all.iter().enumerate().map(title).collect();
+    out.push(("New basket…".into(), InBaskets::New));
+    let filled = all.get(current).is_some_and(|b| b.1 > 0);
+    if current > 0 {
+        out.push(("Rename this basket…".into(), InBaskets::Name));
+        out.push(("Delete this basket…".into(), InBaskets::Discard));
+    } else if filled {
+        out.push(("Name this basket…".into(), InBaskets::Name));
+        out.push(("Empty this basket…".into(), InBaskets::Discard));
+    }
+    out
+}
+
+/// A name that fits on a button.
+fn short_name(name: &str) -> String {
+    match name.char_indices().nth(18) {
+        Some((end, _)) => format!("{}…", name[..end].trim_end()),
+        None => name.to_string(),
+    }
 }
 
 /// The window that renames several items.
@@ -174,7 +222,23 @@ impl Deep {
             "delete" => return self.start_delete(row),
             "tag" => return self.start_tags(row),
             "undo" => return self.start_undo(),
+            "tidy-stop" => {
+                self.stop_tidy();
+                return self.submit(false);
+            }
+            "tidy-tick" => {
+                self.rows.tick_copies();
+                return self.select(|_| {});
+            }
             "basket" => return self.change_basket(row),
+            "read-again" => {
+                let scope = self.state.borrow().scope.clone();
+                let folder = scope.or_else(|| Some(self.rows.hit(row)?.parent().to_string()));
+                return match folder {
+                    Some(folder) => self.read_again(&folder),
+                    None => self.warn("Which folder?", "Select a file first, or search in a folder."),
+                };
+            }
             "basket-show" => {
                 let on = self.state.borrow().basket;
                 return self.show_basket(!on);
@@ -188,6 +252,16 @@ impl Deep {
                 core.tell("Copying did not work", &e.to_string());
             }
         });
+    }
+
+    /// Reads a folder, or a whole drive, from the disk again. The list follows by itself.
+    pub(super) fn read_again(&self, folder: &str) {
+        if self.core.engine.reread(folder) {
+            let name = format::folder_name(folder);
+            self.window.set_summary(format!("Reading {name} again…").into());
+        } else {
+            self.warn("This folder is not read", "It is not indexed, or its drive is paused.");
+        }
     }
 
     fn start_delete(&self, row: usize) {
@@ -211,7 +285,14 @@ impl Deep {
             danger: true,
             input: false,
         };
-        self.ask(prompt, "", 0, Ask::Delete(items));
+        let found = self.state.borrow().listed.clone();
+        self.ask(prompt, "", 0, Ask::Delete(items, found));
+    }
+
+    fn sort_on(&self, key: SortKey, descending: bool) {
+        self.stop_tidy();
+        let mut s = self.state.borrow_mut();
+        (s.sort, s.descending) = (key, descending);
     }
 
     fn current_row(&self) -> usize {
@@ -233,10 +314,15 @@ impl Deep {
             (names, on)
         } else if id == "export" {
             (EXPORTS.map(str::to_string).to_vec(), None)
+        } else if id == "tidy" {
+            (TIDY.map(str::to_string).to_vec(), None)
+        } else if id == "baskets" {
+            let (all, current) = self.core.baskets();
+            (basket_menu(&all, current).into_iter().map(|(label, _)| label).collect(), Some(current))
         } else {
             let known = self.core.with_history(|h| h.destinations.clone());
             if known.is_empty() {
-                return self.choose_folder(id == "move-to");
+                return self.choose_folder(id);
             }
             (known.into_iter().chain([CHOOSE.to_string()]).collect(), None)
         };
@@ -255,21 +341,49 @@ impl Deep {
                 self.submit(false);
             }
             "export" => self.export([Format::Csv, Format::Paths, Format::Table][index.min(2)]),
-            _ if entry == CHOOSE => self.choose_folder(id == "move-to"),
+            "tidy" => match index {
+                0 => self.start_tidy(tidy::Job::Duplicates),
+                1 => self.start_tidy(tidy::Job::EmptyFolders),
+                2 => {
+                    self.sort_on(SortKey::Size, true);
+                    self.add_words("size:>100mb");
+                }
+                _ => {
+                    self.sort_on(SortKey::Size, true);
+                    let years = format::day(format::now() - 2 * 365 * 86_400);
+                    self.add_words(&format!("modified:<{years}"));
+                }
+            },
+            "baskets" => {
+                let (all, current) = self.core.baskets();
+                let menu = basket_menu(&all, current);
+                if let Some((_, what)) = menu.into_iter().nth(index).filter(|(label, _)| *label == entry) {
+                    self.baskets(what);
+                }
+            }
+            _ if entry == CHOOSE => self.choose_folder(id),
+            "bring" => self.start_gather(entry.into()),
             _ => self.start_transfer(id == "move-to", entry.into()),
         }
     }
 
-    fn choose_folder(self: &Rc<Self>, moving: bool) {
+    fn choose_folder(self: &Rc<Self>, id: &str) {
+        let (bring, moving) = (id == "bring", id == "move-to");
         // Taken now: the list may be made again while the dialog is open.
-        let Some(items) = self.gather(self.current_row(), ACT_MAX) else { return };
+        let items = if bring { Some(Vec::new()) } else { self.gather(self.current_row(), ACT_MAX) };
+        let Some(items) = items else { return };
         let owner = self.hwnd();
         let core = self.core.clone();
         self.core.run_user_job("choose folder", move || match pick::folder(owner) {
             Ok(Some(dir)) => on_ui(move |app| {
                 if let Some(d) = app.deep_ui() {
                     window::activate(owner);
-                    d.transfer(items, moving, dir);
+                    if bring {
+                        d.core.record_destination(&dir.to_string_lossy());
+                        d.start_gather(dir);
+                    } else {
+                        d.transfer(items, moving, dir);
+                    }
                 }
             }),
             Ok(None) => {}
@@ -297,14 +411,15 @@ impl Deep {
     }
 
     /// The selection is dragged with the mouse, into any program.
-    pub(super) fn drag(&self, row: usize) {
+    pub(super) fn drag(&self, row: usize, right: bool) {
         let Some(items) = self.gather(row, transfer::DRAG_MAX) else { return };
-        let before = |app: &App| {
+        let button = if right { Button::Right } else { Button::Left };
+        let before = move |app: &App| {
             if let Some(d) = app.deep_ui() {
-                let_go(d.window.window());
+                let_go(d.window.window(), button);
             }
         };
-        transfer::drag_out(&self.core, items, self.hwnd(), false, before, |_, _| {});
+        transfer::drag_out(&self.core, items, self.hwnd(), false, button, before, |_, _| {});
     }
 
     fn start_tags(&self, row: usize) {
@@ -501,11 +616,82 @@ impl Deep {
             s.basket = on;
             changed
         };
+        let (all, current) = self.core.baskets();
         self.window.set_basket_count(i32::try_from(count).unwrap_or(i32::MAX));
         self.window.set_basket_on(on && count > 0);
+        self.window.set_basket_name(short_name(&all[current].0).into());
+        self.window.set_has_baskets(all.len() > 1);
         if changed {
             self.submit(false);
         }
+    }
+
+    /// An entry of the list of baskets.
+    fn baskets(&self, what: InBaskets) {
+        let ask = |title: &str, detail: &str, label: &str, text: &str, new| {
+            let prompt = Prompt {
+                title: title.into(),
+                detail: detail.into(),
+                confirm: label.into(),
+                input: true,
+                danger: false,
+            };
+            self.ask(prompt, text, text.len(), Ask::Basket(new));
+        };
+        let (all, current) = self.core.baskets();
+        let name = all[current].0.as_str();
+        match what {
+            InBaskets::Go(index) => {
+                self.core.with_baskets(|b| b.choose(index));
+                self.show_basket(true);
+            }
+            InBaskets::New => {
+                let count = self.rows.selection.borrow().count();
+                let detail = match count {
+                    0 => "It is empty at first. Alt+B puts files into it.".to_string(),
+                    n => format!("{} selected now go into it.", format::plural(n, "item", "items")),
+                };
+                ask("New basket", &detail, "Create", "", true);
+            }
+            InBaskets::Name if current == 0 => {
+                ask("Name this basket", "Then it is still there after Fynder was closed.", "Save", "", false)
+            }
+            InBaskets::Name => ask("Rename this basket", "", "Rename", name, false),
+            InBaskets::Discard => {
+                let title = match current {
+                    0 => "Empty the basket?".to_string(),
+                    _ => format!("Delete the basket “{name}”?"),
+                };
+                let prompt = Prompt {
+                    title: title.into(),
+                    detail: "The files themselves stay where they are.".into(),
+                    confirm: if current == 0 { "Empty" } else { "Delete" }.into(),
+                    ..Default::default()
+                };
+                self.ask(prompt, "", 0, Ask::Discard(all[current].0.clone()));
+            }
+        }
+    }
+
+    pub(super) fn empty_basket(&self) {
+        self.baskets(InBaskets::Discard);
+    }
+
+    /// The name for a new basket, or another one for the current one.
+    fn name_basket(&self, new: bool, name: &str) {
+        let selected = new && self.rows.selection.borrow().count() > 0;
+        let done = self.core.with_baskets(|b| if new { b.create(name) } else { b.name(name) });
+        if let Err(why) = done {
+            self.window.set_prompt_error(why.into());
+            self.state.borrow_mut().ask = Some(Ask::Basket(new));
+            return;
+        }
+        self.window.invoke_close_prompt();
+        if selected {
+            return self.change_basket(self.current_row());
+        }
+        let on = self.state.borrow().basket;
+        self.show_basket(on);
     }
 
     /// The selected rows, or all of them if nothing is selected.
@@ -605,10 +791,26 @@ impl Deep {
                 self.window.invoke_close_prompt();
                 self.open_items(items, how);
             }
-            Ask::Delete(items) => {
+            Ask::Delete(items, found) => {
                 self.window.invoke_close_prompt();
                 let core = self.core.clone();
                 self.core.run_user_job("delete", move || {
+                    let items = match found {
+                        Some(found) => {
+                            let (items, left) = tidy::may_go(&found, items);
+                            if left > 0 {
+                                core.tell(
+                                    &format!("{} stayed", format::plural(left, "item", "items")),
+                                    "One file with each content always stays, and so does what has changed.",
+                                );
+                            }
+                            items
+                        }
+                        None => items,
+                    };
+                    if items.is_empty() {
+                        return;
+                    }
                     if let Err(e) = execute(&Action::Recycle, &targets(&items), 0) {
                         core.tell("That could not be moved to the Recycle Bin", &e.to_string());
                     }
@@ -635,6 +837,16 @@ impl Deep {
                     self.show_selection();
                     self.index_changed();
                 }
+            }
+            Ask::Basket(new) => self.name_basket(new, text),
+            Ask::Discard(name) => {
+                self.window.invoke_close_prompt();
+                self.core.with_baskets(|b| {
+                    if b.here().name == name {
+                        b.discard();
+                    }
+                });
+                self.show_basket(false);
             }
             Ask::Forget(name) => {
                 self.window.invoke_close_prompt();
@@ -782,6 +994,22 @@ fn said(text: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_list_of_baskets_fits_the_current_one() {
+        let labels = |all: &[(&str, usize)], current| {
+            let all: Vec<_> = all.iter().map(|(n, c)| (n.to_string(), *c)).collect();
+            basket_menu(&all, current).into_iter().map(|e| e.0).collect::<Vec<_>>().join("|")
+        };
+        assert_eq!(labels(&[("", 0)], 0), "Without a name (0)|New basket…");
+        assert_eq!(
+            labels(&[("", 1_200), ("Printer", 3)], 0),
+            "Without a name (1,200)|Printer (3)|New basket…|Name this basket…|Empty this basket…"
+        );
+        assert!(labels(&[("", 0), ("Printer", 0)], 1).ends_with("|Rename this basket…|Delete this basket…"));
+        assert_eq!(short_name("Für den Drucker im Büro"), "Für den Drucker im…");
+        assert_eq!(short_name("Printer"), "Printer");
+    }
 
     #[test]
     fn rename_selects_up_to_the_extension() {

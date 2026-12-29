@@ -74,6 +74,18 @@ pub enum Density {
     #[serde(other)]
     Comfortable,
 }
+/// What dragging files from a list to a folder does, unless Ctrl or Shift is held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dragging {
+    Copy,
+    Move,
+    /// As in Explorer: moves on the same drive, copies to another.
+    #[default]
+    #[serde(other)]
+    Windows,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EnterOnFile {
@@ -123,6 +135,7 @@ pub struct General {
     pub max_rows: u32,
     /// Hide the launcher when another window is clicked.
     pub close_on_blur: bool,
+    pub dragging: Dragging,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -131,6 +144,8 @@ pub struct Hotkeys {
     pub double_ctrl: bool,
     /// Double Ctrl while the launcher is open moves the search to the deep search window.
     pub double_ctrl_again_deep: bool,
+    /// Ctrl held and Shift tapped twice: the actions of the folder that is open in Explorer.
+    pub folder_menu: bool,
     /// Chords such as `Ctrl+G`; empty means unbound. Empty by default: `Alt+Space` is the system menu.
     pub launcher: String,
     pub deep_search: String,
@@ -253,6 +268,8 @@ pub struct Appearance {
     pub always_checkboxes: bool,
     /// The menu of a result has every action, not the main ones and "More…".
     pub full_actions: bool,
+    /// Ids of the actions in the short menu, in their order. Empty: the usual ones.
+    pub menu: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -305,6 +322,7 @@ impl Default for General {
             launcher_position: None,
             max_rows: 10,
             close_on_blur: true,
+            dragging: Dragging::default(),
         }
     }
 }
@@ -314,6 +332,7 @@ impl Default for Hotkeys {
         Hotkeys {
             double_ctrl: true,
             double_ctrl_again_deep: true,
+            folder_menu: true,
             launcher: String::new(),
             deep_search: String::new(),
             quick_switch: "Ctrl+G".into(),
@@ -464,6 +483,7 @@ impl Default for Appearance {
             density: Density::Comfortable,
             always_checkboxes: false,
             full_actions: false,
+            menu: Vec::new(),
         }
     }
 }
@@ -603,6 +623,7 @@ impl Settings {
         self.actions.truncate(MAX_ITEMS);
 
         let a = &mut self.appearance;
+        a.menu.truncate(MAX_ITEMS);
         a.font_scale = if a.font_scale.is_finite() { a.font_scale.clamp(0.8, 1.6) } else { 1.0 };
 
         self.widget.position = self.widget.position.and_then(Point::clamped);
@@ -828,7 +849,7 @@ mod tests {
         assert_eq!(s.general.language, "en");
         assert!(s.general.show_tray && !s.general.start_with_windows);
         assert!(s.general.launcher_position.is_none());
-        assert!(s.hotkeys.double_ctrl && s.hotkeys.disable_in_fullscreen);
+        assert!(s.hotkeys.double_ctrl && s.hotkeys.folder_menu && s.hotkeys.disable_in_fullscreen);
         assert_eq!(s.hotkeys.launcher, "");
         assert_eq!(s.hotkeys.quick_switch, "Ctrl+G");
         assert_eq!(s.explorer.enter_on_file, EnterOnFile::Open);
@@ -865,6 +886,17 @@ mod tests {
         assert!(loaded.index.visited_folders);
         assert!(loaded.index.removable_allowed && loaded.index.volumes.is_empty());
         assert_eq!(loaded.index.extra_folders, [r"\\nas\media"]);
+    }
+
+    #[test]
+    fn hotkeys_written_before_the_folder_menu_keep_their_values() {
+        // Written by 0.5.1.
+        let map = persist::parse_object(&json(
+            r#"{"version":1,"hotkeys":{"double_ctrl":false,"launcher":"Alt+F1"}}"#,
+        ));
+        let (s, _, _) = Settings::from_map(map.unwrap()).unwrap();
+        assert!(!s.hotkeys.double_ctrl && s.hotkeys.folder_menu);
+        assert_eq!(s.hotkeys.launcher, "Alt+F1");
     }
 
     #[test]

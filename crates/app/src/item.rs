@@ -12,7 +12,7 @@ use windows_platform::shell::actions::Target;
 use windows_platform::shell::apps::AppEntry;
 use windows_platform::shell::icons::IconKey;
 
-use crate::{format, places, ResultRow, RowKind};
+use crate::{format, places, IconName, ResultRow, RowKind};
 
 /// `StableId::volume` of installed apps in the usage history.
 pub const APP_VOLUME: u64 = u64::MAX;
@@ -42,6 +42,12 @@ pub enum Kind {
     },
     /// Adds this folder to the favorites.
     Add(Box<Item>),
+    /// Does something with this folder: an entry of `exec::choices`, see `here.rs`.
+    Act {
+        folder: Box<Item>,
+        id: String,
+        icon: IconName,
+    },
     /// The row that carries out a prompt such as "Rename to".
     Prompt,
 }
@@ -55,6 +61,8 @@ pub struct Item {
     pub hits: Vec<(usize, usize)>,
     pub section: &'static str,
     pub badge: &'static str,
+    /// It, or a folder it is in, is hidden.
+    pub hidden: bool,
     /// Shows a star.
     pub favorite: bool,
     pub kind: Kind,
@@ -68,6 +76,7 @@ impl Item {
             hits: Vec::new(),
             section: "",
             badge: "",
+            hidden: false,
             favorite: false,
             kind,
         }
@@ -89,9 +98,8 @@ impl Item {
         item.hits = matcher::highlight(hit.name(), terms);
         if hit.flags & flags::OFFLINE != 0 {
             item.badge = "Online only";
-        } else if hit.flags & flags::HIDDEN != 0 {
-            item.badge = "Hidden";
         }
+        item.hidden = hit.hidden;
         item
     }
 
@@ -143,7 +151,16 @@ impl Item {
             Kind::Web { url } => format!("web:{url}"),
             Kind::Calc { .. } => "calc".into(),
             Kind::Add(folder) => format!("add:{}", folder.key()),
+            Kind::Act { id, .. } => format!("act:{id}"),
             Kind::Prompt => "prompt".into(),
+        }
+    }
+
+    /// In menus and for the keys of actions, a row that does something with a folder is that folder.
+    pub fn meant(self) -> Item {
+        match self.kind {
+            Kind::Act { folder, .. } => *folder,
+            _ => self,
         }
     }
 
@@ -163,7 +180,7 @@ impl Item {
             Kind::Path { is_dir: true, .. } => RowKind::Folder,
             Kind::Path { .. } => RowKind::File,
             Kind::App(_) => RowKind::App,
-            Kind::Builtin { .. } | Kind::User { .. } | Kind::Prompt => RowKind::Command,
+            Kind::Builtin { .. } | Kind::User { .. } | Kind::Act { .. } | Kind::Prompt => RowKind::Command,
             Kind::Web { .. } => RowKind::Web,
             Kind::Calc { .. } => RowKind::Calculator,
             Kind::Add(_) => RowKind::Add,
@@ -172,9 +189,10 @@ impl Item {
 
     pub fn row(&self, accent: Color, icon: Image) -> ResultRow {
         let (head, tail) = match &self.kind {
-            Kind::Path { .. } | Kind::Add(_) => format::split_path(&self.detail),
+            Kind::Path { .. } | Kind::Add(_) | Kind::Act { .. } => format::split_path(&self.detail),
             _ => (self.detail.as_str(), ""),
         };
+        let glyph = if let Kind::Act { icon, .. } = self.kind { icon } else { IconName::None };
         ResultRow {
             kind: self.row_kind(),
             title: highlight(&self.name, &self.hits, accent),
@@ -182,7 +200,9 @@ impl Item {
             path_head: head.into(),
             path_tail: tail.into(),
             icon,
+            glyph,
             badge: self.badge.into(),
+            hidden: self.hidden,
             favorite: self.favorite,
             group: self.section.into(),
             section: Default::default(),
@@ -316,6 +336,13 @@ mod tests {
         assert_ne!(add.key(), folder("a", 1, "").key());
         let row = Item { favorite: true, ..folder("a", 1, "") }.row(Color::default(), Image::default());
         assert!(row.favorite);
+        let act =
+            Kind::Act { folder: Box::new(folder("a", 1, "")), id: "copy-path".into(), icon: IconName::Copy };
+        let act = Item::new(act, "Copy path", "C:\\a");
+        let row = act.row(Color::default(), Image::default());
+        assert_eq!((row.kind, row.glyph), (RowKind::Command, IconName::Copy));
+        assert!(act.path().is_none() && !act.is_dir(), "it is no folder to drag or to tick");
+        assert_eq!(act.meant(), folder("a", 1, ""));
         let listed = [folder("a", 1, places::FAVORITES), folder("b", 2, places::FAVORITES)];
         let rows = rows(&listed, Color::default(), |_| Image::default());
         assert_eq!((rows[1].section.as_str(), rows[1].group.as_str()), ("", places::FAVORITES));

@@ -14,7 +14,7 @@ use crossbeam_channel::{unbounded, Receiver, RecvTimeoutError, Sender};
 use parking_lot::{Mutex, RwLock, RwLockReadGuard};
 use search_core::cancel::CancelSource;
 use search_core::{text, CancelToken, Hit, Query, RecordRef, Scope, StableId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
@@ -92,6 +92,22 @@ pub enum ScopeStatus {
     Incomplete,
 }
 
+/// Why something is not in the index, see [`Engine::missing`]. The paths are those of the folder that is
+/// the reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Missing {
+    /// Its drive or folder is not searched at all.
+    Drive,
+    /// The first scan is not done.
+    NotYet,
+    /// The user or the default list leaves this out.
+    LeftOut(String),
+    /// Only the name of this folder is indexed, for example `node_modules`.
+    Closed(String),
+    /// Nothing speaks against it: the index does not know it yet.
+    Unread,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SearchResults {
     pub hits: Vec<Ranked>,
@@ -114,6 +130,8 @@ pub type ScanFn =
 enum Command {
     Rebuild,
     Check,
+    /// Compares again, or only what is in the folder at this path.
+    Reread(Option<String>),
     ScanWith(ScanFn),
     Pause,
     Resume,
@@ -148,7 +166,7 @@ impl Volume {
             // Nothing has to stop for a resume: a scan that is running goes on.
             Command::Resume => false,
             // Nor for a check: the running scan is one.
-            Command::Check => self.status.lock().state != VolumeState::Scanning,
+            Command::Check | Command::Reread(_) => self.status.lock().state != VolumeState::Scanning,
             _ => true,
         };
         let _ = self.commands.send(c);
@@ -260,6 +278,7 @@ impl Engine {
             loaded: false,
             scanned: false,
             replacement: None,
+            reread: Vec::new(),
             stopped: false,
             rescan_at: None,
             backoff: Duration::ZERO,
@@ -320,6 +339,17 @@ impl Engine {
     /// Compares the index with the drive once and takes over what is different. It stays usable.
     pub fn check(&self, slot: u16) {
         self.command(slot, Command::Check);
+    }
+    /// Reads what is in this folder from the disk again, or the whole drive at its root. What the index
+    /// has stays searchable. False: the path is not indexed, or that is paused.
+    pub fn reread(&self, path: &str) -> bool {
+        let volumes = self.volumes.read().clone();
+        let Some((volume, comps)) = owner(&volumes, path) else { return false };
+        if volume.status.lock().state == VolumeState::Paused {
+            return false;
+        }
+        volume.send(Command::Reread((!comps.is_empty()).then(|| path.to_string())));
+        true
     }
     pub fn pause(&self, slot: u16) {
         self.command(slot, Command::Pause);
@@ -432,6 +462,41 @@ impl Engine {
         .flatten()
     }
 
+    /// Why this path, which exists, is not in the index. `None`: it is.
+    pub fn missing(&self, path: &str) -> Option<Missing> {
+        let volumes = self.volumes.read().clone();
+        let Some((volume, comps)) = owner(&volumes, path) else { return Some(Missing::Drive) };
+        let guard = volume.state.read();
+        let Some(st) = guard.as_ref() else { return Some(Missing::NotYet) };
+        let v = st.base.view();
+        let names: Vec<&str> = path.split(['\\', '/']).filter(|c| !c.is_empty()).collect();
+        // The path as it was typed, down to the component `n` below the root.
+        let upto = |n: usize| names[..names.len() - (comps.len() - n).min(names.len())].join("\\");
+        let mut dir = 0;
+        for n in 1..=comps.len() {
+            match st.lookup(&v, &comps[..n]) {
+                Some(node) => dir = node,
+                None => {
+                    let comp = &comps[n - 1];
+                    let excluded = st.rules.for_path(&comps[..n]) == Some(rules::PathRule::Exclude);
+                    if excluded || st.rules.excludes_name(comp) {
+                        return Some(Missing::LeftOut(upto(n)));
+                    }
+                    let around = st.meta(&v, st.current(dir)?).flags;
+                    if around & search_core::flags::CLOSED != 0 {
+                        return Some(Missing::Closed(upto(n - 1)));
+                    }
+                    let last = n == comps.len();
+                    if last && st.rules.leaves_out(comp, around & search_core::flags::PACKAGE != 0) {
+                        return Some(Missing::Closed(upto(n - 1)));
+                    }
+                    return Some(Missing::Unread);
+                }
+            }
+        }
+        None
+    }
+
     /// The record with this id, wherever it was moved to or whatever letter its drive has now.
     pub fn lookup_id(&self, id: StableId) -> Option<Hit> {
         let volumes = self.volumes.read().clone();
@@ -488,6 +553,10 @@ fn hit(st: &State, v: &base::View, record: RecordRef, (rel, name_at): (Vec<u8>, 
     let name_start = path.len();
     path.push_str(&String::from_utf8_lossy(&rel[name_at..]));
     text::wtf8_to_wide(&rel, &mut path_wide);
+    let hidden = m.flags & (search_core::flags::HIDDEN | search_core::flags::SYSTEM) != 0 || {
+        let above = st.chain(v, record.index).unwrap_or_default();
+        above.iter().skip(1).any(|&n| st.meta(v, n).flags & search_core::flags::HIDDEN != 0)
+    };
     if rel.is_empty() {
         path.push('\\');
         path_wide.push(b'\\' as u16);
@@ -499,6 +568,8 @@ fn hit(st: &State, v: &base::View, record: RecordRef, (rel, name_at): (Vec<u8>, 
         path_wide,
         name_start,
         flags: m.flags,
+        // The root of a drive is marked as a system folder.
+        hidden: hidden && !rel.is_empty(),
         size: unpack_size(m.size),
         modified: unpack_time(m.modified),
         score: 0,
@@ -598,6 +669,8 @@ struct Worker {
     scanned: bool,
     /// A replacement scan that has not started yet. It runs before the volume's own.
     replacement: Option<ScanFn>,
+    /// Folders to read again.
+    reread: Vec<String>,
     stopped: bool,
     /// When the rescan for lost changes is to run, while it is held back.
     rescan_at: Option<Instant>,
@@ -605,6 +678,35 @@ struct Worker {
     backoff: Duration,
     /// End of the last successful scan.
     scanned_at: Option<Instant>,
+}
+
+/// What listing a folder brought.
+#[derive(Default)]
+struct Owned {
+    changes: Vec<Change>,
+    ids: HashSet<u64>,
+    /// Folders that could not be listed: what the index has in them stays.
+    unread: HashSet<u64>,
+}
+
+impl EntrySink for Owned {
+    fn unread(&mut self, folder: u64) {
+        self.unread.insert(folder);
+    }
+    fn push(&mut self, e: crate::provider::RawEntry<'_>) {
+        self.ids.insert(e.id);
+        if e.flags & search_core::flags::UNLISTED != 0 {
+            self.unread.insert(e.id);
+        }
+        self.changes.push(Change::Upsert(crate::provider::OwnedEntry {
+            id: e.id,
+            parent: e.parent,
+            name: e.name.to_vec(),
+            size: e.size,
+            modified: e.modified,
+            flags: e.flags & !search_core::flags::UNLISTED,
+        }));
+    }
 }
 
 impl Worker {
@@ -615,6 +717,8 @@ impl Worker {
         while !self.stopped {
             if self.due || self.replacement.is_some() {
                 self.scan();
+            } else if let Some(path) = self.reread.pop() {
+                self.read_folder(path);
             } else {
                 self.poll();
             }
@@ -714,6 +818,11 @@ impl Worker {
             Command::Rebuild => (self.due, self.full, self.replacement) = (true, true, None),
             // One that is new, or was compared since the start, is right already.
             Command::Check => self.due |= self.loaded && !self.scanned,
+            Command::Reread(None) => self.due = true,
+            Command::Reread(Some(path)) => {
+                self.reread.retain(|p| *p != path);
+                self.reread.push(path);
+            }
             Command::ScanWith(f) => self.replacement = Some(f),
             Command::Rules(r) => {
                 if r.hash != self.rules.hash {
@@ -911,21 +1020,63 @@ impl Worker {
         self.fill_new_folders(new_dirs);
     }
 
-    /// A folder that the index did not know may have come with content: list it.
-    fn fill_new_folders(&mut self, dirs: Vec<u32>) {
-        struct Owned(Vec<Change>);
-        impl EntrySink for Owned {
-            fn push(&mut self, e: crate::provider::RawEntry<'_>) {
-                self.0.push(Change::Upsert(crate::provider::OwnedEntry {
-                    id: e.id,
-                    parent: e.parent,
-                    name: e.name.to_vec(),
-                    size: e.size,
-                    modified: e.modified,
-                    flags: e.flags & !search_core::flags::UNLISTED,
-                }));
+    /// Compares what the index has below a folder with the disk.
+    fn read_folder(&mut self, path: String) {
+        // As for a scan: what is waiting comes first, and the token must be newer.
+        let token = loop {
+            let token = self.token();
+            if !self.drain() {
+                break token;
+            }
+        };
+        if self.stopped {
+            return;
+        }
+        let known = {
+            let guard = self.volume.state.read();
+            guard.as_ref().and_then(|st| {
+                let v = st.base.view();
+                let dir = st.lookup(&v, &rules::components_below(&st.info.root, &path)?)?;
+                let node = st.current(dir)?;
+                let r = RecordRef { generation: st.generation, slot: self.volume.slot, index: node };
+                let h = hit(st, &v, r, st.rel_path(&v, node)?);
+                let closed = st.meta(&v, node).flags & search_core::flags::CLOSED != 0;
+                (h.is_dir() && !closed).then_some((dir, h.path_wide, h.id.file))
+            })
+        };
+        if let Some((dir, wide, id)) = known {
+            let mut found = Owned::default();
+            let read = self.provider.scan_folder(&wide, id, &mut found, &token);
+            if token.is_cancelled() {
+                // Another command came: this one is not forgotten.
+                self.reread.retain(|p| *p != path);
+                self.reread.push(path);
+                return;
+            }
+            // Cut short, or not there: nothing is taken away for that.
+            if read.is_ok() && !found.unread.contains(&id) {
+                self.change(|st| st.forget_below(dir, &found.ids, &found.unread));
+                self.add_found(found.changes);
+                self.dirty = true;
+                self.housekeeping();
+                self.set(VolumeState::Ready);
             }
         }
+        (self.on_event)(EngineEvent::Changed(self.volume.slot));
+    }
+
+    /// Entries of folders that were read to the end.
+    fn add_found(&mut self, found: Vec<Change>) {
+        for batch in found.chunks(APPLY_BATCH) {
+            self.change(|st| batch.iter().cloned().for_each(|c| st.apply(c, &mut Vec::new())));
+        }
+        if self.rules.smart() {
+            self.find_packages(&found);
+        }
+    }
+
+    /// A folder that the index did not know may have come with content: list it.
+    fn fill_new_folders(&mut self, dirs: Vec<u32>) {
         let token = self.token();
         for node in dirs {
             let known = {
@@ -940,7 +1091,7 @@ impl Worker {
                 })
             };
             let Some((path, id)) = known else { continue };
-            let mut found = Owned(Vec::new());
+            let mut found = Owned::default();
             // The folder may be gone again; whatever was read is still right.
             let _ = self.provider.scan_folder(&path, id, &mut found, &token);
             if token.is_cancelled() {
@@ -949,12 +1100,7 @@ impl Worker {
                 (self.due, self.cursor) = (true, None);
             }
             // `scan_folder` is recursive, so new folders among these need no further look.
-            for batch in found.0.chunks(APPLY_BATCH) {
-                self.change(|st| batch.iter().cloned().for_each(|c| st.apply(c, &mut Vec::new())));
-            }
-            if self.rules.smart() {
-                self.find_packages(&found.0);
-            }
+            self.add_found(found.changes);
         }
     }
 
@@ -978,7 +1124,8 @@ impl Worker {
     fn poll(&mut self) {
         let token = self.token();
         self.drain();
-        if self.stopped || self.due || self.replacement.is_some() || token.is_cancelled() {
+        let waiting = self.due || self.replacement.is_some() || !self.reread.is_empty();
+        if self.stopped || waiting || token.is_cancelled() {
             return;
         }
         let mut timeout = POLL;

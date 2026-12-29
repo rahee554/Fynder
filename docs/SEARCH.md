@@ -57,6 +57,8 @@ Grammar checked against `crates/search-core/src/parser.rs` at 96756b7. Items mar
 - Match tiers: exact name, prefix, word boundary, substring, fuzzy. The matcher is case folded and keeps the original text for display.
 - Fuzzy matching runs only when fewer than 24 exact results are found (`FUZZY_BELOW` in `crates/index-engine/src/search.rs`) and only for terms of two or more characters.
 - A quoted phrase is never fuzzy.
+- A typed kind (`lms video:`, `lms *.pdf`, a custom filter) lets the words also be only in the names of folders above (`Filters::inside`, `above` in `index-engine/src/search.rs`). A name with the word ranks first. `ext:` and the filter buttons do not do this: they only narrow the list, so the number on a button or a chart bar is what a click shows. Without a kind filter at least one word must be in the name when there is only one (`lms` alone finds the folder, not all that is in it). `lms\ video:` keeps only what is below a folder that matches `lms`.
+- When nothing is found and the text or the chosen folder is a path that exists, `nothing` (`app/src/search.rs`) says why (`Engine::missing`: drive not searched, first scan running, left out, name only, not read yet) and offers the Indexing settings or reading that folder again (`Engine::reread`, also F5 in deep search). Folders that can not be read then keep what the index has in them, and a drive that is away changes nothing.
 - Negative terms exclude after the search.
 - No regex.
 

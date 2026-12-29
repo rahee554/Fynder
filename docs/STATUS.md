@@ -36,6 +36,15 @@
 - The empty bar that the owner saw in 0.4.0 could not be made to stay on screen, with the old code either. What was seen and is fixed: when it opened again, its first picture was the tall, emptied one of the last search. If it stays empty with the next version too, the cause is still open.
 - Not run live in it: "Bring files here", the hints while Ctrl is held and Ctrl+C, Ctrl+X, Ctrl+H with real keys (their key checks passed), Liquid Glass over a real desktop, an Explorer that hangs, the check of large drives until its end.
 
+- New in 0.5.5 (SF-43 to SF-47, 2026-12-28): 573 tests passed, 0 failed, 23 ignored; clippy without warnings; the window pictures with their key checks passed on Windows 11.
+- Live run of it on a hidden Windows 11 desktop, a release build with a data folder and files of its own: the chart, `lms app.css`, the tidy-up list, three copies of a file found with all but one ticked, the question before deleting (cancelled), Alt with a letter that has no meaning, F5 on a folder that is read by walking, settings, a clean quit; 22 to 23 MB private memory. That run showed too high numbers on the filter buttons; they were fixed after it, and a second run with the new build showed the right ones, with `lms`, `lms video:`, `lms ext:pdf` and `a`.
+- Files in dialogs: with a real Open dialog and 400 files on a hidden desktop the file was marked after 100 to 294 ms.
+- A debug build beside the installed 0.5.1, with the owner's own data (2026-12-29): the installed one quit within 1.2 s, the new one went on with its indexes, and no drive index was built again. `scripts/debug.ps1` replaced a running debug build.
+- 0.5.5 before its tag (2026-12-29): all tests again with a temporary folder given by a short name (`RUNNER~1`, as on GitHub): 573 passed, 0 failed, 23 ignored.
+- Website: links and anchors checked; no overflow and no broken picture on six pages at 375, 768 and 1280 px.
+- Engine with 5 million made-up records: a word with a type that also looks into folders takes 3.7 ms (median).
+- Not run live in it: a drag with a real mouse, duplicates to the Recycle Bin, dialogs and Ctrl with Shift twice on a real desktop, a maximized window beside a taskbar that hides, `scripts/test-live.ps1`.
+
 ## Search on a real index (0.3.0)
 Engine alone, release build, 4 threads, a copy of a real index in format 3: 2.9 million items on one drive, 2026-12-26. Median of 21, other programs running.
 

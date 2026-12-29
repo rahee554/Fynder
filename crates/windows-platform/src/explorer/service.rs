@@ -197,7 +197,7 @@ impl ExplorerService {
     pub fn pick_file(&self, hwnd: RawHwnd, path: &str) -> Result<()> {
         shell::directory(&paths::split(path).ok_or(ExplorerError::NotFound)?.0)?;
         let path = path.to_owned();
-        self.act(ACTION_TIMEOUT, move |start, _| dialogs::pick_file(hwnd, &path, start))
+        self.act(ACTION_TIMEOUT, move |start, deadline| dialogs::pick_file(hwnd, &path, start, deadline))
     }
 }
 
