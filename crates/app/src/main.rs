@@ -44,11 +44,6 @@ fn own_data_folder() -> Option<PathBuf> {
     beside.is_dir().then_some(beside)
 }
 
-/// Built here and started from the source folder: a debug build, or `cargo run`, which sets the variable.
-fn in_development() -> bool {
-    cfg!(debug_assertions) || std::env::var_os("CARGO_MANIFEST_DIR").is_some()
-}
-
 /// winit asks for the raw events of the keyboard. While a window of a process with such a request is in
 /// front, Windows does not call the keyboard hook of that process, so a double tap on Ctrl would do
 /// nothing in our own windows. Nothing here needs the raw events.
@@ -69,9 +64,10 @@ fn run() -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
     if let Some(dir) = &own_data {
         instance::set_profile(&dir.to_string_lossy().to_lowercase());
     }
-    // The installed Fynder makes room, and this one goes on with its index, settings and history. A copy
-    // with its own data folder runs beside it.
-    if own_data.is_none() && in_development() && args.first().is_none_or(|a| a != "--quit") {
+    // A running copy at another place makes room, and this one goes on with its index, settings and
+    // history. Without this, a new installation would only ever open the old copy. One with its own data
+    // folder runs beside it.
+    if own_data.is_none() && args.first().is_none_or(|a| a != "--quit") {
         instance::take_over()?;
     }
     let _guard = match instance::acquire(&args)? {

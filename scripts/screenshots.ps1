@@ -43,6 +43,7 @@ $docs = @(
     @('gather-{t}',              'deep-gather-{t}',        1),
     @('this-folder-{t}',         'bar-here-actions-{t}',   1),
     @('not-found-{t}',           'deep-why-{t}',           1),
+    @('deep-start-{t}',          'deep-start-{t}',         1),
     @('duplicates-{t}',          'deep-copies-{t}',        1),
     @('chart-{t}',               'deep-chart-{t}-1000',    1),
     @('basket-{t}',              'deep-basket-{t}',        1),

@@ -431,6 +431,7 @@ fn run(core: &Core, request: &Request, cancel: &CancelToken) -> Answer {
         answer.message = Message {
             title: "Search files and folders".into(),
             detail: "Type part of a name, or choose a filter above.".into(),
+            fix: Fix::Start,
             ..Default::default()
         };
         return answer;
@@ -490,10 +491,11 @@ fn run(core: &Core, request: &Request, cancel: &CancelToken) -> Answer {
                 ..Default::default()
             };
         }
-        if request.found.is_some() {
+        if let Some(found) = &request.found {
+            let what = if found.large_only { "Files of 1 MB and more were compared. " } else { "" };
             answer.message = Message {
                 title: "Nothing to tidy up here".into(),
-                detail: "Esc goes back to the search.".into(),
+                detail: format!("{what}Esc goes back to the search."),
                 ..Default::default()
             };
         } else if request.basket {

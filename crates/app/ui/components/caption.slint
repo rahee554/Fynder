@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { Label } from "basics.slint";
 
 /// The state of the window's own buttons. Windows says where the pointer is, because it handles them
 /// itself: moving, double click and the snap layouts work like in every other window.
@@ -37,6 +38,18 @@ component CaptionButton inherits Rectangle {
             : Caption.active ? Theme.text : Theme.text-dim;
         accessible-role: none;
     }
+}
+
+/// Icon and name of the program at the upper left, as in the title bar of Windows. It takes no clicks.
+export component AppName inherits HorizontalLayout {
+    x: 0;
+    y: 0;
+    height: Caption.bar;
+    alignment: start;
+    padding-left: Theme.s4;
+    spacing: 8px;
+    VerticalLayout { alignment: center; Image { width: 16px; height: 16px; source: @image-url("../assets/mark.svg"); accessible-role: none; } }
+    Label { text: "Fynder"; font-weight: 600; color: Theme.text-dim; }
 }
 
 /// The top of a big window: no strip, only the three buttons on whatever lies below. It takes no clicks.

@@ -63,9 +63,13 @@ const WAIT: Duration = Duration::from_secs(8);
 /// How long a copy that was asked to quit may take to save what it has.
 const QUIT_WAIT: Duration = Duration::from_secs(20);
 
-/// For a program that was just built: a running copy of another file, such as the installed one, is
-/// asked to quit, so that this one can go on with the same data. A running copy of the same file stays
-/// and gets the arguments from `acquire` as usual.
+/// Follows `--quit` when another copy asks: a file operation that runs is not to be cut off. Copies up to
+/// 0.5.5 do not know it and quit.
+pub const IF_IDLE: &str = "--if-idle";
+
+/// The copy that is started is the one the user gets: a running copy of another file, such as an older
+/// portable one after an installation, is asked to quit, so that this one can go on with the same data.
+/// A running copy of the same file stays and gets the arguments from `acquire` as usual.
 pub fn take_over() -> Result<()> {
     let class = super::wide(&window_class()?);
     // SAFETY: the class name outlives the call.
@@ -76,14 +80,20 @@ pub fn take_over() -> Result<()> {
     // SAFETY: `pid` outlives the call.
     unsafe { GetWindowThreadProcessId(other, Some(&mut pid)) };
     let theirs = super::hook::process_path(pid);
-    let ours = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    // A program that can not be asked for its path is not ours either.
-    if theirs.is_some_and(|t| t.eq_ignore_ascii_case(&ours)) {
+    // Both from Windows in the same way: this one may have been started by a short path.
+    let ours = super::hook::process_path(std::process::id());
+    if !other_file(theirs.as_deref(), ours.as_deref()) {
         return Ok(());
     }
-    forward(&["--quit".to_string()])?;
+    // It may be ending already and take no orders any more. What counts is that it ends.
+    let _ = forward(&["--quit".to_string(), IF_IDLE.to_string()]);
     let name = format!("Local\\Fynder-{:016x}", user_hash()?);
     wait_for_end(&name, QUIT_WAIT)
+}
+
+/// A program that can not be asked for its path is left alone.
+fn other_file(theirs: Option<&str>, ours: Option<&str>) -> bool {
+    matches!((theirs, ours), (Some(t), Some(o)) if t.to_lowercase() != o.to_lowercase())
 }
 
 /// Until the mutex is gone. The window may be there a little longer than the program takes orders, so
@@ -92,7 +102,7 @@ fn wait_for_end(name: &str, wait: Duration) -> Result<()> {
     let until = Instant::now() + wait;
     while create_mutex(name)?.1 {
         if Instant::now() >= until {
-            return Err(Error::new(E_FAIL, "The running Fynder did not quit"));
+            return Err(Error::new(E_FAIL, "Another Fynder is running and did not close"));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -358,6 +368,14 @@ mod tests {
         let _old = create_mutex(&name).unwrap();
         assert!(acquire_within(&name, Duration::from_millis(100), || Ok(false)).is_err());
         assert!(matches!(acquire_within(&name, Duration::ZERO, || Ok(true)), Ok(Instance::Forwarded)));
+    }
+
+    #[test]
+    fn only_a_copy_of_another_file_has_to_go() {
+        let installed = Some(r"C:\Program Files\Fynder\fynder.exe");
+        assert!(other_file(Some(r"D:\Tools\fynder.exe"), installed));
+        assert!(!other_file(Some(r"c:\program files\fynder\FYNDER.EXE"), installed));
+        assert!(!other_file(None, installed) && !other_file(installed, None));
     }
 
     #[test]

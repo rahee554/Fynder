@@ -106,6 +106,12 @@ pub fn is_empty_folder(path: &Path) -> bool {
     plain && std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_none())
 }
 
+/// An ordinary file of 0 bytes. A link has that size too, and so has what stands for an app of the Store.
+pub fn is_empty_file(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .is_ok_and(|m| m.is_file() && m.len() == 0 && m.file_attributes() & (0x400 | NOT_HERE) == 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testutil::TempDir;
@@ -148,5 +154,8 @@ mod tests {
         assert!(!is_empty_folder(&at("full")) && is_empty_folder(&at("full").join("inner")));
         std::fs::write(at("file"), "x").expect("write");
         assert!(!is_empty_folder(&at("file")) && !is_empty_folder(&at("gone")));
+        std::fs::write(at("nothing"), "").expect("write");
+        assert!(is_empty_file(&at("nothing")) && !is_empty_file(&at("file")));
+        assert!(!is_empty_file(&at("gone")) && !is_empty_file(&at("full")));
     }
 }

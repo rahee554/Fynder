@@ -824,7 +824,13 @@ fn tidy_states(dir: &Path) {
                 ]));
                 s.ui.invoke_open_menu("baskets".into(), 1);
                 s.save(dir, &format!("deep-baskets-{name}"));
-                s.ui.set_menu_items(texts(&["Duplicate files", "Empty folders", "Large files, over 100 MB"]));
+                s.ui.set_menu_items(texts(&[
+                    "Duplicate files",
+                    "Empty files, 0 bytes",
+                    "Empty folders",
+                    "Large files, over 100 MB",
+                    "Not changed for two years",
+                ]));
                 s.ui.invoke_open_menu("tidy".into(), -1);
                 s.save(dir, &format!("deep-tidy-menu-{name}"));
                 s.ui.invoke_prepare();
@@ -886,6 +892,20 @@ fn tidy_states(dir: &Path) {
             s.save(dir, &format!("deep-chart-{name}-{width}"));
         }
         copies(dir, dark, name);
+        let (mut s, _) = deep(dark, 1.0, 0, &[]);
+        s.ui.invoke_set_query("".into(), false);
+        s.ui.set_summary("".into());
+        s.ui.set_start(true);
+        s.ui.set_notice(Notice {
+            icon: IconName::Search,
+            title: "Search files and folders".into(),
+            detail: "Type part of a name, or choose a filter above.".into(),
+        });
+        s.resize(960.0, 480.0);
+        s.save(dir, &format!("deep-start-{name}"));
+        s.ui.set_tidy("Duplicates".into());
+        s.ui.set_tidy_text("42%".into());
+        s.save(dir, &format!("deep-looking-{name}"));
         let (mut s, _) = deep(dark, 1.0, 0, &[]);
         s.ui.invoke_set_query(r"D:\Work\node_modules".into(), false);
         s.ui.set_summary("No results".into());
@@ -970,6 +990,8 @@ fn tidy_checks() {
     s.chord(Key::Alt, "f");
     s.hold(Key::Control, |s| s.chord(Key::Shift, "B"));
     assert_eq!(take(), "read-again menu:tidy menu:bring menu:baskets");
+    s.chord(Key::Alt, "d");
+    assert_eq!(take(), "tidy-copies");
     let before = s.ui.get_query();
     s.chord(Key::Alt, "a");
     assert_eq!(take(), "", "only among duplicates");

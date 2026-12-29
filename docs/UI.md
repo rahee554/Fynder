@@ -136,9 +136,9 @@ A compact choice in the query row, left of the three buttons: **Any time**, **La
 A fourth theme, never the default. `windows-platform/src/input/glass.rs` takes the part of the screen behind the window just before it shows (the window is left out of the picture), makes it small, blurs it and tints it so that text keeps 4.5:1; `GlassSheet` draws it and `GlassRim` the light edge. The picture is a still one, only in memory, and is dropped when the window hides. It costs 20 to 50 ms at opening. Settings and deep search use the live backdrop of Windows instead (22H2 or newer, `input/frame.rs`, `app/src/framed.rs`), so no picture is taken for them. A contrast theme of Windows wins.
 
 ### Folder, tidying up, chart and baskets
-- **Big windows:** deep search and settings draw their own caption with minimize, maximize and close (`components/caption.slint`, 32 px high); Windows keeps moving, sizing and snap (WINDOWS.md).
+- **Big windows:** deep search and settings draw their own caption with icon, name, minimize, maximize and close (`components/caption.slint`, 32 px high); Windows keeps moving, sizing and snap (WINDOWS.md).
 - **This folder** (bar, or launcher over a folder; not file dialogs or This PC): arrow up on the first row puts the open folder above the results with the badge "This folder", or up to three actions that fit the typed words (`app/src/here.rs`). A hint beside the field names the best one. Arrow down or Esc brings the results back. Ctrl held and Shift twice opens its action menu; switch on the General page.
-- **Tidy up** (Alt+O): duplicate files, empty folders, large files, not changed for two years. Duplicates stay in their groups; Alt+A ticks all but one; Delete goes to the Recycle Bin.
+- **Tidy up** (Alt+O): duplicate files (also Alt+D and a button in the footer), empty files, empty folders, large files, not changed for two years. Duplicates stay in their groups; Alt+A ticks all but one; Delete goes to the Recycle Bin. The empty start page has buttons for the first three.
 - **What is in here** (Alt+I, and in the actions of a folder or drive): a pane with bars by file extension and by folder; a click narrows the search.
 - **Bring to one folder** (Alt+F): the "Bring files here" mode, started from a search.
 - **Baskets:** the one without a name plus up to 20 named ones; Ctrl+Shift+B or the arrow beside "Basket" lists them.
@@ -182,7 +182,7 @@ Focus stays in the text field. Keys go through its `key-pressed`, so typing, IME
 | Alt+E | | export |
 | Arrow up on the first row | the folder you are in | |
 | Ctrl held, Shift twice | menu of the open folder (also from Explorer) | |
-| Alt+O, Alt+A | | tidy up, tick all but one |
+| Alt+O, Alt+D, Alt+A | | tidy up, find duplicates, tick all but one |
 | Alt+I | | what is in here |
 | Alt+F | | bring to one folder |
 | Ctrl+Shift+B | | list of baskets |

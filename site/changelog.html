@@ -45,6 +45,8 @@
 <div class="wrap doc">
 <nav class="toc" aria-labelledby="toc-h"><h2 id="toc-h">On this page</h2><ul>
 <li><a href="#unreleased">Unreleased</a></li>
+<li><a href="#v0.5.6">0.5.6, 2026-12-30</a>
+<ul><li><a href="#v0.5.6-added">Added</a></li><li><a href="#v0.5.6-fixed">Fixed</a></li></ul></li>
 <li><a href="#v0.5.5">0.5.5, 2026-12-29</a>
 <ul><li><a href="#v0.5.5-added">Added</a></li><li><a href="#v0.5.5-changed">Changed</a></li><li><a href="#v0.5.5-fixed">Fixed</a></li></ul></li>
 <li><a href="#v0.5.1">0.5.1, 2026-12-28</a>
@@ -59,7 +61,26 @@
 <div class="log">
 <section class="release next" id="unreleased" aria-labelledby="unreleased-h">
 <div class="rel"><h2 id="unreleased-h">Unreleased</h2> <span class="tag">Not in a download yet</span></div>
-<p class="sum">Nothing yet. Changes that are made but not in a release are listed here. <a href="https://github.com/rahee554/Fynder/compare/v0.5.5...HEAD">See the newest work on GitHub</a>.</p>
+<p class="sum">Nothing yet. <a href="https://github.com/rahee554/Fynder/compare/v0.5.6...HEAD">See the newest work on GitHub</a>.</p>
+</section>
+
+<section class="release" id="v0.5.6" aria-labelledby="v0.5.6-h">
+<div class="rel"><h2 id="v0.5.6-h">0.5.6</h2> <time class="date" datetime="2026-12-30">2026-12-30</time></div>
+<p class="sum">Find duplicates with one click, and files with nothing in them.</p>
+<div class="group added" id="v0.5.6-added">
+<h3>Added</h3>
+<ul>
+<li><h4>Find duplicates with one click</h4><p>Deep search has a button for it, also when you have typed nothing. Alt+D does the same.</p></li>
+<li><h4>Empty files</h4><p>"Tidy up" (Alt+O) finds files of 0 bytes. Tick all with Alt+A, and Delete moves them to the Recycle Bin. Files that are empty on purpose stay out of the list, such as <code>.gitkeep</code>, <code>__init__.py</code>, lock files and downloads that are still running.</p></li>
+</ul>
+</div>
+<div class="group fixed" id="v0.5.6-fixed">
+<h3>Fixed</h3>
+<ul>
+<li><h4>Icon and name are back in deep search</h4><p>They went away with the title bar. Now they are at the upper left, as in the settings.</p></li>
+<li><h4>The Fynder you start is the one you get</h4><p>If another copy was running from a different folder, such as a portable one, starting the installed Fynder only opened that other copy, so an update seemed to do nothing. Now the running copy closes and the one you started goes on with the same index, settings and history. A running copy or move is not cut off.</p></li>
+</ul>
+</div>
 </section>
 
 <section class="release" id="v0.5.5" aria-labelledby="v0.5.5-h">

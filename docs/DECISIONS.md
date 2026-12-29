@@ -148,8 +148,9 @@
 - **Live glass (DWM backdrop) for the big windows, a captured picture for the launcher and the Explorer bar,** which are borderless and have to appear at once.
 - **A file in a dialog is marked through UI Automation.** Open and Save are never pressed.
 - **Duplicates:** same size first, then content; checked again before deletion; never the last copy; only to the Recycle Bin.
+- **Empty files:** 0 bytes in the index and again on the disk, and once more before deletion. Left out: links, files from the last hour (downloads that run have an empty file with their name) and names that work by being there (`is_a_sign` in `deep/tidy.rs`).
 - **Baskets with a name are kept (`baskets.json`); the one without a name is not.**
 - **Folder actions are arrow up and Ctrl with Shift twice, not Ctrl+Shift+Right,** because Explorer selects with that.
 - **Only a typed kind looks into folders (`lms video:`, `lms *.pdf`), `ext:` and the filter buttons do not.** A button or a chart bar has a number, and a click must show that many files.
 - **The label while dragging says what Fynder offers, not what the target does.** A program that takes files only as a copy copies them, even if the label says "Move". Nothing is lost by that.
-- **A build from the source folder takes the place of the installed Fynder (owner).** A debug build, or one started with `cargo run`, asks a running copy at another path to quit, waits until it has ended and uses the same data folder: two programs must never write one index. Not with `FYNDER_DATA` or a `fynder-data` folder, and never in an installed program.
+- **The copy that is started takes the place of one that runs from another path (owner for builds from the source folder; for all copies since 2026-12-29).** It asks the other to quit, waits until it has ended and uses the same data folder: two programs must never write one index. Before that, an installed 0.5.5 only opened a build that was still running, and the update seemed to have failed. The other one stays while it copies, moves or deletes, and says so. Not with `FYNDER_DATA` or a `fynder-data` folder.

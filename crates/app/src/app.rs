@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use windows_platform::events::{CapturedKey, PlatformEvent, RawHwnd, TrayCommand, TypeHost, TypeTarget};
 use windows_platform::explorer::dialogs;
-use windows_platform::input::{window, HotkeySpec, InputConfig, TrayStatus};
+use windows_platform::input::{instance, window, HotkeySpec, InputConfig, TrayStatus};
 use windows_platform::sys;
 
 use crate::core::{Core, Notice, Summary};
@@ -437,6 +437,13 @@ impl App {
             Some("--install-update") if cfg!(feature = "live-input") => self.install_update(true),
             Some("--settings") => self.open_settings(0),
             Some("--deep") => self.open_deep(&args[1..].join(" "), None),
+            // Another copy wants to take over.
+            Some("--quit")
+                if args.get(1).is_some_and(|a| a == instance::IF_IDLE)
+                    && self.core.updates.busy(&self.core) =>
+            {
+                self.core.tell(update::BUSY_TITLE, update::BUSY_TEXT);
+            }
             Some("--quit") => self.quit(),
             _ => self.show_launcher("", None),
         }

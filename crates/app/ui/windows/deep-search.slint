@@ -2,7 +2,7 @@ import { Theme } from "../theme.slint";
 import { DeepRow, Column, Filter, Modifiers, Status, Notice, Preview, Prompt, NameRow, IconName, ChartBar } from "../types.slint";
 import { Icon } from "../components/icon.slint";
 import { Label, HitText, PathText, Edge, KeyHint, StatusText, ProgressLine, NoticeView, ScrollBar, GlassLight } from "../components/basics.slint";
-import { Caption, WindowCaption } from "../components/caption.slint";
+import { AppName, Caption, WindowCaption } from "../components/caption.slint";
 import { QueryField, ScopeChip, Nav } from "../components/query.slint";
 import { RowIcon, PreviewPane } from "../components/results.slint";
 import { ChartPane } from "../components/chart.slint";
@@ -223,7 +223,9 @@ export component DeepSearchWindow inherits Window {
     in property <bool> has-baskets;
     /// The folder that files are brought to. Empty: an ordinary search.
     in property <string> gather;
-    /// `Duplicates` or `Empty folders` while they are looked for or shown, with `42%` or what they come to.
+    /// Nothing is asked for yet: the empty list offers what can be done without typing.
+    in property <bool> start;
+    /// `Duplicates`, `Empty files` or `Empty folders` while they are looked for or shown, with `42%` or what they come to.
     in property <string> tidy;
     in property <string> tidy-text;
     in property <bool> tidy-ready;
@@ -308,7 +310,7 @@ export component DeepSearchWindow inherits Window {
     /// Right click (window coordinates) or Ctrl+O and the menu key: native shell menu.
     callback context-menu(index: int, x: length, y: length);
     /// `copy`, `cut`, `copy-path` (Ctrl+Shift+C), `delete` (recycle bin), `rename` (F2), `tag` (Alt+T),
-    /// `undo` (Ctrl+Z), `basket` (Alt+B: put in or take out), `basket-show` (Ctrl+B), `read-again` (F5)
+    /// `tidy-copies` (Alt+D), `tidy-files`, `tidy-folders`, `undo` (Ctrl+Z), `basket` (Alt+B: put in or take out), `basket-show` (Ctrl+B), `read-again` (F5)
     callback command(id: string);
     callback preview-requested(index: int);
     callback scope-removed();
@@ -487,6 +489,7 @@ export component DeepSearchWindow inherits Window {
             if (e.text.to-lowercase() == "p") { toggle-preview(); return accept; }
             if (e.text.to-lowercase() == "i") { toggle-chart(); return accept; }
             if (e.text.to-lowercase() == "o") { root.want-menu("tidy"); return accept; }
+            if (e.text.to-lowercase() == "d") { root.command("tidy-copies"); return accept; }
             if (e.text.to-lowercase() == "a" && root.tidy-ready && rows.length > 0) { root.tick-copies(); return accept; }
             if (e.text.to-lowercase() == "c" && rows.length > 0) { root.want-menu("copy-to"); return accept; }
             if (e.text.to-lowercase() == "m" && rows.length > 0) { root.want-move(); return accept; }
@@ -537,6 +540,7 @@ export component DeepSearchWindow inherits Window {
     min-height: 320px;
     forward-focus: field;
 
+    AppName { }
     WindowCaption { }
     if Theme.glass && !Theme.high-contrast: GlassLight { }
 
@@ -889,8 +893,19 @@ export component DeepSearchWindow inherits Window {
         }
         if rows.length == 0 && notice.title != "": VerticalLayout {
             alignment: center;
-            NoticeView { notice: root.notice; }
-            if root.notice-action != "": HorizontalLayout {
+            NoticeView {
+                notice: root.tidy != "" && !root.tidy-ready
+                    ? { icon: IconName.tidy, title: "Looking for " + root.tidy.to-lowercase(), detail: "The list appears when Fynder is done. Esc stops it." }
+                    : root.notice;
+            }
+            if root.start && root.tidy == "": HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Button { text: "Find duplicates"; icon: IconName.copy; clicked => { root.command("tidy-copies"); field.focus(); } }
+                Button { text: "Empty files"; icon: IconName.file; clicked => { root.command("tidy-files"); field.focus(); } }
+                Button { text: "Empty folders"; icon: IconName.folder; clicked => { root.command("tidy-folders"); field.focus(); } }
+            }
+            if root.notice-action != "" && (root.tidy == "" || root.tidy-ready): HorizontalLayout {
                 alignment: center;
                 Button { text: root.notice-action; clicked => { root.notice-clicked(); field.focus(); } }
             }
@@ -957,7 +972,12 @@ export component DeepSearchWindow inherits Window {
                     IconButton { size: 30px * Theme.font-scale; icon: IconName.close; label: "Select nothing"; clicked => { root.select-none(); field.focus(); } }
                 }
             }
-            if root.selected-count == 0 && root.gather == "" && root.tidy == "" && rows.length > 0 && root.width > 780px * Theme.font-scale: VerticalLayout {
+            if root.selected-count == 0 && root.gather == "" && root.tidy == "" && rows.length > 0 && root.width > 700px * Theme.font-scale: VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                FootButton { text: "Find duplicates"; keys: "Alt+D"; icon: IconName.copy; clicked => { root.command("tidy-copies"); field.focus(); } }
+            }
+            if root.selected-count == 0 && root.gather == "" && root.tidy == "" && rows.length > 0 && root.width > 900px * Theme.font-scale: VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 0;
                 FootButton { text: "Bring to one folder…"; keys: "Alt+F"; icon: IconName.folder; on: root.menu == "bring"; clicked => { root.want-menu("bring"); } }

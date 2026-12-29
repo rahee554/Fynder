@@ -87,6 +87,8 @@ pub enum Fix {
     Read(String),
     /// Empty the basket, after a question.
     Empty,
+    /// Nothing was asked for: what works without typing is offered.
+    Start,
 }
 
 #[derive(Clone, Debug)]

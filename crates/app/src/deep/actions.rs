@@ -34,8 +34,13 @@ const TAG_ROWS: usize = 14;
 const ANY_TAG: &str = "Any tag";
 const EXPORTS: [&str; 3] = ["Save as a CSV file…", "Save the paths as text…", "Copy as a table"];
 /// The order is that of `menu_chosen`.
-const TIDY: [&str; 4] =
-    ["Duplicate files", "Empty folders", "Large files, over 100 MB", "Not changed for two years"];
+const TIDY: [&str; 5] = [
+    "Duplicate files",
+    "Empty files, 0 bytes",
+    "Empty folders",
+    "Large files, over 100 MB",
+    "Not changed for two years",
+];
 const OPEN_MAX: usize = 100;
 const ACT_MAX: usize = 10_000;
 /// Items the Windows menu is asked for at most.
@@ -222,6 +227,9 @@ impl Deep {
             "delete" => return self.start_delete(row),
             "tag" => return self.start_tags(row),
             "undo" => return self.start_undo(),
+            "tidy-copies" => return self.start_tidy(tidy::Job::Duplicates),
+            "tidy-files" => return self.start_tidy(tidy::Job::EmptyFiles),
+            "tidy-folders" => return self.start_tidy(tidy::Job::EmptyFolders),
             "tidy-stop" => {
                 self.stop_tidy();
                 return self.submit(false);
@@ -343,8 +351,9 @@ impl Deep {
             "export" => self.export([Format::Csv, Format::Paths, Format::Table][index.min(2)]),
             "tidy" => match index {
                 0 => self.start_tidy(tidy::Job::Duplicates),
-                1 => self.start_tidy(tidy::Job::EmptyFolders),
-                2 => {
+                1 => self.start_tidy(tidy::Job::EmptyFiles),
+                2 => self.start_tidy(tidy::Job::EmptyFolders),
+                3 => {
                     self.sort_on(SortKey::Size, true);
                     self.add_words("size:>100mb");
                 }

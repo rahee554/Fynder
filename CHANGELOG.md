@@ -12,6 +12,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-30
+
+### Added
+
+- **Find duplicates with one click.** Deep search has a button for it, also when you have typed nothing. Alt+D does the same.
+- **Empty files.** "Tidy up" (Alt+O) finds files of 0 bytes. Tick all with Alt+A, and Delete moves them to the Recycle Bin. Files that are empty on purpose stay out of the list, such as `.gitkeep`, `__init__.py`, lock files and downloads that are still running.
+
+### Fixed
+
+- **Icon and name are back in deep search.** They went away with the title bar. Now they are at the upper left, as in the settings.
+- **The Fynder you start is the one you get.** If another copy was running from a different folder, such as a portable one, starting the installed Fynder only opened that other copy, so an update seemed to do nothing. Now the running copy closes and the one you started goes on with the same index, settings and history. A running copy or move is not cut off.
+
 ## [0.5.5] - 2026-12-29
 
 ### Added
@@ -183,7 +195,8 @@ The first public version. It is a preview: the main features work, and reports f
 - The interface is in English only.
 - What is still missing compared with similar programs is listed in [docs/PARITY.md](https://github.com/rahee554/Fynder/blob/main/docs/PARITY.md).
 
-[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.5.5...HEAD
+[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.5.6...HEAD
+[0.5.6]: https://github.com/rahee554/Fynder/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/rahee554/Fynder/compare/v0.5.1...v0.5.5
 [0.5.1]: https://github.com/rahee554/Fynder/compare/v0.4.0...v0.5.1
 [0.4.0]: https://github.com/rahee554/Fynder/compare/v0.3.0...v0.4.0

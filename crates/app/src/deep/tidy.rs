@@ -1,4 +1,4 @@
-//! Finds files with the same content and empty folders. Reads only; what goes, and to the Recycle Bin at
+//! Finds files with the same content, empty files and empty folders. Reads only; what goes, and to the Recycle Bin at
 //! most, is decided by the user afterwards. Everything here runs on worker threads.
 use index_engine::{Ranked, SearchOptions};
 use search_core::{flags, text, CancelToken, Query, RecordRef, Scope, StableId};
@@ -14,10 +14,13 @@ use crate::item::Item;
 const MAX_ROWS: usize = 50_000;
 /// Without words and folder: only files from this size on. Smaller ones free nothing worth the reading.
 const LARGE: u64 = 1 << 20;
+/// A download has an empty file with its name while it runs, and programs fill a new file a little later.
+const SETTLED: i64 = 60 * 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Job {
     Duplicates,
+    EmptyFiles,
     EmptyFolders,
 }
 
@@ -45,9 +48,12 @@ pub struct Group {
 #[derive(Debug, Default)]
 pub struct Found {
     pub groups: Vec<Group>,
-    pub folders: Vec<StableId>,
+    /// Files or folders with nothing in them.
+    pub empty: Vec<StableId>,
     /// Not all of it: there were more than fit.
     pub cut: bool,
+    /// Only files from [`LARGE`] on were compared.
+    pub large_only: bool,
 }
 
 impl Found {
@@ -57,7 +63,16 @@ impl Found {
     }
 }
 
-/// How far the search is.
+/// Files that do their work by being there, such as the one that makes a folder a Python package. They are
+/// empty on purpose.
+fn is_a_sign(folded: &str) -> bool {
+    let ends = [".lock", ".lck", ".pid", ".stamp", ".timestamp", ".flag", ".marker", ".tag", ".keep"];
+    folded.starts_with('.')
+        || matches!(folded, "__init__.py" | "__init__.pyi" | "py.typed")
+        || ends.iter().any(|e| folded.ends_with(e))
+}
+
+/// How far the search is, in bytes that are read or in items that are looked at.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Progress {
     pub read: u64,
@@ -98,10 +113,12 @@ pub fn find(
     }
     let everywhere = query.is_blank() && opts.only.is_none();
     query.filters.dirs = Some(folders);
-    if !folders {
-        let least = if everywhere { LARGE } else { 1 };
-        let (from, to) = query.filters.size.unwrap_or((0, u64::MAX));
-        query.filters.size = Some((from.max(least), to));
+    let (from, to) = query.filters.size.unwrap_or((0, u64::MAX));
+    match job {
+        Job::Duplicates => query.filters.size = Some((from.max(if everywhere { LARGE } else { 1 }), to)),
+        Job::EmptyFiles if from > 0 => return Found::default(),
+        Job::EmptyFiles => query.filters.size = Some((0, 0)),
+        Job::EmptyFolders => {}
     }
     opts.limit = usize::MAX;
     opts.hidden = index_engine::Hidden::None;
@@ -125,19 +142,46 @@ pub fn find(
         });
     }
     match job {
-        Job::Duplicates => duplicates(list, cancel, step),
+        Job::Duplicates => Found { large_only: everywhere, ..duplicates(list, cancel, step) },
+        Job::EmptyFiles => {
+            let settled = crate::format::now() - SETTLED;
+            list.retain(|c| c.modified < settled && !is_a_sign(&file_name(&c.path)));
+            empty(list, cancel, step, content::is_empty_file)
+        }
         Job::EmptyFolders => {
-            let empty = |c: &Candidate| {
-                !cancel.is_cancelled()
-                    && core.engine.list_folder(&c.path, 1).is_empty()
-                    && content::is_empty_folder(Path::new(&c.path))
-            };
-            let mut folders: Vec<StableId> = list.into_iter().filter(empty).map(|c| c.id).collect();
-            let cut = folders.len() > MAX_ROWS;
-            folders.truncate(MAX_ROWS);
-            Found { folders, cut, ..Default::default() }
+            list.retain(|c| cancel.is_cancelled() || core.engine.list_folder(&c.path, 1).is_empty());
+            empty(list, cancel, step, content::is_empty_folder)
         }
     }
+}
+
+fn file_name(path: &str) -> String {
+    text::fold(path.rsplit('\\').next().unwrap_or(path))
+}
+
+/// Those of `list` that have nothing in them on the disk either.
+fn empty(
+    list: Vec<Candidate>,
+    cancel: &CancelToken,
+    mut step: impl FnMut(Progress),
+    is_empty: fn(&Path) -> bool,
+) -> Found {
+    let total = list.len() as u64;
+    let mut found = Found::default();
+    for (i, c) in list.into_iter().enumerate() {
+        if cancel.is_cancelled() {
+            return Found::default();
+        }
+        if found.empty.len() >= MAX_ROWS {
+            found.cut = true;
+            break;
+        }
+        if is_empty(Path::new(&c.path)) {
+            found.empty.push(c.id);
+        }
+        step(Progress { read: i as u64 + 1, total });
+    }
+    found
 }
 
 /// First by size, then by both ends, then by all of the content.
@@ -266,16 +310,17 @@ pub fn rows(core: &Core, found: &Found, matching: Option<&HashSet<StableId>>) ->
             out.hits.extend(there.into_iter().map(row));
         }
     }
-    out.hits.extend(found.folders.iter().filter(|id| wanted(id)).filter_map(record).map(row));
+    out.hits.extend(found.empty.iter().filter(|id| wanted(id)).filter_map(record).map(row));
     out
 }
 
 /// Which of `items` may go to the Recycle Bin: not the last file with its content, none that changed since
-/// it was compared, and no folder that has got something in it. Looks at the disk.
+/// it was compared, and nothing empty that has got something in it. Looks at the disk.
 pub fn may_go(found: &Found, items: Vec<Item>) -> (Vec<Item>, usize) {
     let all = items.len();
     let chosen: HashSet<StableId> = items.iter().filter_map(Item::id).collect();
-    let folders: HashSet<StableId> = found.folders.iter().copied().collect();
+    let empty: HashSet<StableId> = found.empty.iter().copied().collect();
+    let has_nothing = |path: &Path| content::is_empty_folder(path) || content::is_empty_file(path);
     let mut fine = HashSet::new();
     for group in &found.groups {
         let (go, stay): (Vec<&Copy>, Vec<&Copy>) = group.copies.iter().partition(|c| chosen.contains(&c.id));
@@ -286,7 +331,7 @@ pub fn may_go(found: &Found, items: Vec<Item>) -> (Vec<Item>, usize) {
     }
     let goes = |item: &Item| {
         let (Some(id), Some(path)) = (item.id(), item.path()) else { return false };
-        fine.contains(&id) || folders.contains(&id) && content::is_empty_folder(path)
+        fine.contains(&id) || empty.contains(&id) && has_nothing(path)
     };
     let items: Vec<Item> = items.into_iter().filter(goes).collect();
     let left = all - items.len();
@@ -386,6 +431,38 @@ mod tests {
         assert_eq!(go(&all[2..]).0.len(), 1, "one with the same content is still there");
         std::fs::write(all[2].path().expect("path"), "changed").expect("write");
         assert_eq!(go(&all[2..]), (Vec::new(), 1));
+    }
+
+    #[test]
+    fn only_what_is_empty_goes() {
+        let dir = folder("empty");
+        let list = candidates(&dir.0, &[("a.txt", b""), ("b.txt", b"text"), ("c.txt", b"")]);
+        let copies: Vec<Copy> = [&list[0], &list[2]]
+            .map(|c| Copy {
+                id: c.id,
+                path: c.path.clone().into(),
+                stamp: content::stamp(Path::new(&c.path)).unwrap(),
+            })
+            .into();
+        let mut last = Progress::default();
+        let found = empty(list, &CancelToken::never(), |p| last = p, content::is_empty_file);
+        assert_eq!((found.empty.as_slice(), last.read, last.total), (&[id(0), id(2)][..], 3, 3));
+        let items: Vec<Item> = copies.iter().map(item).collect();
+        assert_eq!(may_go(&found, items.clone()).0.len(), 2);
+        // Something was written into it since.
+        std::fs::write(items[0].path().expect("path"), "x").expect("write");
+        assert_eq!(may_go(&found, items), (vec![item(&copies[1])], 1));
+    }
+
+    #[test]
+    fn files_that_are_empty_on_purpose_stay_out() {
+        for yes in [".gitkeep", ".nomedia", "__init__.py", "py.typed", "cargo.lock", "build.stamp"] {
+            assert!(is_a_sign(yes), "{yes}");
+        }
+        for no in ["report.pdf", "new text document.txt", "init.py", "keep", "lock.txt"] {
+            assert!(!is_a_sign(no), "{no}");
+        }
+        assert_eq!(file_name(r"D:\Work\A.TXT"), "a.txt");
     }
 
     #[test]

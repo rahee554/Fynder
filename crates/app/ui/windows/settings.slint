@@ -3,7 +3,7 @@ import { Theme } from "../theme.slint";
 import { SettingsData, VolumeRow, VolumeState, HotkeyRow, HotkeyModifiers, KeywordRow, MenuRow, IconName, Status } from "../types.slint";
 import { Icon } from "../components/icon.slint";
 import { Label, ScrollBar, FocusRing, GlassLight } from "../components/basics.slint";
-import { Caption, WindowCaption } from "../components/caption.slint";
+import { AppName, Caption, WindowCaption } from "../components/caption.slint";
 import { Button, CheckBox, Toggle, Segmented, TextField, KeyCapture, TabRail, IconButton } from "../components/controls.slint";
 
 component Section inherits VerticalLayout {
@@ -385,14 +385,7 @@ export component SettingsWindow inherits Window {
             x: 0;
             width: 196px * Theme.font-scale;
             background: Theme.base;
-            HorizontalLayout {
-                y: 0;
-                height: 44px;
-                padding-left: 18px;
-                spacing: 9px;
-                VerticalLayout { alignment: center; Image { width: 16px; height: 16px; source: @image-url("../assets/mark.svg"); accessible-role: none; } }
-                Label { text: "Fynder"; font-weight: 600; color: Theme.text-dim; }
-            }
+            AppName { height: 44px; padding-left: 18px; }
             rail := TabRail {
                 y: 46px;
                 height: parent.height - 56px;

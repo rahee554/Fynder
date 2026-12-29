@@ -45,6 +45,10 @@
 - Engine with 5 million made-up records: a word with a type that also looks into folders takes 3.7 ms (median).
 - Not run live in it: a drag with a real mouse, duplicates to the Recycle Bin, dialogs and Ctrl with Shift twice on a real desktop, a maximized window beside a taskbar that hides, `scripts/test-live.ps1`.
 
+- New in 0.5.6 (SF-48, 2026-12-29): 574 tests passed, 0 failed, 23 ignored; clippy without warnings. With the owner's data: a new build took over from the installed 0.5.5 in 1.8 s, a second copy in another folder from the first in 3.0 s, a second start of the same file changed nothing, and no index was built again. Not run: a copy that is asked to go while it copies files.
+- New in 0.5.6 (SF-49, SF-50, 2026-12-29): 576 tests passed, 0 failed, 23 ignored; clippy without warnings with Rust 1.101.0; the window pictures with their key checks passed. Live run on a hidden Windows 11 desktop, a debug build with files of its own: Alt+D without a search listed three copies of a file, "Empty files" listed the three stray ones and not `__init__.py`, `.gitkeep`, a lock file and a file made just before; tick all, Esc back to the start page, a clean quit. Not run: moving empty files to the Recycle Bin.
+- 0.5.6 before its tag (2026-12-30): all tests again with a temporary folder given by a short name: 576 passed, 0 failed, 23 ignored; changelog, docs, features and start page of the website without overflow and broken pictures at 375 and 1280 px.
+
 ## Search on a real index (0.3.0)
 Engine alone, release build, 4 threads, a copy of a real index in format 3: 2.9 million items on one drive, 2026-12-26. Median of 21, other programs running.
 

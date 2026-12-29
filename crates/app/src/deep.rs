@@ -97,7 +97,7 @@ struct State {
     previews: u64,
     ask: Option<actions::Ask>,
     ask_number: u64,
-    /// Duplicates or empty folders are looked for, or shown.
+    /// Duplicates, empty files or empty folders are looked for, or shown.
     tidy: Option<Tidy>,
     /// What the chart shows.
     chart: stats::Stats,
@@ -750,7 +750,7 @@ impl Deep {
 
     // ---- tidying up ---------------------------------------------------------------------------
 
-    /// Looks for duplicates or empty folders among what the search on screen asks for.
+    /// Looks for duplicates, empty files or empty folders among what the search on screen asks for.
     fn start_tidy(&self, job: tidy::Job) {
         self.stop_tidy();
         let cancel = self.tidying.next();
@@ -785,7 +785,8 @@ impl Deep {
                 let text = match job {
                     tidy::Job::Duplicates if found.cut => format!("over {}", format::size(found.freed())),
                     tidy::Job::Duplicates => format::size(found.freed()),
-                    tidy::Job::EmptyFolders => format::count(found.folders.len()),
+                    _ if found.cut => format!("over {}", format::count(found.empty.len())),
+                    _ => format::count(found.empty.len()),
                 };
                 if let Some(t) = &mut d.state.borrow_mut().tidy {
                     t.found = Some(Arc::new(found));
@@ -808,6 +809,7 @@ impl Deep {
         let Some(tidy) = &s.tidy else { return };
         let (title, ready) = match tidy.job {
             tidy::Job::Duplicates => ("Duplicates", tidy.found.is_some()),
+            tidy::Job::EmptyFiles => ("Empty files", tidy.found.is_some()),
             tidy::Job::EmptyFolders => ("Empty folders", tidy.found.is_some()),
         };
         drop(s);
@@ -914,7 +916,7 @@ impl Deep {
     fn fix(&self) {
         let fix = self.state.borrow().message.fix.clone();
         match fix {
-            Fix::None => {}
+            Fix::None | Fix::Start => {}
             Fix::Indexing => on_ui(|app| app.open_settings(4)),
             Fix::Read(folder) => self.read_again(&folder),
             Fix::Empty => self.empty_basket(),
@@ -1091,12 +1093,14 @@ impl Deep {
             detail: m.detail.as_str().into(),
         };
         let action = match m.fix {
-            Fix::None => "",
+            Fix::None | Fix::Start => "",
             Fix::Indexing => "Choose drives and folders",
             Fix::Read(_) => "Read it again",
             Fix::Empty => "Empty the basket",
         };
+        let start = m.fix == Fix::Start;
         drop(s);
+        self.window.set_start(start);
         self.window.set_notice(notice);
         self.window.set_notice_action(action.into());
         self.window.set_status(Status { kind, text: text.into(), progress: summary.progress });
