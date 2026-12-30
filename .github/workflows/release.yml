@@ -55,7 +55,8 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/package.ps1 -SkipBuild
-          if (-not (Test-Path dist/Fynder-Setup.exe)) { throw "The installer was not built" }
+          $files = "Fynder-Setup.exe", "Fynder-Portable.zip", "fynder-setup-v$env:VERSION.exe", "fynder-portable-v$env:VERSION.zip"
+          foreach ($file in $files) { if (-not (Test-Path "dist/$file")) { throw "$file was not built" } }
       # The released 0.1.0 installed for all users: the new Setup must upgrade it where it is.
       - name: Fetch the Setup of 0.1.0
         shell: pwsh
@@ -97,17 +98,19 @@ jobs:
         run: |
           (cd dist && sha256sum --check SHA256SUMS.txt)
           files="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG"
+          setup="fynder-setup-$TAG.exe"
+          portable="fynder-portable-$TAG.zip"
           cat > notes.md <<NOTES
           ## Download for Windows
 
           | File | For |
           | --- | --- |
-          | **[Fynder-Setup.exe]($files/Fynder-Setup.exe)** | Windows 10 and 11, 64-bit. Installs for you, without an administrator prompt, with an uninstaller. |
-          | [Fynder-Portable.zip]($files/Fynder-Portable.zip) | Unpack and start, nothing is installed. |
+          | **[$setup]($files/$setup)** | Windows 10 and 11, 64-bit. Installs for you, without an administrator prompt, with an uninstaller. |
+          | [$portable]($files/$portable) | Unpack and start, nothing is installed. |
 
           Choose **for all users** in the first dialog of Setup to install to \`C:\\Program Files\\Fynder\`: for several accounts, and for the faster turbo scan. Windows then asks once for each update. A copy that is already there stays there.
 
-          The files are not code signed yet. If Windows SmartScreen asks, choose **More info**, then **Run anyway**. \`SHA256SUMS.txt\` has the checksums.
+          The files are not code signed yet. If Windows SmartScreen asks, choose **More info**, then **Run anyway**. \`SHA256SUMS.txt\` has the checksums. \`Fynder-Setup.exe\` and \`Fynder-Portable.zip\` are the same two files: a Fynder that is already installed updates itself with them.
 
           ## What is new
           NOTES
@@ -115,7 +118,7 @@ jobs:
           grep -q '[^[:space:]]' changes.md
           cat changes.md >> notes.md
           case "$TAG" in *-*) kind=--prerelease ;; *) kind=--latest ;; esac
-          gh release create "$TAG" dist/Fynder-Setup.exe dist/Fynder-Portable.zip dist/SHA256SUMS.txt \
+          gh release create "$TAG" "dist/$setup" "dist/$portable" dist/Fynder-Setup.exe dist/Fynder-Portable.zip dist/SHA256SUMS.txt \
             $kind --verify-tag --title "Fynder ${TAG#v}" --notes-file notes.md
 
   # Starts pages.yml, which writes latest.json, and waits until the website names this version. A workflow

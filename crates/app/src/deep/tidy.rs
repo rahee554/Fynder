@@ -1,5 +1,5 @@
-//! Finds files with the same content, empty files and empty folders. Reads only; what goes, and to the Recycle Bin at
-//! most, is decided by the user afterwards. Everything here runs on worker threads.
+//! Finds files with the same content, empty files and empty folders. Reads only; what goes is
+//! decided by the user afterwards. Everything here runs on worker threads.
 use index_engine::{Ranked, SearchOptions};
 use search_core::{flags, text, CancelToken, Query, RecordRef, Scope, StableId};
 use std::cmp::Reverse;
@@ -11,7 +11,7 @@ use crate::core::Core;
 use crate::item::Item;
 
 /// Rows at most; the largest groups go first.
-const MAX_ROWS: usize = 50_000;
+pub const MAX_ROWS: usize = 50_000;
 /// Without words and folder: only files from this size on. Smaller ones free nothing worth the reading.
 const LARGE: u64 = 1 << 20;
 /// A download has an empty file with its name while it runs, and programs fill a new file a little later.
@@ -22,6 +22,8 @@ pub enum Job {
     Duplicates,
     EmptyFiles,
     EmptyFolders,
+    /// Both of them in one list.
+    Empty,
 }
 
 struct Candidate {
@@ -29,6 +31,8 @@ struct Candidate {
     path: String,
     size: u64,
     modified: i64,
+    /// Not in the folder that is tidied up: only shown, because its copies are in there.
+    outside: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -36,13 +40,25 @@ pub struct Copy {
     pub id: StableId,
     path: PathBuf,
     stamp: Stamp,
+    outside: bool,
 }
 
-/// Files with the same content: the first one is the one to keep.
+/// Files with the same content: the first ones are those to keep.
 #[derive(Clone, Debug)]
 pub struct Group {
     pub size: u64,
     pub copies: Vec<Copy>,
+}
+
+/// How many of these stay: all that are outside of the folder, but at least one.
+fn stay<'a>(copies: impl Iterator<Item = &'a Copy>) -> usize {
+    copies.filter(|c| c.outside).count().max(1)
+}
+
+impl Group {
+    fn freed(&self) -> u64 {
+        self.size * (self.copies.len() - stay(self.copies.iter())) as u64
+    }
 }
 
 #[derive(Debug, Default)]
@@ -54,12 +70,28 @@ pub struct Found {
     pub cut: bool,
     /// Only files from [`LARGE`] on were compared.
     pub large_only: bool,
+    /// The files of one folder were compared with those everywhere.
+    pub one_folder: bool,
 }
 
 impl Found {
-    /// What goes away when only the first of each group stays.
+    /// What goes away when only the first ones of each group stay.
     pub fn freed(&self) -> u64 {
-        self.groups.iter().map(|g| g.size * (g.copies.len() as u64 - 1)).sum()
+        self.groups.iter().map(Group::freed).sum()
+    }
+
+    /// After these were removed.
+    pub fn without(&self, gone: &HashSet<StableId>) -> Found {
+        let mut groups = self.groups.clone();
+        groups.iter_mut().for_each(|g| g.copies.retain(|c| !gone.contains(&c.id)));
+        groups.retain(|g| g.copies.len() > 1 && g.copies.iter().any(|c| !c.outside));
+        let empty = self.empty.iter().filter(|id| !gone.contains(id)).copied().collect();
+        Found { groups, empty, ..*self }
+    }
+
+    /// Whether this is a list of things with nothing in them.
+    pub fn is_empties(&self) -> bool {
+        self.groups.is_empty() && !self.empty.is_empty()
     }
 }
 
@@ -102,6 +134,30 @@ fn unless_chosen(theirs: Vec<String>, scope: &Scope) -> Vec<String> {
 pub fn find(
     core: &Core,
     job: Job,
+    query: Query,
+    opts: SearchOptions,
+    cancel: &CancelToken,
+    mut step: impl FnMut(Progress),
+) -> Found {
+    if job == Job::Empty {
+        let mut half = |job, second: bool| {
+            let step = |p: Progress| {
+                let done = if second { p.total } else { 0 };
+                step(Progress { read: done + p.read, total: 2 * p.total });
+            };
+            find_one(core, job, query.clone(), opts.clone(), cancel, step)
+        };
+        let (mut found, folders) = (half(Job::EmptyFiles, false), half(Job::EmptyFolders, true));
+        found.empty.extend(folders.empty);
+        found.cut |= folders.cut;
+        return if cancel.is_cancelled() { Found::default() } else { found };
+    }
+    find_one(core, job, query, opts, cancel, step)
+}
+
+fn find_one(
+    core: &Core,
+    job: Job,
     mut query: Query,
     mut opts: SearchOptions,
     cancel: &CancelToken,
@@ -118,7 +174,7 @@ pub fn find(
         Job::Duplicates => query.filters.size = Some((from.max(if everywhere { LARGE } else { 1 }), to)),
         Job::EmptyFiles if from > 0 => return Found::default(),
         Job::EmptyFiles => query.filters.size = Some((0, 0)),
-        Job::EmptyFolders => {}
+        Job::EmptyFolders | Job::Empty => {}
     }
     opts.limit = usize::MAX;
     opts.hidden = index_engine::Hidden::None;
@@ -139,20 +195,56 @@ pub fn find(
             size: hit.size.unwrap_or(0),
             modified: hit.modified.unwrap_or(i64::MAX),
             path: hit.path,
+            outside: false,
         });
     }
     match job {
-        Job::Duplicates => Found { large_only: everywhere, ..duplicates(list, cancel, step) },
+        Job::Duplicates => {
+            let one_folder = matches!(query.scope, Scope::Dir(_));
+            if let Scope::Dir(folder) = &query.scope {
+                list.extend(elsewhere(core, folder, &list, &theirs, cancel));
+            }
+            Found { large_only: everywhere, one_folder, ..duplicates(list, cancel, step) }
+        }
         Job::EmptyFiles => {
             let settled = crate::format::now() - SETTLED;
             list.retain(|c| c.modified < settled && !is_a_sign(&file_name(&c.path)));
             empty(list, cancel, step, content::is_empty_file)
         }
-        Job::EmptyFolders => {
+        Job::EmptyFolders | Job::Empty => {
             list.retain(|c| cancel.is_cancelled() || core.engine.list_folder(&c.path, 1).is_empty());
             empty(list, cancel, step, content::is_empty_folder)
         }
     }
+}
+
+/// Files outside of `folder` that have the size of one of `list`, so that they can be the same.
+fn elsewhere(
+    core: &Core,
+    folder: &str,
+    list: &[Candidate],
+    theirs: &[String],
+    cancel: &CancelToken,
+) -> Vec<Candidate> {
+    let sizes: HashSet<u64> = list.iter().map(|c| c.size).filter(|&s| s > 0).collect();
+    if sizes.is_empty() {
+        return Vec::new();
+    }
+    let folder = [text::fold(folder)];
+    let mut out = Vec::new();
+    for hit in core.engine.files_of_size(&sizes, cancel) {
+        let path = text::fold(&hit.path);
+        if !hit.hidden && !is_theirs(&path, &folder) && !is_theirs(&path, theirs) {
+            out.push(Candidate {
+                id: hit.id,
+                size: hit.size.unwrap_or(0),
+                modified: hit.modified.unwrap_or(i64::MAX),
+                path: hit.path,
+                outside: true,
+            });
+        }
+    }
+    out
 }
 
 fn file_name(path: &str) -> String {
@@ -184,13 +276,19 @@ fn empty(
     found
 }
 
+/// More than one, and one of them in the folder.
+fn can_be_copies<'a>(mut list: impl ExactSizeIterator<Item = &'a Candidate>) -> bool {
+    list.len() > 1 && list.any(|c| !c.outside)
+}
+
 /// First by size, then by both ends, then by all of the content.
 fn duplicates(list: Vec<Candidate>, cancel: &CancelToken, mut step: impl FnMut(Progress)) -> Found {
     let mut sizes: HashMap<u64, Vec<Candidate>> = HashMap::new();
     for c in list.into_iter().filter(|c| c.size > 0) {
         sizes.entry(c.size).or_default().push(c);
     }
-    let mut sizes: Vec<(u64, Vec<Candidate>)> = sizes.into_iter().filter(|(_, l)| l.len() > 1).collect();
+    let mut sizes: Vec<(u64, Vec<Candidate>)> =
+        sizes.into_iter().filter(|(_, l)| can_be_copies(l.iter())).collect();
     sizes.sort_by_key(|(size, l)| Reverse((size * (l.len() as u64 - 1), *size)));
     let mut progress = Progress { read: 0, total: sizes.iter().map(|(size, l)| size * l.len() as u64).sum() };
     let mut found = Found::default();
@@ -214,7 +312,7 @@ fn duplicates(list: Vec<Candidate>, cancel: &CancelToken, mut step: impl FnMut(P
         progress.read = done;
         step(progress);
     }
-    found.groups.sort_by_key(|g| Reverse(g.size * (g.copies.len() as u64 - 1)));
+    found.groups.sort_by_key(|g| Reverse(g.freed()));
     found
 }
 
@@ -236,7 +334,7 @@ fn same_content(list: Vec<Candidate>, cancel: &CancelToken, step: &mut dyn FnMut
         }
     }
     let mut out = Vec::new();
-    for ((size, _), same) in ends.into_iter().filter(|(_, l)| l.len() > 1) {
+    for ((size, _), same) in ends.into_iter().filter(|(_, l)| can_be_copies(l.iter().map(|(c, _)| c))) {
         let mut whole: HashMap<String, Vec<(Candidate, Stamp)>> = HashMap::new();
         for (c, stamp) in same {
             let hash = Content::open(Path::new(&c.path)).and_then(|mut file| {
@@ -258,9 +356,14 @@ fn same_content(list: Vec<Candidate>, cancel: &CancelToken, step: &mut dyn FnMut
                 whole.entry(hash).or_default().push((c, stamp));
             }
         }
-        for (_, mut same) in whole.into_iter().filter(|(_, l)| l.len() > 1) {
-            same.sort_by_cached_key(|(c, _)| keep_order(&c.path, c.modified));
-            let copies = same.into_iter().map(|(c, stamp)| Copy { id: c.id, path: c.path.into(), stamp });
+        for (_, mut same) in whole.into_iter().filter(|(_, l)| can_be_copies(l.iter().map(|(c, _)| c))) {
+            same.sort_by_cached_key(|(c, _)| (!c.outside, keep_order(&c.path, c.modified)));
+            let copies = same.into_iter().map(|(c, stamp)| Copy {
+                id: c.id,
+                path: c.path.into(),
+                stamp,
+                outside: c.outside,
+            });
             out.push(Group { size, copies: copies.collect() });
         }
     }
@@ -290,8 +393,8 @@ fn is_marked_copy(folded: &str) -> bool {
 /// A row of the list, and where its group begins.
 pub struct Shown {
     pub hits: Vec<Ranked>,
-    /// For the first row of each group: its number of copies and the size of one.
-    pub firsts: HashMap<usize, (usize, u64)>,
+    /// For the first row of each group: its number of copies, and how many of them stay.
+    pub firsts: HashMap<usize, (usize, usize)>,
 }
 
 /// What is still there of `found`. `matching`: only groups with one of these.
@@ -304,17 +407,19 @@ pub fn rows(core: &Core, found: &Found, matching: Option<&HashSet<StableId>>) ->
         if !group.copies.iter().any(|c| wanted(&c.id)) {
             continue;
         }
-        let there: Vec<RecordRef> = group.copies.iter().filter_map(|c| record(&c.id)).collect();
-        if there.len() > 1 {
-            out.firsts.insert(out.hits.len(), (there.len(), group.size));
-            out.hits.extend(there.into_iter().map(row));
+        let there: Vec<(RecordRef, &Copy)> =
+            group.copies.iter().filter_map(|c| Some((record(&c.id)?, c))).collect();
+        if there.len() > 1 && there.iter().any(|(_, c)| !c.outside) {
+            let stay = stay(there.iter().map(|(_, c)| *c));
+            out.firsts.insert(out.hits.len(), (there.len(), stay));
+            out.hits.extend(there.into_iter().map(|(r, _)| row(r)));
         }
     }
     out.hits.extend(found.empty.iter().filter(|id| wanted(id)).filter_map(record).map(row));
     out
 }
 
-/// Which of `items` may go to the Recycle Bin: not the last file with its content, none that changed since
+/// Which of `items` may go: not the last file with its content, none that changed since
 /// it was compared, and nothing empty that has got something in it. Looks at the disk.
 pub fn may_go(found: &Found, items: Vec<Item>) -> (Vec<Item>, usize) {
     let all = items.len();
@@ -370,6 +475,7 @@ mod tests {
                 path: path.to_string_lossy().into_owned(),
                 size: content.len() as u64,
                 modified: 100,
+                outside: false,
             }
         };
         files.iter().enumerate().map(one).collect()
@@ -399,7 +505,7 @@ mod tests {
         // Another name for the same file frees nothing.
         std::fs::hard_link(dir.0.join("report.pdf"), dir.0.join("link.pdf")).expect("link");
         let link = dir.0.join("link.pdf").to_string_lossy().into_owned();
-        list.push(Candidate { id: id(9), path: link, size: 4, modified: 1 });
+        list.push(Candidate { id: id(9), path: link, size: 4, modified: 1, outside: false });
         let mut last = Progress::default();
         let found = duplicates(list, &CancelToken::never(), |p| last = p);
         assert_eq!(last.read, last.total);
@@ -411,6 +517,35 @@ mod tests {
         assert_eq!(names[1].len(), 2);
         assert_eq!(names[1][1], "report (1).pdf", "the marked copy is the one that goes");
         assert_eq!(found.freed(), 400_004);
+    }
+
+    #[test]
+    fn what_is_outside_of_the_folder_stays() {
+        let dir = folder("folder");
+        let files: [(&str, &[u8]); 7] = [
+            ("in.txt", b"same"),
+            ("in 2.txt", b"same"),
+            ("out.txt", b"same"),
+            ("out 2.txt", b"same"),
+            ("twice.txt", b"both in here"),
+            ("twice 2.txt", b"both in here"),
+            ("alone.txt", b"in here once"),
+        ];
+        let mut list = candidates(&dir.0, &files);
+        list.extend(candidates(&dir.0, &[("not a.txt", b"elsewhere"), ("not b.txt", b"elsewhere")]));
+        for (i, c) in list.iter_mut().enumerate() {
+            (c.id, c.outside) = (id(i as u64), matches!(i, 2 | 3 | 7 | 8));
+        }
+        let found = duplicates(list, &CancelToken::never(), |_| {});
+        assert_eq!(found.groups.len(), 2, "copies that are only elsewhere are not shown");
+        let of = |size: u64| found.groups.iter().find(|g| g.size == size).expect("group");
+        let outside: Vec<bool> = of(4).copies.iter().map(|c| c.outside).collect();
+        assert_eq!(outside, [true, true, false, false], "those that stay go first");
+        assert_eq!((stay(of(4).copies.iter()), stay(of(12).copies.iter())), (2, 1));
+        assert_eq!(found.freed(), 2 * 4 + 12);
+        // Once nothing of it is in the folder any more, the rest is nobody's business here.
+        let gone = of(4).copies[2..].iter().map(|c| c.id).collect();
+        assert_eq!(found.without(&gone).groups.len(), 1);
     }
 
     #[test]
@@ -431,6 +566,10 @@ mod tests {
         assert_eq!(go(&all[2..]).0.len(), 1, "one with the same content is still there");
         std::fs::write(all[2].path().expect("path"), "changed").expect("write");
         assert_eq!(go(&all[2..]), (Vec::new(), 1));
+        // One alone is no duplicate any more.
+        let gone = |ids: &[usize]| ids.iter().map(|&i| found.groups[0].copies[i].id).collect();
+        assert_eq!(found.without(&gone(&[1])).groups[0].copies.len(), 2);
+        assert!(found.without(&gone(&[1, 2])).groups.is_empty());
     }
 
     #[test]
@@ -442,6 +581,7 @@ mod tests {
                 id: c.id,
                 path: c.path.clone().into(),
                 stamp: content::stamp(Path::new(&c.path)).unwrap(),
+                outside: false,
             })
             .into();
         let mut last = Progress::default();
@@ -452,6 +592,8 @@ mod tests {
         // Something was written into it since.
         std::fs::write(items[0].path().expect("path"), "x").expect("write");
         assert_eq!(may_go(&found, items), (vec![item(&copies[1])], 1));
+        assert!(found.is_empties());
+        assert_eq!(found.without(&HashSet::from([id(0)])).empty, [id(2)]);
     }
 
     #[test]

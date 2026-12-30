@@ -49,6 +49,10 @@
 - New in 0.5.6 (SF-49, SF-50, 2026-12-29): 576 tests passed, 0 failed, 23 ignored; clippy without warnings with Rust 1.101.0; the window pictures with their key checks passed. Live run on a hidden Windows 11 desktop, a debug build with files of its own: Alt+D without a search listed three copies of a file, "Empty files" listed the three stray ones and not `__init__.py`, `.gitkeep`, a lock file and a file made just before; tick all, Esc back to the start page, a clean quit. Not run: moving empty files to the Recycle Bin.
 - 0.5.6 before its tag (2026-12-30): all tests again with a temporary folder given by a short name: 576 passed, 0 failed, 23 ignored; changelog, docs, features and start page of the website without overflow and broken pictures at 375 and 1280 px.
 
+- New in 0.5.7 (SF-51, SF-52, 2026-12-30): 584 tests passed, 0 failed, 24 ignored, with a temporary folder given by a short name; clippy without warnings; the window pictures with their key checks passed; website links checked, no overflow or broken picture on five pages at 375 and 1280 px.
+- Live run of it on a hidden Windows 11 desktop, a debug build with a data folder and files of its own: "Find duplicates" in the actions of a folder listed its two groups, with the copies outside of the folder first and not ticked, and nothing that has copies only elsewhere; two files went to the Recycle Bin, with the bar and the result. Shift+Delete removed 12,000 empty files and folders, then 6,002, with the number that was done and the result; a file that another program had open stayed and was named as in use; files that are empty on purpose stayed. The first run showed empty rows while files went; the list now holds still, seen in the second run.
+- Not run live in it: "Stop", an item that the Recycle Bin can not take, choosing a folder in the menu "In".
+
 ## Search on a real index (0.3.0)
 Engine alone, release build, 4 threads, a copy of a real index in format 3: 2.9 million items on one drive, 2026-12-26. Median of 21, other programs running.
 

@@ -39,6 +39,20 @@ jobs:
           tag=$(jq -r .tag_name "$RUNNER_TEMP/release.json")
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP"
           python3 scripts/latest-json.py "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/SHA256SUMS.txt" site/latest.json
+      # So that a download has the version in its name. In the repository the links have the names that are
+      # the same for every version, which also work without this step.
+      - name: Link to the files of this version
+        run: |
+          version=$(jq -r .version site/latest.json)
+          for kind in Setup.exe Portable.zip; do
+            name="${kind%.*}"
+            file="fynder-${name,,}-v$version.${kind##*.}"
+            if jq -e --arg file "$file" 'any(.assets[]; .name == $file)' "$RUNNER_TEMP/release.json" > /dev/null; then
+              sed -i "s|/releases/latest/download/Fynder-$kind|/releases/download/v$version/$file|g" site/*.html
+            else
+              echo "::notice::The release has no $file, the links stay as they are"
+            fi
+          done
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:

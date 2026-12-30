@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe"><b>Download for Windows</b></a> ·
+  <a href="https://github.com/rahee554/Fynder/releases/latest"><b>Download for Windows</b></a> ·
   <a href="https://rahee554.github.io/Fynder/">Website</a> ·
   <a href="https://rahee554.github.io/Fynder/docs.html">User guide</a> ·
   <a href="docs/README.md">Developer docs</a> ·
@@ -44,7 +44,7 @@
 | **Type in Explorer** | Click into a folder and type. Results open in the corner of that window: this folder first, then this drive, then the others. |
 | **Launcher anywhere** | Tap <kbd>Ctrl</kbd> twice. Files, folders, apps, commands, web searches and sums share one list. |
 | **Quick Switch** | <kbd>Ctrl</kbd>+<kbd>G</kbd> moves an open or save dialog to the folder you have open in Explorer. |
-| **Deep search** | A full window with columns, filters, a preview and saved searches. Rename many files at once, keep named baskets, find duplicates, empty files and empty folders, see what takes the space, export the list, and undo with Ctrl+Z. |
+| **Deep search** | A full window with columns, filters, a preview and saved searches. Rename many files at once, keep named baskets, find duplicates on the PC or of one folder, empty files and empty folders, see what takes the space, export the list, and undo with Ctrl+Z. |
 | **Work on many at once** | Tick files from any drive in any list, with the mouse or as in Explorer with <kbd>Shift</kbd> and <kbd>Ctrl</kbd>. Copy, move or tag them, or drag them into another program. |
 | **Remembers for you** | Files you opened and folders you visited rise to the top. One switch turns that off. |
 | **Updates itself** | Looks every few hours, says when a new version is ready, installs by itself, and one switch turns that off. |
@@ -107,13 +107,13 @@ Fynder is one small program without a background service. Measured with the rele
 
 ## Install
 
-1. Download **[Fynder-Setup.exe](https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe)** and run it. It installs for you, into `%LOCALAPPDATA%\Programs\Fynder`, without an administrator prompt.
+1. Download `fynder-setup-v….exe` from the **[latest release](https://github.com/rahee554/Fynder/releases/latest)** and run it. It installs for you, into `%LOCALAPPDATA%\Programs\Fynder`, without an administrator prompt.
 2. Fynder indexes your drives once. The drive that holds Windows (C:) is left out until you switch it on in Settings, Indexing; your personal folders (Downloads, Desktop, Documents, Pictures, Music, Videos) are always found, and so is any folder you stay in. From then on it starts with Windows and waits in the notification area.
 3. Tap <kbd>Ctrl</kbd> twice, or type in any Explorer window.
 
 The first dialog of Setup also offers **for all users**, which installs to `C:\Program Files\Fynder` with one administrator prompt. Choose it for several accounts, or for the faster turbo scan. Windows then asks once for each update. A copy that is already in Program Files stays there.
 
-Prefer not to install? Unpack [Fynder-Portable.zip](https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Portable.zip) and start `fynder.exe`. All versions are under [Releases](https://github.com/rahee554/Fynder/releases). To remove Fynder: Settings > Apps > Installed apps.
+Prefer not to install? Unpack `fynder-portable-v….zip` from the same page and start `fynder.exe`. All versions are under [Releases](https://github.com/rahee554/Fynder/releases). To remove Fynder: Settings > Apps > Installed apps.
 
 > [!NOTE]
 > Version 0.5 is a public preview. The files are not code signed yet, so Windows SmartScreen may ask before the first start: choose **More info**, then **Run anyway**. `SHA256SUMS.txt` in each release has the checksums.

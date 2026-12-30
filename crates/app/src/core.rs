@@ -609,7 +609,7 @@ impl Core {
     /// A folder the user stays in, that the index does not know, is indexed in the background from
     /// then on (docs/DECISIONS.md, 2026-12-26). Only with history on, and only fixed local folders
     /// that the rules in `launcher_core::visited` allow.
-    fn note_visited(self: &Arc<Self>, folder: &str) {
+    pub fn note_visited(self: &Arc<Self>, folder: &str) {
         let settings = self.settings();
         if !settings.index.visited_folders || !settings.privacy.history_enabled {
             return;

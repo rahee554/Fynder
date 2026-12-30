@@ -1,4 +1,5 @@
-# Builds the release files: Fynder-Setup.exe (needs Inno Setup 6), Fynder-Portable.zip and SHA256SUMS.txt.
+# Builds the release files: fynder-setup-v<version>.exe (needs Inno Setup 6), fynder-portable-v<version>.zip,
+# the same two as Fynder-Setup.exe and Fynder-Portable.zip, and SHA256SUMS.txt.
 #   .\scripts\package.ps1 [-Version 0.1.0] [-SkipBuild] [-OutDir dist]
 # Works in Windows PowerShell 5.1 and PowerShell 7. Installs nothing and never elevates.
 param(
@@ -62,7 +63,7 @@ if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)) -match 'VCRU
 $out = Resolve-RepoPath $OutDir
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-# The names stay the same for every version: the site and the README link to the latest release by them.
+# These two names never change: every installed Fynder downloads its update by them (docs/UPDATE.md).
 $zip = Join-Path $out 'Fynder-Portable.zip'
 $stage = Join-Path ([IO.Path]::GetTempPath()) "fynder-$([Guid]::NewGuid().ToString('N'))"
 # A folder of this name next to the program makes Fynder keep everything in it.
@@ -92,6 +93,17 @@ if ($iscc) {
 } else {
     Write-Warning 'ISCC.exe (Inno Setup 6) was not found; only the zip was built.'
 }
+
+# The same files with the version in the name, for people. The ones of other versions would only confuse.
+Get-ChildItem -LiteralPath $out -File |
+    Where-Object { $_.Name -cmatch '^fynder-(setup|portable)-v.+\.(exe|zip)$' } | Remove-Item
+$named = $made | ForEach-Object {
+    $file = Get-Item -LiteralPath $_
+    $copy = Join-Path $out "$($file.BaseName.ToLowerInvariant())-v$Version$($file.Extension)"
+    Copy-Item -LiteralPath $_ -Destination $copy
+    $copy
+}
+$made = @($named) + $made
 
 $sums = Join-Path $out 'SHA256SUMS.txt'
 $lines = $made | ForEach-Object {

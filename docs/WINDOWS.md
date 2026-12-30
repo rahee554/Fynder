@@ -53,7 +53,7 @@ What the code does, with the file that does it (written at 96756b7, evidence fro
 
 ## Actions and shell
 - Open and run: `ShellExecuteExW` (`shell/actions.rs`). Paths and verbs are passed as typed arguments.
-- Recycle Bin: `IFileOperation` (`shell/recycle_sink.rs`, `shell/actions.rs`), after a confirmation in the window.
+- Recycle Bin: `IFileOperation` (`shell/sink.rs`, `shell/actions.rs`, many at once in `shell/remove.rs`), after a confirmation in the window. Permanent deletion does not use it.
 - Windows context menu: `IContextMenu` with `TrackPopupMenuEx` (`shell/context_menu.rs`).
 - Icons and thumbnails: `IShellItemImageFactory` (`shell/icons.rs`, `shell/preview.rs`). Icons do not read remote paths (commit 81da7a7). Thumbnails run in this process, so image codecs parse the file (SF-16 L8).
 - Administrator actions and system folder: system folder from the Windows API, not `%SystemRoot%`, per commit 81da7a7 (not re-reviewed).

@@ -28,7 +28,7 @@ The message says "Fynder x is ready" with "Update now", "What's new" (the page o
 | Address | Made by |
 |---|---|
 | `https://rahee554.github.io/Fynder/latest.json` | `.github/workflows/pages.yml`, from the latest release. A release starts that workflow. Not in the repository |
-| `https://github.com/rahee554/Fynder/releases/download/v<version>/Fynder-Setup.exe` or `Fynder-Portable.zip` | `.github/workflows/release.yml` |
+| `https://github.com/rahee554/Fynder/releases/download/v<version>/Fynder-Setup.exe` or `Fynder-Portable.zip` | `.github/workflows/release.yml`. The same files are there with the version in their name, for people. These two names may never change or go: every Fynder since 0.2.0 asks for them |
 
     {"version":"0.2.0",
      "setup":{"size":7618401,"sha256":"<64 hex digits>"},

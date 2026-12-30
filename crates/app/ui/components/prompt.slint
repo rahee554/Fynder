@@ -7,12 +7,19 @@ import { Button, TextField } from "controls.slint";
 export component PromptOverlay inherits Rectangle {
     in property <Prompt> prompt;
     in property <string> error;
+    /// What the accepting button says and does while Shift is held. Empty: the same.
+    in property <string> shift;
+    out property <bool> shifted: shift != "" && held;
+    property <bool> held;
+    /// What is asked can not be taken back.
+    in property <bool> filled;
     out property <bool> open;
     callback accepted(text: string);
     callback cancelled();
 
     public function show(text: string, select-end: int) {
         entry.text = text;
+        root.held = false;
         root.open = true;
         if (prompt.input) {
             entry.focus();
@@ -42,12 +49,17 @@ export component PromptOverlay inherits Rectangle {
         focus-on-click: false;
         focus-on-tab-navigation: false;
         capture-key-pressed(e) => {
+            root.held = e.modifiers.shift || e.text == Key.Shift || e.text == Key.ShiftR;
             if (e.text == Key.Escape) { root.cancelled(); return accept; }
             if (e.text == Key.Tab || e.text == Key.Backtab) { root.move-focus(e.text == Key.Backtab); return accept; }
             reject
         }
         // Whatever the focused control did not use must not reach the window below.
         key-pressed(e) => { accept }
+        key-released(e) => {
+            if (e.text == Key.Shift || e.text == Key.ShiftR) { root.held = false; }
+            accept
+        }
         Rectangle {
             width: min(420px * Theme.font-scale, parent.width - 32px);
             height: lay.preferred-height;
@@ -67,12 +79,17 @@ export component PromptOverlay inherits Rectangle {
                     accepted(t) => { root.accepted(t); }
                 }
                 if root.error != "": Label { text: root.error; color: Theme.danger; wrap: word-wrap; accessible-live-region: assertive; }
+                if root.shift != "": Label {
+                    text: root.shifted ? "They will not be in the Recycle Bin." : "Hold Shift to delete permanently.";
+                    color: root.shifted ? Theme.danger : Theme.text-dim;
+                    font-size: Theme.t-caption;
+                }
                 HorizontalLayout {
                     padding-top: 4px;
                     spacing: 8px;
-                    alignment: end;
                     confirm := Button {
-                        text: prompt.confirm;
+                        text: root.shifted ? root.shift : prompt.confirm;
+                        filled: root.shifted || root.filled;
                         primary: !prompt.danger;
                         danger: prompt.danger;
                         clicked => { root.accepted(entry.text); }

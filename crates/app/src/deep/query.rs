@@ -219,7 +219,7 @@ pub struct Answer {
     pub has_hidden: bool,
     pub kept: Option<Kept>,
     /// See `tidy::Shown`.
-    pub firsts: HashMap<usize, (usize, u64)>,
+    pub firsts: HashMap<usize, (usize, usize)>,
     /// What the hits are taken from, if they are duplicates or empty folders.
     pub found: Option<Arc<Found>>,
 }
@@ -492,7 +492,11 @@ fn run(core: &Core, request: &Request, cancel: &CancelToken) -> Answer {
             };
         }
         if let Some(found) = &request.found {
-            let what = if found.large_only { "Files of 1 MB and more were compared. " } else { "" };
+            let what = match (found.large_only, found.one_folder) {
+                (true, _) => "Files of 1 MB and more were compared. ",
+                (_, true) => "No file in this folder has a copy, neither here nor anywhere else. ",
+                _ => "",
+            };
             answer.message = Message {
                 title: "Nothing to tidy up here".into(),
                 detail: format!("{what}Esc goes back to the search."),

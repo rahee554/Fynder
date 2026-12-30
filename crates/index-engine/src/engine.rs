@@ -509,6 +509,30 @@ impl Engine {
         Some(hit(st, &v, r, st.rel_path(&v, index)?))
     }
 
+    /// Every file whose size is one of `sizes`, wherever it is.
+    pub fn files_of_size(&self, sizes: &HashSet<u64>, cancel: &CancelToken) -> Vec<Hit> {
+        let volumes = self.volumes.read().clone();
+        let mut out = Vec::new();
+        for volume in volumes {
+            let guard = volume.state.read();
+            let Some(st) = guard.as_ref() else { continue };
+            let v = st.base.view();
+            for (i, index) in st.live_nodes().enumerate() {
+                if i % 65_536 == 0 && cancel.is_cancelled() {
+                    return Vec::new();
+                }
+                let m = st.meta(&v, index);
+                let wanted = m.flags & search_core::flags::DIR == 0
+                    && unpack_size(m.size).is_some_and(|size| sizes.contains(&size));
+                if let Some(rel) = wanted.then(|| st.rel_path(&v, index)).flatten() {
+                    let r = RecordRef { generation: st.generation, slot: volume.slot, index };
+                    out.push(hit(st, &v, r, rel));
+                }
+            }
+        }
+        out
+    }
+
     /// Direct children of an indexed folder, folders first, by name; at most `limit`.
     pub fn list_folder(&self, path: &str, limit: usize) -> Vec<Hit> {
         self.with_folder(path, |slot, st, node| {

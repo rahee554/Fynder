@@ -16,6 +16,7 @@ pub mod icons;
 pub mod pick;
 pub mod preview;
 pub mod recent;
+pub mod remove;
 mod sink;
 
 use std::ffi::{OsStr, OsString};

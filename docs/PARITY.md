@@ -28,7 +28,7 @@ States: **Implemented** (code path exists; "live" if run on Windows as in docs/S
 | Custom commands with explicit execution | Partly | `launcher-core/src/commands.rs`, `app/src/exec.rs` | Editor and confirmations not all run |
 | Open, reveal, copy path | Implemented | `windows-platform/src/shell/actions.rs`, `app/src/deep/actions.rs` | Live test on GitHub: open and reveal from the launcher and the Explorer bar |
 | Windows shell context menu | Implemented | `windows-platform/src/shell/context_menu.rs`, `app/src/deep/actions.rs` | Not run live |
-| Recycle Bin delete with confirmation | Implemented | `windows-platform/src/shell/recycle_sink.rs`, `app/src/deep/actions.rs` | Cancel is the default; no permanent delete |
+| Recycle Bin delete with confirmation | Implemented | `windows-platform/src/shell/remove.rs`, `app/src/deep/remove.rs` | Cancel is the default; permanent only with Shift in deep search |
 | Terminal in folder | Implemented | `app/src/exec.rs` | Not run live |
 | Previews on demand | Implemented | `app/src/preview.rs`, `windows-platform/src/shell/preview.rs` | Live test on GitHub. Image codecs run in-process (SECURITY.md) |
 | Action panel | Implemented | `app/src/overlay.rs`, `app/ui/components/controls.slint` | Live at a5ae8e7 |

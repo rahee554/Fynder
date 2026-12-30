@@ -96,6 +96,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
             out.push(entry("open", open, I::Open, "Enter"));
             out.push(entry("scope", "Search in this drive", I::Search, "Tab"));
             out.push(entry("inside", "What is in here", I::Chart, ""));
+            out.push(entry("copies", "Find duplicates", I::Copy, ""));
             out.push(entry("new-window", "Open in new window", I::Plus, "Ctrl+Enter"));
             if editor::vs_code().is_some() {
                 out.push(entry("vs-code", "Open in VS Code", I::App, ""));
@@ -120,6 +121,7 @@ pub fn choices(core: &Core, item: &Item, context: &Context) -> Vec<ActionItem> {
                 out.push(entry("scope", "Search in this folder", I::Search, "Tab"));
                 out.push(entry("gather", "Bring files here…", I::Basket, ""));
                 out.push(entry("inside", "What is in here", I::Chart, ""));
+                out.push(entry("copies", "Find duplicates", I::Copy, ""));
             } else {
                 out.push(entry("open-with", "Open with", I::App, ""));
             }
@@ -180,7 +182,7 @@ fn own_actions(core: &Core, is_dir: bool, out: &mut Vec<ActionItem>) {
 
 /// What the short menu of a file or folder can have beside "Open", with the names on the settings page,
 /// and whether it is there without a choice of the user.
-pub const MENU: [(&str, &str, bool); 19] = [
+pub const MENU: [(&str, &str, bool); 20] = [
     ("new-window", "Open in new window", true),
     ("vs-code", "Open in VS Code", true),
     ("terminal", "Open terminal here", true),
@@ -188,6 +190,7 @@ pub const MENU: [(&str, &str, bool); 19] = [
     ("scope", "Search in this folder", false),
     ("gather", "Bring files here…", true),
     ("inside", "What is in here", true),
+    ("copies", "Find duplicates", true),
     ("open-with", "Open with", true),
     ("admin", "Run as administrator", true),
     ("copy-path", "Copy path", true),
@@ -230,7 +233,7 @@ pub fn main_ones(all: Vec<ActionItem>, is_dir: bool, chosen: &[String]) -> Vec<A
     }
     let main = |id: &str| match id {
         "open" | "vs-code" | "copy" | "cut" | "rename" | "recycle" => true,
-        "new-window" | "terminal" | "gather" | "inside" => is_dir,
+        "new-window" | "terminal" | "gather" | "inside" | "copies" => is_dir,
         "reveal" | "open-with" | "admin" | "copy-path" => !is_dir,
         // Made by the user.
         _ => id.starts_with("custom:"),

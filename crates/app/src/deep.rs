@@ -4,6 +4,7 @@ mod export;
 mod model;
 mod names;
 mod query;
+mod remove;
 mod selection;
 mod stats;
 mod tidy;
@@ -70,6 +71,8 @@ struct State {
     names: Option<actions::Names>,
     /// What the open list offers: tags, or folders after "Choose a folder…".
     menu: Vec<String>,
+    /// The folders behind the entries of "Look in". `None`: everywhere.
+    places: Vec<Option<String>>,
     sort: SortKey,
     descending: bool,
     /// The order of the rows on screen, which the headers show. See `query::order`.
@@ -102,6 +105,8 @@ struct State {
     /// What the chart shows.
     chart: stats::Stats,
     menu_open: bool,
+    /// Items are being deleted. True inside: stop.
+    removing: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Logical size from the last time the window was open.
     size: Option<(f32, f32)>,
     /// Where it was then, in pixels of the desktop.
@@ -168,6 +173,8 @@ pub struct Deep {
     refresh: Timer,
     sizes: CancelSource,
     tidying: CancelSource,
+    /// Takes what the footer says about the last deletion away again.
+    said: Timer,
     charts: CancelSource,
 }
 
@@ -198,6 +205,19 @@ fn selection_text(count: usize, bytes: Option<u64>) -> String {
         (0, _) => String::new(),
         (n, None) => format!("{} selected", format::count(n)),
         (n, Some(b)) => format!("{} selected, {}", format::count(n), format::size(b)),
+    }
+}
+
+/// What the chip says when the list is there.
+fn tidy_text(job: tidy::Job, found: &tidy::Found) -> String {
+    let text = match job {
+        tidy::Job::Duplicates => format::size(found.freed()),
+        _ => format::count(found.empty.len()),
+    };
+    if found.cut {
+        format!("over {text}")
+    } else {
+        text
     }
 }
 
@@ -249,6 +269,7 @@ impl Deep {
             refresh: Timer::default(),
             sizes: CancelSource::default(),
             tidying: CancelSource::default(),
+            said: Timer::default(),
             charts: CancelSource::default(),
         });
         match query::read_saved(&deep.saved_path()) {
@@ -515,6 +536,7 @@ impl Deep {
         self.window.set_summary(Default::default());
         self.window.set_hidden_found(false);
         self.window.set_hidden_shown(false);
+        self.say_nothing();
         self.rows.set_results(Arc::default(), Vec::new(), Default::default());
         on_ui(|app| app.after_hide());
     }
@@ -652,6 +674,7 @@ impl Deep {
     }
 
     fn remove_scope(&self) {
+        self.stop_tidy();
         self.state.borrow_mut().scope = None;
         self.show_scope();
         self.submit(false);
@@ -700,6 +723,9 @@ impl Deep {
     fn submit(&self, keep: bool) {
         let carry = std::mem::take(&mut self.state.borrow_mut().carry);
         let carried = !keep && !carry.is_empty();
+        if !keep {
+            self.say_nothing();
+        }
         let mut keep = keep.then(|| self.keep());
         if carried {
             let marks: Vec<_> = carry
@@ -750,6 +776,24 @@ impl Deep {
 
     // ---- tidying up ---------------------------------------------------------------------------
 
+    /// Duplicates of what is in this folder.
+    pub fn open_duplicates(&self) {
+        self.start_tidy(tidy::Job::Duplicates);
+    }
+
+    /// Everything from now on is about this folder or drive. `None`: about everything.
+    fn look_in(&self, folder: Option<String>) {
+        let Some(folder) = folder else { return self.remove_scope() };
+        let folder = folder.trim_end_matches('\\').to_string();
+        self.stop_tidy();
+        self.state.borrow_mut().scope = Some(folder.clone());
+        self.show_scope();
+        self.submit(false);
+        // One that the index does not know is read in the background, as when the user stays in it.
+        let core = self.core.clone();
+        self.core.run("visit", move || core.note_visited(&folder));
+    }
+
     /// Looks for duplicates, empty files or empty folders among what the search on screen asks for.
     fn start_tidy(&self, job: tidy::Job) {
         self.stop_tidy();
@@ -782,12 +826,7 @@ impl Deep {
             };
             on_ui(move |app| {
                 let Some(d) = app.deep_ui().filter(|_| !cancel.is_cancelled()) else { return };
-                let text = match job {
-                    tidy::Job::Duplicates if found.cut => format!("over {}", format::size(found.freed())),
-                    tidy::Job::Duplicates => format::size(found.freed()),
-                    _ if found.cut => format!("over {}", format::count(found.empty.len())),
-                    _ => format::count(found.empty.len()),
-                };
+                let text = tidy_text(job, &found);
                 if let Some(t) = &mut d.state.borrow_mut().tidy {
                     t.found = Some(Arc::new(found));
                 }
@@ -811,6 +850,7 @@ impl Deep {
             tidy::Job::Duplicates => ("Duplicates", tidy.found.is_some()),
             tidy::Job::EmptyFiles => ("Empty files", tidy.found.is_some()),
             tidy::Job::EmptyFolders => ("Empty folders", tidy.found.is_some()),
+            tidy::Job::Empty => ("Empty files and folders", tidy.found.is_some()),
         };
         drop(s);
         self.window.set_tidy(title.into());
@@ -1005,6 +1045,7 @@ impl Deep {
     }
 
     fn select(&self, change: impl FnOnce(&mut selection::Selection)) {
+        self.say_nothing();
         change(&mut self.rows.selection.borrow_mut());
         self.state.borrow_mut().selections += 1;
         self.rows.redraw();
@@ -1075,6 +1116,10 @@ impl Deep {
         self.state.borrow_mut().message =
             Message { title: title.into(), detail: detail.into(), warning: true, ..Default::default() };
         self.refresh_status();
+        // With something selected the footer has no room for the status.
+        if self.window.get_selected_count() > 0 {
+            self.say_problem(title, detail);
+        }
     }
 
     fn refresh_status(&self) {
@@ -1142,7 +1187,8 @@ impl Deep {
                 let Some(d) = app.deep_ui() else { return };
                 let (stale, running) = {
                     let s = d.state.borrow();
-                    (s.stale, s.running)
+                    // The list holds still while its rows are deleted, and is made again after that.
+                    (s.stale, s.running || s.removing.is_some())
                 };
                 if !stale || !d.is_open() {
                     return;

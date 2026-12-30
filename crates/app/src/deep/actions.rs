@@ -34,8 +34,9 @@ const TAG_ROWS: usize = 14;
 const ANY_TAG: &str = "Any tag";
 const EXPORTS: [&str; 3] = ["Save as a CSV file…", "Save the paths as text…", "Copy as a table"];
 /// The order is that of `menu_chosen`.
-const TIDY: [&str; 5] = [
+const TIDY: [&str; 6] = [
     "Duplicate files",
+    "Empty files and folders",
     "Empty files, 0 bytes",
     "Empty folders",
     "Large files, over 100 MB",
@@ -48,8 +49,9 @@ const MENU_MAX: usize = 100;
 
 pub enum Ask {
     Open(Vec<Item>, Open),
-    /// With what the list on screen was made of, if it shows duplicates: one of each stays.
-    Delete(Vec<Item>, Option<std::sync::Arc<tidy::Found>>),
+    /// With what the list on screen was made of, if it shows duplicates: one of each stays. True: not to
+    /// the Recycle Bin.
+    Delete(Vec<Item>, Option<std::sync::Arc<tidy::Found>>, bool),
     Rename(Box<Item>),
     /// Take back the last thing done, by its number.
     Undo(u64),
@@ -121,7 +123,7 @@ impl Deep {
 
     /// The selection, or the row alone when nothing is selected. `None`: nothing to act on, and the
     /// user has been told why if there is a reason.
-    fn gather(&self, row: usize, max: usize) -> Option<Vec<Item>> {
+    pub(super) fn gather(&self, row: usize, max: usize) -> Option<Vec<Item>> {
         let picked: Vec<usize> = {
             let selection = self.rows.selection.borrow();
             match selection.count() {
@@ -224,10 +226,14 @@ impl Deep {
                 self.show_gather();
                 return self.submit(false);
             }
-            "delete" => return self.start_delete(row),
+            "delete" => return self.start_delete(row, false),
+            "delete-forever" => return self.start_delete(row, true),
+            "work-stop" => return self.stop_removing(),
+            "work-seen" => return self.say_nothing(),
             "tag" => return self.start_tags(row),
             "undo" => return self.start_undo(),
             "tidy-copies" => return self.start_tidy(tidy::Job::Duplicates),
+            "tidy-empty" => return self.start_tidy(tidy::Job::Empty),
             "tidy-files" => return self.start_tidy(tidy::Job::EmptyFiles),
             "tidy-folders" => return self.start_tidy(tidy::Job::EmptyFolders),
             "tidy-stop" => {
@@ -272,31 +278,6 @@ impl Deep {
         }
     }
 
-    fn start_delete(&self, row: usize) {
-        let Some(items) = self.gather(row, ACT_MAX) else { return };
-        let (title, detail) = match items.as_slice() {
-            [item] => (format!("Move “{}” to the Recycle Bin?", item.name), item.detail.clone()),
-            _ => {
-                let mut names: Vec<&str> = items.iter().take(3).map(|i| i.name.as_str()).collect();
-                let rest = format!("and {} more", format::count(items.len().saturating_sub(3)));
-                if items.len() > 3 {
-                    names.push(&rest);
-                }
-                let title = format!("Move {} items to the Recycle Bin?", format::count(items.len()));
-                (title, names.join(", "))
-            }
-        };
-        let prompt = Prompt {
-            title: title.into(),
-            detail: detail.into(),
-            confirm: "Move to Recycle Bin".into(),
-            danger: true,
-            input: false,
-        };
-        let found = self.state.borrow().listed.clone();
-        self.ask(prompt, "", 0, Ask::Delete(items, found));
-    }
-
     fn sort_on(&self, key: SortKey, descending: bool) {
         self.stop_tidy();
         let mut s = self.state.borrow_mut();
@@ -320,6 +301,16 @@ impl Deep {
             let tag = self.state.borrow().tag.clone();
             let on = tag.map_or(Some(0), |tag| names.iter().position(|n| *n == tag));
             (names, on)
+        } else if id == "where" {
+            let (names, places): (Vec<_>, Vec<_>) = crate::places::to_look_in(&self.core).into_iter().unzip();
+            let mut s = self.state.borrow_mut();
+            let same = |p: &Option<String>| match (p, &s.scope) {
+                (Some(p), Some(now)) => p.eq_ignore_ascii_case(now),
+                (p, now) => p.is_none() && now.is_none(),
+            };
+            let on = places.iter().position(same);
+            s.places = places;
+            (names.into_iter().chain([CHOOSE.to_string()]).collect(), on)
         } else if id == "export" {
             (EXPORTS.map(str::to_string).to_vec(), None)
         } else if id == "tidy" {
@@ -351,9 +342,10 @@ impl Deep {
             "export" => self.export([Format::Csv, Format::Paths, Format::Table][index.min(2)]),
             "tidy" => match index {
                 0 => self.start_tidy(tidy::Job::Duplicates),
-                1 => self.start_tidy(tidy::Job::EmptyFiles),
-                2 => self.start_tidy(tidy::Job::EmptyFolders),
-                3 => {
+                1 => self.start_tidy(tidy::Job::Empty),
+                2 => self.start_tidy(tidy::Job::EmptyFiles),
+                3 => self.start_tidy(tidy::Job::EmptyFolders),
+                4 => {
                     self.sort_on(SortKey::Size, true);
                     self.add_words("size:>100mb");
                 }
@@ -371,15 +363,21 @@ impl Deep {
                 }
             }
             _ if entry == CHOOSE => self.choose_folder(id),
+            "where" => {
+                let place = self.state.borrow().places.get(index).cloned();
+                if let Some(place) = place {
+                    self.look_in(place);
+                }
+            }
             "bring" => self.start_gather(entry.into()),
             _ => self.start_transfer(id == "move-to", entry.into()),
         }
     }
 
     fn choose_folder(self: &Rc<Self>, id: &str) {
-        let (bring, moving) = (id == "bring", id == "move-to");
+        let (look, bring, moving) = (id == "where", id == "bring", id == "move-to");
         // Taken now: the list may be made again while the dialog is open.
-        let items = if bring { Some(Vec::new()) } else { self.gather(self.current_row(), ACT_MAX) };
+        let items = if bring || look { Some(Vec::new()) } else { self.gather(self.current_row(), ACT_MAX) };
         let Some(items) = items else { return };
         let owner = self.hwnd();
         let core = self.core.clone();
@@ -387,7 +385,9 @@ impl Deep {
             Ok(Some(dir)) => on_ui(move |app| {
                 if let Some(d) = app.deep_ui() {
                     window::activate(owner);
-                    if bring {
+                    if look {
+                        d.look_in(Some(dir.to_string_lossy().into_owned()));
+                    } else if bring {
                         d.core.record_destination(&dir.to_string_lossy());
                         d.start_gather(dir);
                     } else {
@@ -775,13 +775,15 @@ impl Deep {
         self.ask(prompt, text.trim(), text.trim().len(), Ask::Save);
     }
 
-    fn ask(&self, prompt: Prompt, text: &str, select_end: usize, ask: Ask) {
+    pub(super) fn ask(&self, prompt: Prompt, text: &str, select_end: usize, ask: Ask) {
         {
             let mut s = self.state.borrow_mut();
             s.ask = Some(ask);
             s.ask_number += 1;
         }
         self.window.set_prompt(prompt);
+        self.window.set_prompt_shift(Default::default());
+        self.window.set_prompt_final(false);
         self.window.set_prompt_error(Default::default());
         self.window.invoke_open_prompt(text.into(), i32::try_from(select_end).unwrap_or(i32::MAX));
     }
@@ -800,35 +802,10 @@ impl Deep {
                 self.window.invoke_close_prompt();
                 self.open_items(items, how);
             }
-            Ask::Delete(items, found) => {
+            Ask::Delete(items, found, forever) => {
+                let forever = forever || self.window.get_prompt_shifted();
                 self.window.invoke_close_prompt();
-                let core = self.core.clone();
-                self.core.run_user_job("delete", move || {
-                    let items = match found {
-                        Some(found) => {
-                            let (items, left) = tidy::may_go(&found, items);
-                            if left > 0 {
-                                core.tell(
-                                    &format!("{} stayed", format::plural(left, "item", "items")),
-                                    "One file with each content always stays, and so does what has changed.",
-                                );
-                            }
-                            items
-                        }
-                        None => items,
-                    };
-                    if items.is_empty() {
-                        return;
-                    }
-                    if let Err(e) = execute(&Action::Recycle, &targets(&items), 0) {
-                        core.tell("That could not be moved to the Recycle Bin", &e.to_string());
-                    }
-                    on_ui(|app| {
-                        if let Some(d) = app.deep_ui() {
-                            d.index_changed();
-                        }
-                    });
-                });
+                self.delete(items, found, forever);
             }
             Ask::Rename(item) => self.finish_rename(item, text),
             Ask::Undo(number) => {

@@ -35,6 +35,8 @@ export component QueryField inherits Rectangle {
     out property <bool> at-end: input.text == "" || self.cursor-x >= input.preferred-width - 3px;
     /// Ctrl is down: show what it can do, at once and without a timer.
     out property <bool> ctrl-held;
+    /// Shift is down, which makes some buttons do more.
+    out property <bool> shift-held;
     /// Some of the text is selected, so Ctrl+C and Ctrl+X are about that.
     out property <bool> has-selection: input.cursor-position-byte-offset != input.anchor-position-byte-offset;
     property <length> cursor-x;
@@ -89,6 +91,7 @@ export component QueryField inherits Rectangle {
         accessible-placeholder-text: root.placeholder;
         edited => { root.edited(self.text); }
         key-pressed(e) => {
+            root.shift-held = e.modifiers.shift || e.text == Key.Shift || e.text == Key.ShiftR;
             if (e.text == Key.Control || e.text == Key.ControlR) { root.ctrl-held = !e.modifiers.alt; }
             // AltGr arrives as Ctrl and then Alt.
             else if (!e.modifiers.control || e.text == Key.Alt || e.text == Key.AltGr) { root.release-ctrl(); }
@@ -98,10 +101,11 @@ export component QueryField inherits Rectangle {
             reject
         }
         key-released(e) => {
+            if (e.text == Key.Shift || e.text == Key.ShiftR) { root.shift-held = false; }
             if (e.text == Key.Control || e.text == Key.ControlR) { root.release-ctrl(); }
             reject
         }
-        changed has-focus => { root.release-ctrl(); }
+        changed has-focus => { root.release-ctrl(); root.shift-held = false; }
         cursor-position-changed(p) => {
             root.cursor-x = p.x;
             if (p.x + self.x < 0px) {

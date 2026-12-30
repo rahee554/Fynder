@@ -1097,6 +1097,15 @@ impl App {
         }
     }
 
+    /// Files of this folder or drive that are there more than once, or elsewhere too.
+    pub fn open_duplicates(&self, folder: &Path) {
+        let scope = folder.to_string_lossy().trim_end_matches('\\').to_string();
+        self.open_deep_with("", Some(scope), Vec::new(), None);
+        if let Some(w) = self.deep_ui() {
+            w.open_duplicates();
+        }
+    }
+
     /// `ticked`: items that are selected there. `gather`: the folder that files are brought to.
     fn open_deep_with(
         &self,

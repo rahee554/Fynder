@@ -48,6 +48,9 @@ static ANSWERED: Condvar = Condvar::new();
 const PATIENCE: Duration = Duration::from_millis(100);
 
 /// Asks all drives for their free space. The list that is on screen follows when one answers late.
+/// Folders to look in, beside the drives.
+const LOOK_IN: usize = 8;
+
 pub fn measure(core: &Core) {
     measure_these(core, drives(core));
 }
@@ -112,6 +115,28 @@ fn drives(core: &Core) -> Vec<Mounted> {
     found.extend(locked.map(unread).collect::<Vec<_>>());
     found.sort_by_key(|m| m.info.root.to_uppercase());
     found
+}
+
+/// Where deep search can look: everywhere, the user's folders, the favorite ones, the drives.
+pub fn to_look_in(core: &Core) -> Vec<(String, Option<String>)> {
+    use windows_platform::sys::KnownFolder;
+    let own = [KnownFolder::Downloads, KnownFolder::Desktop, KnownFolder::Documents];
+    let mut folders: Vec<String> = own.into_iter().filter_map(sys::known_folder).collect();
+    let favorites = core.with_history(|h| {
+        let paths = h.usage.favorites().into_iter().map(|f| f.path.to_string());
+        paths.collect::<Vec<_>>()
+    });
+    for path in favorites {
+        let is_folder = core.engine.lookup(&path).is_some_and(|hit| hit.is_dir());
+        if is_folder && !is_drive_path(&path) && !folders.iter().any(|f| f.eq_ignore_ascii_case(&path)) {
+            folders.push(path);
+        }
+    }
+    folders.truncate(LOOK_IN);
+    let drives = drives(core).into_iter().filter(|d| d.slot.is_some());
+    let drives = drives.map(|d| (drive_item(&d, None).name, Some(d.info.root)));
+    let folders = folders.into_iter().map(|f| (format::folder_name(&f).to_string(), Some(f)));
+    std::iter::once(("Everywhere".to_string(), None)).chain(folders).chain(drives).collect()
 }
 
 /// Letters (`X:`) in use that none of these volumes has.

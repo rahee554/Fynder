@@ -22,7 +22,7 @@ const LEAST_LETTERS: usize = 2;
 
 /// Words, the action in `exec::choices` or a command, and what the hint calls it. Of two that fit
 /// equally well the first one goes first.
-const WORDS: [(&[&str], &str, &str); 8] = [
+const WORDS: [(&[&str], &str, &str); 9] = [
     (&["terminal"], "terminal", "Terminal here"),
     (&["code", "vscode", "vs code"], "vs-code", "VS Code here"),
     (&["cmd"], "cmd", "Cmd here"),
@@ -31,6 +31,7 @@ const WORDS: [(&[&str], &str, &str); 8] = [
     (&["copy path"], "copy-path", "Copy path"),
     (&["properties"], "properties", "Properties"),
     (&["bring files here"], "gather", "Bring files here"),
+    (&["find duplicates", "duplicates"], "copies", "Find duplicates"),
 ];
 
 /// An action that fits the text: its id, and what the hint calls it.
@@ -294,6 +295,7 @@ mod tests {
             ("copy path", "copy-path"),
             ("prop", "properties"),
             ("bring files here", "gather"),
+            ("dupl", "copies"),
         ] {
             assert_eq!(ids(text, &[]), id, "{text}");
         }

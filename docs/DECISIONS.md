@@ -147,10 +147,16 @@
 - **Own caption in deep search and settings, not the Windows title bar.** Windows still moves, sizes and snaps them, because it is told by hit testing where the bar and buttons are.
 - **Live glass (DWM backdrop) for the big windows, a captured picture for the launcher and the Explorer bar,** which are borderless and have to appear at once.
 - **A file in a dialog is marked through UI Automation.** Open and Save are never pressed.
-- **Duplicates:** same size first, then content; checked again before deletion; never the last copy; only to the Recycle Bin.
+- **Duplicates:** same size first, then content; checked again before deletion; never the last copy; to the Recycle Bin, or for good with Shift.
 - **Empty files:** 0 bytes in the index and again on the disk, and once more before deletion. Left out: links, files from the last hour (downloads that run have an empty file with their name) and names that work by being there (`is_a_sign` in `deep/tidy.rs`).
 - **Baskets with a name are kept (`baskets.json`); the one without a name is not.**
 - **Folder actions are arrow up and Ctrl with Shift twice, not Ctrl+Shift+Right,** because Explorer selects with that.
 - **Only a typed kind looks into folders (`lms video:`, `lms *.pdf`), `ext:` and the filter buttons do not.** A button or a chart bar has a number, and a click must show that many files.
 - **The label while dragging says what Fynder offers, not what the target does.** A program that takes files only as a copy copies them, even if the label says "Move". Nothing is lost by that.
 - **The copy that is started takes the place of one that runs from another path (owner for builds from the source folder; for all copies since 2026-12-29).** It asks the other to quit, waits until it has ended and uses the same data folder: two programs must never write one index. Before that, an installed 0.5.5 only opened a build that was still running, and the update seemed to have failed. The other one stays while it copies, moves or deletes, and says so. Not with `FYNDER_DATA` or a `fynder-data` folder.
+
+## 2026-12-30: deleting in deep search
+- **Permanent deletion with Shift held (owner).** The red button deletes empty files and folders at once, as asked for: nothing is lost with them. Anything with content still gets a question, with "Cancel" first, as in Explorer. The launcher and the Explorer bar only know the Recycle Bin.
+- **Each item for itself.** The Recycle Bin gets 50 at a time without any window of Windows, and the disk says afterwards what is gone. One that fails is tried once more alone, then named in the result. Windows still warns before it destroys something too large for the Recycle Bin.
+- **Duplicates in a folder also show copies outside of it; in a drive they do not.** Somebody who tidies up Downloads wants to know what already lies in its place. A drive can have a million files, and comparing those with everything reads too much.
+- **Up to 100,000 items at once,** all that a list of empty files and folders can hold. The limit was 10,000, and the message about it was where nobody saw it.

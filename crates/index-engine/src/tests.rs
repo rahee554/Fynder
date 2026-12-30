@@ -713,6 +713,26 @@ fn ready(e: &Engine, slot: u16) -> bool {
 }
 
 #[test]
+fn files_of_one_size_are_found_on_every_drive() {
+    let dir = TempDir::new();
+    // The size is ten times the number.
+    let c = script([entry(10, ROOT, "a.pdf", false), entry(11, ROOT, "folder", true)]);
+    let d = script([entry(10, ROOT, "b.pdf", false), entry(11, ROOT, "c.pdf", false)]);
+    let e = engine(&dir);
+    let slots = [add(&e, "C:", 1, &c, true), add(&e, "D:", 2, &d, true)];
+    wait("ready", || slots.iter().all(|&s| ready(&e, s)));
+    let of = |sizes: &[u64]| {
+        let hits = e.files_of_size(&sizes.iter().copied().collect(), &CancelToken::never());
+        let mut paths: Vec<String> = hits.into_iter().map(|h| h.path).collect();
+        paths.sort();
+        paths
+    };
+    assert_eq!(of(&[100]), [r"C:\a.pdf", r"D:\b.pdf"]);
+    assert_eq!(of(&[110, 7]), [r"D:\c.pdf"], "no folder");
+    assert!(of(&[]).is_empty());
+}
+
+#[test]
 fn a_drive_query_touches_only_that_drive() {
     let dir = TempDir::new();
     let (c, d) = (script([entry(10, ROOT, "repo-c", true)]), script([entry(10, ROOT, "repo-d", true)]));

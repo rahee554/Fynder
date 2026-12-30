@@ -12,6 +12,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+## [0.5.7] - 2026-12-30
+
+### Added
+
+- **Look in one folder.** Choose under "In" (Alt+L) where deep search looks: Downloads, Desktop, Documents, a favorite folder, a drive or any other folder. Searching, duplicates, empty files and the chart are then only about that folder.
+- **What is in this folder and also elsewhere.** Choose a folder such as Downloads and click "Find duplicates". Fynder shows which of its files are also somewhere else on the PC, and where. Alt+A ticks only those in the folder, so the others stay where they belong. "Find duplicates" is also in the actions of a folder.
+- **Delete permanently.** Hold Shift in deep search and the delete button turns red and says "Delete permanently". Shift+Delete does the same. Empty files and folders go at once. For everything else Fynder asks first, because there is no way back.
+- **Empty files and folders in one list.** One button in deep search finds both. "Tidy up" (Alt+O) still lists only files or only folders, if you prefer.
+- **See how deleting goes.** A small bar in deep search shows how many are done, with a button to stop. Afterwards you read what was deleted, and what stayed and why, for example because another program uses it.
+
+### Changed
+
+- **Downloads have the version in their name**, such as `fynder-setup-v0.5.7.exe`. A Fynder that is installed goes on updating itself as before.
+
+### Fixed
+
+- **Nothing happened when many items were deleted.** With more than 10,000 ticked, Fynder did not delete and did not say so. A list of empty files and folders can now be deleted as a whole.
+- **One item no longer stops the others.** If one item could not go to the Recycle Bin, such as one on a USB stick, none of them went. Now only that one stays.
+
 ## [0.5.6] - 2026-12-30
 
 ### Added
@@ -195,7 +214,8 @@ The first public version. It is a preview: the main features work, and reports f
 - The interface is in English only.
 - What is still missing compared with similar programs is listed in [docs/PARITY.md](https://github.com/rahee554/Fynder/blob/main/docs/PARITY.md).
 
-[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.5.6...HEAD
+[Unreleased]: https://github.com/rahee554/Fynder/compare/v0.5.7...HEAD
+[0.5.7]: https://github.com/rahee554/Fynder/compare/v0.5.6...v0.5.7
 [0.5.6]: https://github.com/rahee554/Fynder/compare/v0.5.5...v0.5.6
 [0.5.5]: https://github.com/rahee554/Fynder/compare/v0.5.1...v0.5.5
 [0.5.1]: https://github.com/rahee554/Fynder/compare/v0.4.0...v0.5.1

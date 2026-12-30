@@ -16,7 +16,7 @@ Three rounds of security review are in `docs/reviews/` (SF-16, SF-16a, SF-16b). 
 - No silent elevation. The turbo scan asks once through UAC; the elevated copy exits after its scan.
 - Named pipes of the turbo scan carry an ACL for the current user and Built-in Administrators only (`ntfs/elevated.rs`, SDDL `D:P(A;;GA;;;<user>)(A;;GA;;;BA)`).
 - Paths and arguments are passed as typed arguments, not through a shell string. Batch files are quoted (commit 81da7a7).
-- Recycle Bin for delete, with a confirmation that says "Cancel" first (`app/src/deep/actions.rs`). No permanent delete path was found.
+- Recycle Bin for delete, with a confirmation that says "Cancel" first (`app/src/deep/remove.rs`). Permanent deletion only in deep search, with Shift held (`shell/remove.rs`): it asks first, except for files of 0 bytes and empty folders, which are looked at again while nobody else can write into them. A link goes without what it leads to; drives and paths that Windows would change are refused; no elevation.
 - Icons and previews are not fetched from another computer (commit 81da7a7 and `shell/icons.rs`).
 - Custom commands and custom actions need user configuration. Dangerous actions (recycle, run as administrator, shut down, restart, sign out) ask first (DECISIONS).
 

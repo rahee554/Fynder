@@ -28,8 +28,8 @@ pub struct Rows {
     core: Arc<Core>,
     hits: RefCell<Arc<Vec<Ranked>>>,
     terms: RefCell<Vec<Term>>,
-    /// The first row of each group of duplicates: how many there are, and the size of one.
-    firsts: RefCell<HashMap<usize, (usize, u64)>>,
+    /// The first row of each group of duplicates: how many there are, and how many of them stay.
+    firsts: RefCell<HashMap<usize, (usize, usize)>>,
     pub selection: RefCell<Selection>,
     cache: RefCell<HashMap<usize, Cached>>,
     accent: Cell<Color>,
@@ -100,7 +100,7 @@ impl Rows {
         &self,
         hits: Arc<Vec<Ranked>>,
         terms: Vec<Term>,
-        firsts: HashMap<usize, (usize, u64)>,
+        firsts: HashMap<usize, (usize, usize)>,
     ) {
         *self.firsts.borrow_mut() = firsts;
         self.selection.borrow_mut().reset(hits.len());
@@ -109,12 +109,12 @@ impl Rows {
         self.invalidate();
     }
 
-    /// Ticks everything but the first row of each group.
+    /// Ticks everything but the first rows of each group, which stay.
     pub fn tick_copies(&self) {
         let mut selection = self.selection.borrow_mut();
         selection.all();
-        for &row in self.firsts.borrow().keys() {
-            selection.set(row, false);
+        for (&row, &(_, stay)) in self.firsts.borrow().iter() {
+            (row..row + stay).for_each(|row| selection.set(row, false));
         }
     }
 

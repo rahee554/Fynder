@@ -81,7 +81,7 @@
 <div class="prose">
 <p class="part">Start</p>
 <section id="start" aria-labelledby="start-h"><h2 id="start-h">Install</h2>
-<p><a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe">Download Fynder-Setup.exe</a> and run it. It needs no administrator. Fynder runs on 64-bit Windows 10 (1809 or later) and Windows 11.</p>
+<p><a href="https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe">Download the installer</a> and run it. It needs no administrator. Fynder runs on 64-bit Windows 10 (1809 or later) and Windows 11.</p>
 <ol>
 <li>Tap <span class="keys"><kbd>Ctrl</kbd></span> twice. The launcher opens.</li>
 <li>Type part of a name.</li>
@@ -147,7 +147,7 @@
 <p>Hold <span class="keys"><kbd>Ctrl</kbd></span> in the launcher or the Explorer bar and the most useful keys appear at the bottom at once.</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-keys-dark.png"><img src="img/shots/launcher-keys-light.png" width="640" height="454" alt="The launcher while Ctrl is held: numbers beside the results, and the keys to copy, cut, select, favorite, places and full window at the bottom." loading="lazy" decoding="async"></picture><figcaption>While Ctrl is held.</figcaption></figure>
 <h3 id="actions">Actions</h3>
-<p><span class="keys"><kbd>→</kbd></span> at the end of the text, or a right click, opens what you can do with a result. “More…” lists all of it: open with, copy path, properties, the Windows menu, rename and so on. Folders also have a terminal, a new window and, if it is installed, VS Code. Deleting means the Recycle Bin, after a question. In Settings, Appearance, “In the menu”, you tick the actions that the short menu shows and put them in your order. The others stay under “More…”.</p>
+<p><span class="keys"><kbd>→</kbd></span> at the end of the text, or a right click, opens what you can do with a result. “More…” lists all of it: open with, copy path, properties, the Windows menu, rename and so on. Folders also have a terminal, a new window and, if it is installed, VS Code. Deleting means the Recycle Bin, after a question. Only deep search can also <a href="#tidy">delete permanently</a>. In Settings, Appearance, “In the menu”, you tick the actions that the short menu shows and put them in your order. The others stay under “More…”.</p>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/launcher-actions-dark.png"><img src="img/shots/launcher-actions-light.png" width="640" height="341" alt="Results on the left, the list of actions for the selected item on the right." loading="lazy" decoding="async"></picture><figcaption>The actions of a result.</figcaption></figure>
 <h3 id="preview">Preview</h3>
 <p><span class="keys"><kbd>Alt</kbd> + <kbd>P</kbd></span> shows a picture, the start of a text file or the contents of a folder.</p>
@@ -316,17 +316,26 @@
 <p>Hidden files are not listed. <span class="keys"><kbd>Esc</kbd></span> leaves this mode, and <span class="keys"><kbd>Ctrl</kbd> + <kbd>Z</kbd></span> in the list takes the move back.</p>
 </section>
 <section id="tidy" aria-labelledby="tidy-h"><h2 id="tidy-h">Tidy up</h2>
-<p>Open deep search and click “Find duplicates”, “Empty files” or “Empty folders”. You need not type anything. With a list on screen, press <span class="keys"><kbd>Alt</kbd> + <kbd>D</kbd></span> for duplicates or <span class="keys"><kbd>Alt</kbd> + <kbd>O</kbd></span> for all choices. Fynder looks at what your search lists, or at everything if you searched nothing.</p>
+<p>Open deep search and click “Find duplicates” or “Empty files and folders”. You need not type anything. With a list on screen, press <span class="keys"><kbd>Alt</kbd> + <kbd>D</kbd></span> for duplicates or <span class="keys"><kbd>Alt</kbd> + <kbd>O</kbd></span> for all choices. Fynder looks at what your search lists, or at everything if you searched nothing.</p>
+<p><strong>Only in one folder:</strong> click “In Everywhere” beside the search field, or press <span class="keys"><kbd>Alt</kbd> + <kbd>L</kbd></span>, and choose Downloads, Desktop, Documents, a favorite folder, a drive or any other folder. From then on everything in the window is about that folder. The × on its name goes back to everywhere.</p>
 <ul class="dots">
 <li><strong>Duplicate files:</strong> files with the same content, shown together. Fynder compares the size first and then the content. <span class="keys"><kbd>Alt</kbd> + <kbd>A</kbd></span> ticks all but one of each, then <span class="keys"><kbd>Delete</kbd></span> moves them to the Recycle Bin after a question. Fynder never takes the last copy, and leaves out files that changed since the comparison. Hidden files and the folders of Windows and of programs are not compared. Without a search, only files of 1 MB and more.</li>
+<li><strong>Duplicates of a folder:</strong> choose a folder such as Downloads first, or “Find duplicates” in the actions of a folder. Fynder compares its files, of any size, with those everywhere on the PC that it knows, and shows where the others are. <span class="keys"><kbd>Alt</kbd> + <kbd>A</kbd></span> ticks only the ones in your folder. What is elsewhere stays, and if both are in the folder, one of them stays. With a whole drive, Fynder looks for copies on that drive only.</li>
 <li><strong>Empty files:</strong> files of 0 bytes, with nothing in them. Files that are empty on purpose stay out of the list, such as <code>.gitkeep</code>, <code>__init__.py</code> and lock files, and so do files from the last hour, which may be downloads that are still running.</li>
-<li><strong>Empty folders:</strong> <span class="keys"><kbd>Alt</kbd> + <kbd>A</kbd></span> ticks them all, <span class="keys"><kbd>Delete</kbd></span> moves them to the Recycle Bin. A folder that has got something in it stays.</li>
+<li><strong>Empty folders:</strong> a folder that has got something in it by the time you delete stays.</li>
 <li><strong>Large files:</strong> over 100 MB.</li>
 <li><strong>Not changed for two years.</strong></li>
 </ul>
+<p>To delete, tick what should go, or all of it with <span class="keys"><kbd>Alt</kbd> + <kbd>A</kbd></span>. Then:</p>
+<ul class="dots">
+<li><span class="keys"><kbd>Delete</kbd></span>, or “To the Recycle Bin” below the list, moves it to the Recycle Bin after a question.</li>
+<li>Hold <span class="keys"><kbd>Shift</kbd></span>: the button turns red and says “Delete permanently”. Click it, or press <span class="keys"><kbd>Shift</kbd> + <kbd>Delete</kbd></span>. Empty files and folders are deleted at once, after one more look whether they are still empty. For everything else Fynder asks first. There is no way back.</li>
+</ul>
+<p>A bar shows how many are done, and <span class="keys"><kbd>Esc</kbd></span> stops it. Then you read what was deleted, and what stayed and why. This works for every list in deep search, not only here.</p>
 <p><span class="keys"><kbd>Esc</kbd></span> ends the list of duplicates, empty files or empty folders. The last two add <code>size:&gt;100mb</code> or <code>modified:&lt;date</code> to your search.</p>
-<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/deep-start-dark.png"><img src="img/shots/deep-start-light.png" width="960" height="480" alt="Deep search before anything is typed, with buttons to find duplicates, empty files and empty folders." loading="lazy" decoding="async"></picture><figcaption>One click, nothing to type.</figcaption></figure>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/deep-start-dark.png"><img src="img/shots/deep-start-light.png" width="960" height="480" alt="Deep search before anything is typed, with one button to find duplicates and one to find empty files and folders." loading="lazy" decoding="async"></picture><figcaption>One click, nothing to type.</figcaption></figure>
 <figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/duplicates-dark.png"><img src="img/shots/duplicates-light.png" width="960" height="480" alt="Deep search with four groups of files that have the same content. All but the first of each group are ticked." loading="lazy" decoding="async"></picture><figcaption>All but one of each are ticked.</figcaption></figure>
+<figure class="shot"><picture><source media="(prefers-color-scheme: dark)" srcset="img/shots/folder-copies-dark.png"><img src="img/shots/folder-copies-light.png" width="960" height="480" alt="Deep search in Downloads: three files that are also in folders of other drives. Only the ones in Downloads are ticked." loading="lazy" decoding="async"></picture><figcaption>In Downloads, and already where it belongs: only the file in Downloads is ticked.</figcaption></figure>
 </section>
 <section id="chart" aria-labelledby="chart-h"><h2 id="chart-h">What is in here</h2>
 <p><span class="keys"><kbd>Alt</kbd> + <kbd>I</kbd></span> in deep search shows a chart beside the list: how much space each file type takes, such as MP4 or PDF, and which folders are the largest. Click a bar to see only those files. The actions of a folder or drive have it too, as “What is in here”.</p>
@@ -350,7 +359,7 @@
 </section>
 <section id="undo" aria-labelledby="undo-h"><h2 id="undo-h">Undo</h2>
 <p><span class="keys"><kbd>Ctrl</kbd> + <kbd>Z</kbd></span> in the list of deep search takes back the last copy, move or new name, up to ten steps, as long as Fynder runs. That includes what you did in the launcher or the Explorer bar. Fynder says what it will do and asks first. Moved files go back to their folders, and copies go to the Recycle Bin.</p>
-<p>It can not take back a file that replaced another one, a folder that was put together with another, a copy that you changed since, or a drag. Deleted files are in the Recycle Bin of Windows.</p>
+<p>It can not take back a file that replaced another one, a folder that was put together with another, a copy that you changed since, or a drag. Deleted files are in the Recycle Bin of Windows, unless you deleted them permanently.</p>
 </section>
 <section id="export" aria-labelledby="export-h"><h2 id="export-h">Export the list</h2>
 <p><span class="keys"><kbd>Alt</kbd> + <kbd>E</kbd></span> in deep search saves the results as a table (CSV, with name, folder, size, date and path) or only the paths as text, or copies the table for a spreadsheet. If rows are selected, only those.</p>
@@ -414,12 +423,14 @@
 <tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>O</kbd></span></th><td><a href="#tidy">Tidy up</a></td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>A</kbd></span></th><td>Tick all but one duplicate, or all empty files or folders</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>D</kbd></span></th><td>Find duplicates</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>L</kbd></span></th><td><a href="#tidy">Choose the folder</a> to look in</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>I</kbd></span></th><td><a href="#chart">What is in here</a></td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Alt</kbd> + <kbd>F</kbd></span></th><td><a href="#gather">Bring everything found to one folder</a></td></tr>
 <tr><th scope="row"><span class="keys"><kbd>F5</kbd></span></th><td>Read the folder again</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>F2</kbd></span></th><td>Rename. With several selected, <a href="#rename-many">all of them</a></td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Ctrl</kbd> + <kbd>Z</kbd></span></th><td><a href="#undo">Undo</a> the last copy, move or new name, once you are in the list</td></tr>
 <tr><th scope="row"><span class="keys"><kbd>Delete</kbd></span></th><td>Move to the Recycle Bin, after a question, once you are in the list</td></tr>
+<tr><th scope="row"><span class="keys"><kbd>Shift</kbd> + <kbd>Delete</kbd></span></th><td><a href="#tidy">Delete permanently</a>, once you are in the list</td></tr>
 </tbody></table>
 <p>Double <span class="keys"><kbd>Ctrl</kbd></span> can be turned off, and other shortcuts can be set, in <a href="#settings">the settings</a>.</p>
 </section>

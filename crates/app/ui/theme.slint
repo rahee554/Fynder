@@ -71,6 +71,9 @@ export global Theme {
     out property <color> selection-text-dim: high-contrast ? contrast.highlight-text : dark ? #bcc4ce : #4c5666;
     out property <color> warning: high-contrast ? contrast.hotlight : dark ? #f0b45a : #8a5300;
     out property <color> danger: high-contrast ? contrast.hotlight : dark ? #ff9a8f : #b3261e;
+    /// A button that does what can not be taken back, and its text.
+    out property <color> danger-fill: high-contrast ? contrast.hotlight : dark ? #c93535 : #b3261e;
+    out property <color> on-danger: high-contrast ? contrast.window : #ffffff;
     out property <color> success: high-contrast ? contrast.text : dark ? #6fcf97 : #1b7a43;
 
     // Filled accent: primary button, toggle, progress, caret bar.

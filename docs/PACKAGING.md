@@ -11,15 +11,17 @@
    `CHANGELOG.md`; it becomes the text of the release.
 2. After a change of `Cargo.lock` run `python scripts/licenses.py` (licence texts of the libraries).
    Check locally: `.\scripts\package.ps1` (options `-Version`, `-SkipBuild`, `-OutDir`; default `dist`).
-   It writes `Fynder-Setup.exe` (if Inno Setup 6.7 or later is installed), `Fynder-Portable.zip` and
-   `SHA256SUMS.txt`. The names have no version, so that
-   `https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe` always works.
+   It writes `fynder-setup-v<version>.exe` (if Inno Setup 6.7 or later is installed), `fynder-portable-v<version>.zip`,
+   the same two files as `Fynder-Setup.exe` and `Fynder-Portable.zip`, and `SHA256SUMS.txt`. People download the first
+   two. The names without a version must stay in every release: each installed Fynder updates itself with them, and
+   `https://github.com/rahee554/Fynder/releases/latest/download/Fynder-Setup.exe` always works. The website links to
+   them in the repository; `pages.yml` puts the names with the version there when it publishes the pages.
 3. Push to `main`. When the packaging changed, `.github/workflows/release.yml` builds the files and runs
    `scripts/test-installer.ps1` on a clean Windows: install, start, upgrade, uninstall.
 4. Wait until the CI workflow of that commit is green. A `v*` tag can not be moved or deleted again (GitHub rule
    "Protect releases"), so a tag on a commit that fails costs its version number, as 0.5.0 did.
 5. Tag and push the tag: `git tag v<version>` and `git push origin v<version>`. The same workflow runs all
-   checks and the installer test and, if they pass, publishes the release with the three files. Every installed
+   checks and the installer test and, if they pass, publishes the release with the five files. Every installed
    Fynder offers a normal release to itself within a day, so run the Live workflow (group `update`) first. A tag with
    a suffix, such as `v0.2.0-rc1`, becomes a pre-release; every other one becomes the latest release.
 

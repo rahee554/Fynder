@@ -721,6 +721,11 @@ impl App {
                 self.dismiss(o, false);
                 self.open_chart(&path);
             }
+            "copies" => {
+                let Some(path) = item.path().cloned() else { return };
+                self.dismiss(o, false);
+                self.open_duplicates(&path);
+            }
             "rename" => self.start_rename(o, item),
             "favorite" => self.toggle_favorite(o, &item),
             "move-up" => self.move_favorite(o, &item, -1),

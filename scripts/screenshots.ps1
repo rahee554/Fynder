@@ -45,6 +45,7 @@ $docs = @(
     @('not-found-{t}',           'deep-why-{t}',           1),
     @('deep-start-{t}',          'deep-start-{t}',         1),
     @('duplicates-{t}',          'deep-copies-{t}',        1),
+    @('folder-copies-{t}',       'deep-folder-copies-{t}', 1),
     @('chart-{t}',               'deep-chart-{t}-1000',    1),
     @('basket-{t}',              'deep-basket-{t}',        1),
     @('rename-{t}',              'deep-rename-{t}',        1),

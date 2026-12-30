@@ -97,6 +97,9 @@ impl<W: ComponentHandle> Stage<W> {
     fn hold_ctrl(&self) {
         self.window.dispatch_event(WindowEvent::KeyPressed { text: Key::Control.into() });
     }
+    fn hold_shift(&self) {
+        self.ui.window().dispatch_event(WindowEvent::KeyPressed { text: Key::Shift.into() });
+    }
     fn release(&self, key: Key) {
         self.window.dispatch_event(WindowEvent::KeyReleased { text: key.into() });
     }
@@ -826,6 +829,7 @@ fn tidy_states(dir: &Path) {
                 s.save(dir, &format!("deep-baskets-{name}"));
                 s.ui.set_menu_items(texts(&[
                     "Duplicate files",
+                    "Empty files and folders",
                     "Empty files, 0 bytes",
                     "Empty folders",
                     "Large files, over 100 MB",
@@ -903,6 +907,23 @@ fn tidy_states(dir: &Path) {
         });
         s.resize(960.0, 480.0);
         s.save(dir, &format!("deep-start-{name}"));
+        let places = [
+            "Everywhere",
+            "Downloads",
+            "Desktop",
+            "Documents",
+            "Clients",
+            "Data (D:)",
+            "Media (E:)",
+            "Choose a folder…",
+        ];
+        s.ui.set_menu_items(texts(&places));
+        s.ui.invoke_open_menu("where".into(), 0);
+        s.save(dir, &format!("deep-where-{name}"));
+        s.resize(700.0, 480.0);
+        s.save(dir, &format!("deep-where-small-{name}"));
+        s.resize(960.0, 480.0);
+        s.ui.invoke_prepare();
         s.ui.set_tidy("Duplicates".into());
         s.ui.set_tidy_text("42%".into());
         s.save(dir, &format!("deep-looking-{name}"));
@@ -927,8 +948,51 @@ fn tidy_states(dir: &Path) {
     }
 }
 
+/// What is in Downloads and also somewhere else: only the files in Downloads are ticked.
+fn folder_copies(dir: &Path, dark: bool, theme: &str) {
+    let (mut s, rows) = deep(dark, 1.0, 12, &[]);
+    let files = [
+        (8, "Trade fair.mp4", r"E:\Media\Footage\2024", "2 copies", false),
+        (8, "Trade fair (1).mp4", r"C:\Users\sam\Downloads", "", true),
+        (11, "Price list.zip", r"D:\Clients\Northwind", "3 copies", false),
+        (11, "Price list.zip", r"D:\Archive\2025", "", false),
+        (11, "Price list.zip", r"C:\Users\sam\Downloads\Mail", "", true),
+        (3, "Contract signed.pdf", r"D:\Clients\ACME\Contracts", "2 copies", false),
+        (3, "scan0042.pdf", r"C:\Users\sam\Downloads", "", true),
+    ];
+    let list: Vec<DeepRow> = files
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (of, title, folder, note, ticked))| {
+            let (head, tail) = split_path(folder);
+            Some(DeepRow {
+                title: highlight(title, &[], hit_color(&s.ui)),
+                name: (*title).into(),
+                folder_head: head.into(),
+                folder_tail: tail.into(),
+                note: (*note).into(),
+                group: i > 0 && !note.is_empty(),
+                selected: *ticked,
+                ..rows.row_data(*of)?
+            })
+        })
+        .collect();
+    s.ui.set_rows(list.as_slice().into());
+    s.ui.invoke_set_query("".into(), false);
+    s.ui.set_scope("Downloads".into());
+    s.ui.set_tidy("Duplicates".into());
+    s.ui.set_tidy_text("412 MB".into());
+    s.ui.set_tidy_ready(true);
+    s.ui.set_summary("7 results".into());
+    s.ui.set_selected_count(3);
+    s.ui.set_selection_summary("3 selected, 412 MB".into());
+    s.resize(960.0, 480.0);
+    s.save(dir, &format!("deep-folder-copies-{theme}"));
+}
+
 /// Duplicates as they look in earnest: the same file in several places, all but one ticked.
 fn copies(dir: &Path, dark: bool, theme: &str) {
+    folder_copies(dir, dark, theme);
     let (mut s, rows) = deep(dark, 1.0, 12, &[]);
     let hit = hit_color(&s.ui);
     // The sample file it is a copy of, its name and its folder.
@@ -970,6 +1034,27 @@ fn copies(dir: &Path, dark: bool, theme: &str) {
     s.ui.set_selection_summary("6 selected, 740 MB".into());
     s.resize(960.0, 480.0);
     s.save(dir, &format!("deep-copies-{theme}"));
+    s.hold_shift();
+    s.save(dir, &format!("deep-forever-{theme}"));
+    s.release(Key::Shift);
+    s.ui.set_work("Deleting: 1,240 of 4,000".into());
+    s.ui.set_work_progress(0.31);
+    s.save(dir, &format!("deep-deleting-{theme}"));
+    s.ui.set_work_progress(-1.0);
+    s.ui.set_work("4,000 items deleted permanently".into());
+    s.save(dir, &format!("deep-deleted-{theme}"));
+    s.ui.set_work_problem(true);
+    s.ui.set_work("3,990 items deleted permanently. 10 stayed: in use by another program".into());
+    s.resize(700.0, 480.0);
+    s.save(dir, &format!("deep-stayed-{theme}"));
+    s.resize(960.0, 480.0);
+    s.ui.set_work("".into());
+    s.ui.set_prompt(delete_prompt());
+    s.ui.set_prompt_shift("Delete permanently".into());
+    s.ui.invoke_open_prompt("".into(), 0);
+    s.save(dir, &format!("deep-ask-{theme}"));
+    s.hold_shift();
+    s.save(dir, &format!("deep-ask-shift-{theme}"));
 }
 
 fn tidy_checks() {
@@ -992,6 +1077,8 @@ fn tidy_checks() {
     assert_eq!(take(), "read-again menu:tidy menu:bring menu:baskets");
     s.chord(Key::Alt, "d");
     assert_eq!(take(), "tidy-copies");
+    s.chord(Key::Alt, "l");
+    assert_eq!(take(), "menu:where");
     let before = s.ui.get_query();
     s.chord(Key::Alt, "a");
     assert_eq!(take(), "", "only among duplicates");
@@ -1001,6 +1088,57 @@ fn tidy_checks() {
     s.chord(Key::Alt, "a");
     s.key(Key::Delete);
     assert_eq!(take(), "tidy-tick delete", "the ticked rows, not the text");
+    s.hold(Key::Shift, |s| s.key(Key::Delete));
+    assert_eq!(take(), "delete-forever");
+    // The button says and does the same as the key.
+    s.ui.set_selected_count(6);
+    let (width, height) = (960.0, 480.0);
+    s.resize(width, height);
+    s.draw_all();
+    let press = |s: &Stage<DeepSearchWindow>| {
+        let mut x = width / 3.0;
+        loop {
+            s.click(x, height - 22.0);
+            let done = std::mem::take(&mut *events.borrow_mut());
+            if done.iter().any(|c| c.starts_with("delete")) || x > width {
+                return done.join(" ");
+            }
+            x += 8.0;
+        }
+    };
+    assert_eq!(press(&s), "delete");
+    s.hold(Key::Shift, |s| assert_eq!(press(s), "delete-forever"));
+    assert_eq!(press(&s), "delete", "Shift is up again");
+    s.ui.set_work("Deleting: 1 of 9".into());
+    s.ui.set_work_progress(0.1);
+    s.key(Key::Escape);
+    assert_eq!(take(), "work-stop");
+    s.ui.set_work("9 items deleted permanently".into());
+    s.ui.set_work_progress(-1.0);
+    s.draw_all();
+    s.click(width - 21.0, height - 22.0);
+    assert_eq!(take(), "work-seen");
+    s.ui.set_work("".into());
+    s.ui.set_selected_count(0);
+    s.draw_all();
+    // In the question the button follows Shift too.
+    let e = events.clone();
+    let weak = s.ui.as_weak();
+    s.ui.on_prompt_accepted(move |_| {
+        let shifted = weak.upgrade().is_some_and(|w| w.get_prompt_shifted());
+        e.borrow_mut().push(format!("accepted:{}", shifted as u8));
+    });
+    s.ui.set_prompt(delete_prompt());
+    s.ui.set_prompt_shift("Delete permanently".into());
+    s.ui.invoke_open_prompt("".into(), 0);
+    s.key(Key::Backtab);
+    s.hold(Key::Shift, |s| s.key(Key::Return));
+    s.key(Key::Return);
+    assert_eq!(take(), "accepted:1 accepted:0");
+    s.ui.set_prompt_shift("".into());
+    s.hold(Key::Shift, |s| s.key(Key::Return));
+    assert_eq!(take(), "accepted:0", "only where it was offered");
+    s.ui.invoke_close_prompt();
     s.ui.invoke_set_query("".into(), false);
     s.key(Key::Escape);
     assert_eq!(take(), "tidy-stop");

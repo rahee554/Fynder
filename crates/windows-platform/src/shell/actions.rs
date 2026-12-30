@@ -160,7 +160,7 @@ impl From<std::io::Error> for ActionError {
 }
 
 /// Rejects paths Windows would silently turn into a different one.
-fn check_path(path: &Path) -> Result<(), ActionError> {
+pub(super) fn check_path(path: &Path) -> Result<(), ActionError> {
     let odd = |c: Component| match c {
         Component::Normal(n) => matches!(n.encode_wide().last(), Some(0x20 | 0x2E)),
         Component::CurDir | Component::ParentDir => true,
@@ -578,7 +578,7 @@ pub(super) fn perform(op: &IFileOperation) -> Result<(), ActionError> {
     Ok(())
 }
 
-fn has_recycle_bin(path: &Path) -> bool {
+pub(super) fn has_recycle_bin(path: &Path) -> bool {
     if is_removable_or_remote(path) {
         return false;
     }

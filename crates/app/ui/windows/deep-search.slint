@@ -134,11 +134,13 @@ component FootButton inherits Rectangle {
     in property <string> keys;
     in property <IconName> icon;
     in property <bool> on;
+    /// What it does can not be taken back.
+    in property <bool> danger;
     callback clicked <=> ta.clicked;
     height: 30px * Theme.font-scale;
     horizontal-stretch: 0;
     border-radius: Theme.r-small;
-    background: on || ta.has-hover ? Theme.control-hover : Theme.control;
+    background: danger ? Theme.danger-fill : on || ta.has-hover ? Theme.control-hover : Theme.control;
     border-width: Theme.high-contrast ? 1px : 0px;
     border-color: Theme.outline;
     accessible-role: button;
@@ -149,9 +151,9 @@ component FootButton inherits Rectangle {
         padding-left: 10px;
         padding-right: 10px;
         spacing: 7px;
-        VerticalLayout { alignment: center; Icon { name: root.icon; size: 14px * Theme.font-scale; color: Theme.text-dim; } }
-        Label { text: root.text; font-size: Theme.t-caption; accessible-role: none; }
-        Label { text: root.keys; color: Theme.text-dim; font-size: Theme.t-micro; accessible-role: none; }
+        VerticalLayout { alignment: center; Icon { name: root.icon; size: 14px * Theme.font-scale; color: danger ? Theme.on-danger : Theme.text-dim; } }
+        Label { text: root.text; color: danger ? Theme.on-danger : Theme.text; font-size: Theme.t-caption; accessible-role: none; }
+        Label { text: root.keys; color: danger ? Theme.on-danger : Theme.text-dim; font-size: Theme.t-micro; accessible-role: none; }
     }
 }
 
@@ -225,7 +227,7 @@ export component DeepSearchWindow inherits Window {
     in property <string> gather;
     /// Nothing is asked for yet: the empty list offers what can be done without typing.
     in property <bool> start;
-    /// `Duplicates`, `Empty files` or `Empty folders` while they are looked for or shown, with `42%` or what they come to.
+    /// `Duplicates`, `Empty files`, `Empty folders` or `Empty files and folders` while they are looked for or shown, with `42%` or what they come to.
     in property <string> tidy;
     in property <string> tidy-text;
     in property <bool> tidy-ready;
@@ -246,7 +248,7 @@ export component DeepSearchWindow inherits Window {
     out property <bool> names-open <=> renamer.open;
     /// The entries of the list that `open-menu` opens.
     in property <[string]> menu-items;
-    /// `tags`, `baskets`, `export`, `copy-to`, `move-to` or `bring`. Empty: closed.
+    /// `where`, `tags`, `baskets`, `export`, `copy-to`, `move-to` or `bring`. Empty: closed.
     out property <string> menu;
     property <int> menu-cursor;
     property <int> menu-on;
@@ -261,6 +263,12 @@ export component DeepSearchWindow inherits Window {
     /// `3 selected, 4.2 MB`. Empty: nothing selected.
     in property <string> selection-summary;
     in property <int> selected-count;
+    /// `Deleting: 312 of 4,000`, or what came of it. Empty: the footer is the usual one.
+    in property <string> work;
+    /// 0 to 1, below 0 when it has ended.
+    in property <float> work-progress: -1;
+    in property <bool> work-problem;
+    property <bool> working: work != "" && work-progress >= 0;
     in property <Status> status;
     in property <Notice> notice;
     /// A button below the notice. Empty: none.
@@ -269,6 +277,11 @@ export component DeepSearchWindow inherits Window {
     /// Set before `open-prompt`.
     in property <Prompt> prompt;
     in property <string> prompt-error;
+    /// What its button says and does while Shift is held. Empty: the same.
+    in property <string> prompt-shift;
+    out property <bool> prompt-shifted <=> ask.shifted;
+    /// What it asks can not be taken back.
+    in property <bool> prompt-final;
     out property <bool> prompt-open <=> ask.open;
 
     // View state, worth saving between runs -------------------------------------------------------
@@ -309,8 +322,9 @@ export component DeepSearchWindow inherits Window {
     callback activate(index: int, mods: Modifiers);
     /// Right click (window coordinates) or Ctrl+O and the menu key: native shell menu.
     callback context-menu(index: int, x: length, y: length);
-    /// `copy`, `cut`, `copy-path` (Ctrl+Shift+C), `delete` (recycle bin), `rename` (F2), `tag` (Alt+T),
-    /// `tidy-copies` (Alt+D), `tidy-files`, `tidy-folders`, `undo` (Ctrl+Z), `basket` (Alt+B: put in or take out), `basket-show` (Ctrl+B), `read-again` (F5)
+    /// `copy`, `cut`, `copy-path` (Ctrl+Shift+C), `delete` (recycle bin), `delete-forever` (Shift+Delete), `rename` (F2), `tag` (Alt+T),
+    /// `tidy-copies` (Alt+D), `tidy-empty`, `tidy-files`, `tidy-folders`, `undo` (Ctrl+Z), `basket` (Alt+B: put in or take out), `basket-show` (Ctrl+B), `read-again` (F5),
+    /// `work-stop` (Esc while it runs), `work-seen`
     callback command(id: string);
     callback preview-requested(index: int);
     callback scope-removed();
@@ -454,7 +468,8 @@ export component DeepSearchWindow inherits Window {
         }
         if (Nav.ctrl(e, "m")) { root.toggle-dates(); return accept; }
         if (e.text == Key.Escape) {
-            if (root.preview-open) { root.preview-open = false; }
+            if (root.working) { root.command("work-stop"); }
+            else if (root.preview-open) { root.preview-open = false; }
             else if (root.chart-open) { root.toggle-chart(); }
             else if (field.text != "") { root.list-active = false; field.clear(); }
             else if (root.tidy != "") { root.command("tidy-stop"); }
@@ -489,6 +504,7 @@ export component DeepSearchWindow inherits Window {
             if (e.text.to-lowercase() == "p") { toggle-preview(); return accept; }
             if (e.text.to-lowercase() == "i") { toggle-chart(); return accept; }
             if (e.text.to-lowercase() == "o") { root.want-menu("tidy"); return accept; }
+            if (e.text.to-lowercase() == "l") { root.want-menu("where"); return accept; }
             if (e.text.to-lowercase() == "d") { root.command("tidy-copies"); return accept; }
             if (e.text.to-lowercase() == "a" && root.tidy-ready && rows.length > 0) { root.tick-copies(); return accept; }
             if (e.text.to-lowercase() == "c" && rows.length > 0) { root.want-menu("copy-to"); return accept; }
@@ -522,7 +538,7 @@ export component DeepSearchWindow inherits Window {
             if (Nav.ctrl(e, "x")) { root.command("cut"); return accept; }
             // While typing it takes back what was typed.
             if (Nav.ctrl(e, "z")) { root.command("undo"); return accept; }
-            if (e.text == Key.Delete) { root.command("delete"); return accept; }
+            if (e.text == Key.Delete) { root.command(e.modifiers.shift ? "delete-forever" : "delete"); return accept; }
             if (e.text == Key.Home) { move-to(0, e.modifiers.shift, false); return accept; }
             if (e.text == Key.End) { move-to(rows.length - 1, e.modifiers.shift, false); return accept; }
         }
@@ -557,6 +573,17 @@ export component DeepSearchWindow inherits Window {
         if root.scope != "": VerticalLayout {
             alignment: center;
             ScopeChip { text: root.scope; removed => { root.scope-removed(); field.focus(); } }
+        }
+        // Where the folder will be, once there is one.
+        if root.scope == "" && root.gather == "" && root.width > 780px * Theme.font-scale: VerticalLayout {
+            alignment: center;
+            DateChip {
+                title: "In";
+                keys: "Alt+L";
+                text: "Everywhere";
+                open: root.menu == "where";
+                clicked => { root.want-menu("where"); }
+            }
         }
         field := QueryField {
             horizontal-stretch: 1;
@@ -902,8 +929,8 @@ export component DeepSearchWindow inherits Window {
                 alignment: center;
                 spacing: 8px;
                 Button { text: "Find duplicates"; icon: IconName.copy; clicked => { root.command("tidy-copies"); field.focus(); } }
-                Button { text: "Empty files"; icon: IconName.file; clicked => { root.command("tidy-files"); field.focus(); } }
-                Button { text: "Empty folders"; icon: IconName.folder; clicked => { root.command("tidy-folders"); field.focus(); } }
+                Button { text: "Empty files and folders"; icon: IconName.tidy; clicked => { root.command("tidy-empty"); field.focus(); } }
+                Button { text: "Look in one folder…"; icon: IconName.folder; clicked => { root.want-menu("where"); } }
             }
             if root.notice-action != "" && (root.tidy == "" || root.tidy-ready): HorizontalLayout {
                 alignment: center;
@@ -937,7 +964,53 @@ export component DeepSearchWindow inherits Window {
         height: 44px * Theme.font-scale;
         background: Theme.base;
         Edge { y: 0; }
-        HorizontalLayout {
+        if root.work != "": HorizontalLayout {
+            padding-left: Theme.s4;
+            padding-right: 6px;
+            spacing: 10px;
+            if !root.working: VerticalLayout {
+                alignment: center;
+                Icon {
+                    name: root.work-problem ? IconName.warning : IconName.check;
+                    size: 16px * Theme.font-scale;
+                    color: root.work-problem ? Theme.warning : Theme.success;
+                }
+            }
+            if root.working: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 140px * Theme.font-scale;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.control-hover;
+                    border-width: Theme.high-contrast ? 1px : 0px;
+                    border-color: Theme.outline;
+                    clip: true;
+                    accessible-role: progress-indicator;
+                    accessible-label: root.work;
+                    accessible-value: round(root.work-progress * 100) + "%";
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(root.work-progress, 0.02, 1.0);
+                        background: Theme.fill;
+                    }
+                }
+            }
+            Label {
+                text: root.work;
+                font-size: Theme.t-caption;
+                horizontal-stretch: 1;
+                overflow: elide;
+                accessible-live-region: root.working ? off : polite;
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                if root.working: FootButton { text: "Stop"; keys: "Esc"; icon: IconName.close; clicked => { root.command("work-stop"); field.focus(); } }
+                if !root.working: IconButton { size: 30px * Theme.font-scale; icon: IconName.close; label: "Hide this message"; clicked => { root.command("work-seen"); field.focus(); } }
+            }
+        }
+        if root.work == "": HorizontalLayout {
             padding-left: Theme.s4;
             padding-right: root.selected-count > 0 ? 6px : Theme.s4;
             spacing: root.selected-count > 0 ? 6px : 18px;
@@ -964,7 +1037,14 @@ export component DeepSearchWindow inherits Window {
                 HorizontalLayout {
                     spacing: 6px;
                     if root.gather != "": FootButton { text: "Move to " + root.gather; keys: "Alt+M"; icon: IconName.folder; on: true; clicked => { root.command("gather"); } }
-                    if root.tidy-ready: FootButton { text: "To the Recycle Bin"; keys: "Delete"; icon: IconName.trash; clicked => { root.command("delete"); } }
+                    if root.tidy-ready: FootButton {
+                        property <bool> forever: field.shift-held;
+                        text: forever ? "Delete permanently" : "To the Recycle Bin";
+                        keys: forever ? "Shift+Delete" : "Delete";
+                        danger: forever;
+                        icon: IconName.trash;
+                        clicked => { root.command(forever ? "delete-forever" : "delete"); }
+                    }
                     if root.gather == "" && !root.tidy-ready: FootButton { text: "Copy to…"; keys: "Alt+C"; icon: IconName.copy; on: root.menu == "copy-to"; clicked => { root.want-menu("copy-to"); } }
                     if root.gather == "": FootButton { text: "Move to…"; keys: "Alt+M"; icon: IconName.folder; on: root.menu == "move-to"; clicked => { root.want-menu("move-to"); } }
                     FootButton { text: root.basket-on ? "Take out" : root.basket-name == "" ? "Basket" : root.basket-name; keys: "Alt+B"; icon: IconName.basket; clicked => { root.command("basket"); field.focus(); } }
@@ -1028,17 +1108,18 @@ export component DeepSearchWindow inherits Window {
         property <bool> export: root.menu == "export";
         property <bool> baskets: root.menu == "baskets";
         property <bool> tidy: root.menu == "tidy";
-        property <bool> below: root.menu == "tags" || export || baskets || tidy;
-        x: export || tidy ? root.width - 12px - self.width : below ? max(12px, root.width - 10px - root.buttons - (baskets && root.has-tags ? 260px : 180px) * Theme.font-scale - self.width) : root.width - 12px - self.width;
+        property <bool> places: root.menu == "where";
+        property <bool> below: root.menu == "tags" || export || baskets || tidy || places;
+        x: places ? Theme.s4 + 24px * Theme.font-scale : export || tidy ? root.width - 12px - self.width : below ? max(12px, root.width - 10px - root.buttons - (baskets && root.has-tags ? 260px : 180px) * Theme.font-scale - self.width) : root.width - 12px - self.width;
         y: below ? root.head + 44px * Theme.font-scale : footer.y - self.height - 4px;
-        width: min(root.width - 24px, (export || baskets || tidy ? 240px : below ? 200px : 360px) * Theme.font-scale);
+        width: min(root.width - 24px, (export || baskets || tidy || places ? 240px : below ? 200px : 360px) * Theme.font-scale);
         height: entries.preferred-height;
         background: Theme.raised;
         border-radius: Theme.r-panel;
         border-width: 1px;
         border-color: Theme.high-contrast ? Theme.text : Theme.line;
         accessible-role: list;
-        accessible-label: export ? "Export" : tidy ? "Tidy up" : baskets ? "Baskets" : below ? "Tag" : self.title;
+        accessible-label: export ? "Export" : tidy ? "Tidy up" : baskets ? "Baskets" : places ? "Look in" : below ? "Tag" : self.title;
         property <string> title: root.menu == "copy-to" ? "Copy to" : root.menu == "bring" ? "Bring everything found to" : "Move to";
         entries := VerticalLayout {
             padding: 4px;
@@ -1060,6 +1141,8 @@ export component DeepSearchWindow inherits Window {
     ask := PromptOverlay {
         prompt: root.prompt;
         error: root.prompt-error;
+        shift: root.prompt-shift;
+        filled: root.prompt-final;
         accepted(t) => { root.prompt-accepted(t); }
         cancelled => { root.close-prompt(); root.prompt-cancelled(); }
     }

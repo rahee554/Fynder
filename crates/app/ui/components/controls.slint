@@ -77,13 +77,15 @@ export component Button inherits Rectangle {
     in property <IconName> icon: IconName.none;
     in property <bool> primary;
     in property <bool> danger;
+    /// With `danger`: filled, for what can not be taken back.
+    in property <bool> filled;
     /// Repeated in every row of a list: no background until it is pointed at.
     in property <bool> quiet;
     in property <bool> enabled: true;
     out property <bool> has-focus <=> p.has-focus;
     callback clicked <=> p.clicked;
     forward-focus: p;
-    property <color> fg: primary ? Theme.on-fill : danger ? Theme.danger : enabled && (!quiet || p.hover || p.has-focus) ? Theme.text : Theme.text-dim;
+    property <color> fg: primary ? Theme.on-fill : danger && filled ? Theme.on-danger : danger ? Theme.danger : enabled && (!quiet || p.hover || p.has-focus) ? Theme.text : Theme.text-dim;
     height: 32px * Theme.font-scale;
     // Never narrower than the text, however little room the row leaves.
     min-width: max(80px, lay.preferred-width);
@@ -93,7 +95,7 @@ export component Button inherits Rectangle {
     border-radius: Theme.r-small;
     border-width: Theme.high-contrast && !primary ? 1px : 0px;
     border-color: Theme.outline;
-    background: primary ? Theme.fill : p.pressed || p.hover ? Theme.control-hover : quiet ? transparent : Theme.control;
+    background: primary ? Theme.fill : danger && filled ? Theme.danger-fill : p.pressed || p.hover ? Theme.control-hover : quiet ? transparent : Theme.control;
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: enabled;
